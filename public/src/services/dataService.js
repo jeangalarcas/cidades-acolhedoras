@@ -93,6 +93,13 @@ const DataService = {
     }
   },
 
+  /* 'AAAA-MM-DDTHH:MM…' → 'DD/MM HH:MM' (mesma convenção do Centro de Controle) */
+  fmtQuando(dh){
+    if(!dh) return '—';
+    const s=String(dh).replace('T',' ');
+    return s.slice(8,10)+'/'+s.slice(5,7)+' '+s.slice(11,16);
+  },
+
   async buscarCota(cod_ibge){
     const key=`cota_${cod_ibge}`;
     if(this._cache[key]&&Date.now()-this._cache[key].ts<this._CACHE_TTL) return this._cache[key].data;

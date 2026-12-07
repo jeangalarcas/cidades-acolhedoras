@@ -57,7 +57,7 @@ const MunicipioPage = {
     body.innerHTML=`<div style="padding:20px;text-align:center;font-size:12px;color:var(--text-3)">Buscando dados para <strong>${this._municipio.nome}</strong>...</div>`;
     const dados=await DataService.buscarTudo(this._municipio);
     SGA.alertasAtivos = (dados && dados.alertas) || [];
-    if (window.RegistroAlertas) RegistroAlertas.sincronizar(SGA.alertasAtivos, SGA.municipioAtivo || {});
+    if (window.RegistroAlertas) RegistroAlertas.sincronizar(SGA.alertasAtivos, this._municipio || {});
     if (window.TopBar && TopBar.atualizarAlertas) TopBar.atualizarAlertas();
     if(!dados) return;
     this._dados=dados;
@@ -102,7 +102,7 @@ const MunicipioPage = {
         <div class="mc">
           <div class="mc-label">Rio / Cota</div>
           <div class="mc-value" style="color:${corCota}">${c?.cota_m??'N/D'}</div>
-          <div class="mc-sub">${seloCota||c?.status||'N/D'}</div>
+          <div class="mc-sub">${seloCota||(c?.cota_m==null&&c?.cache?('última: '+c.cache.cota_m+' m · '+DataService.fmtQuando(c.cache.medido_em)+' (cache)'):null)||c?.status||'N/D'}</div>
         </div>
       </div>
       <div class="g2" style="margin-bottom:14px">

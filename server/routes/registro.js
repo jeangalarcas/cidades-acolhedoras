@@ -16,7 +16,7 @@ router.post('/alerta', async (req, res) => {
       return res.status(400).json({ erro: 'titulo e nivel (amarelo|laranja|vermelho|roxo) são obrigatórios' });
     const dup = await db.query(
       `SELECT id FROM alertas_emitidos
-        WHERE cod_ibge = $1 AND titulo = $2 AND nivel = $3
+        WHERE cod_ibge IS NOT DISTINCT FROM $1 AND titulo = $2 AND nivel = $3
           AND criado_em > now() - interval '6 hours' AND encerrado_em IS NULL
         LIMIT 1`, [cod_ibge || null, titulo, nivel]);
     if (dup.rows.length) return res.json({ ok: true, id: dup.rows[0].id, duplicado: true });

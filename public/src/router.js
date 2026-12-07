@@ -41,6 +41,7 @@ const Router = {
     if (pageId === 'restinga' && window.RestingaPage) {
       if (RestingaPage._timer) RestingaPage.carregar(); else RestingaPage.iniciar();
     }
+    if (pageId === 'relatorio' && window.RelatorioPage && RelatorioPage.carregar) RelatorioPage.carregar();
     if (pageId === 'municipio') setTimeout(function(){
       MunicipioPage.iniciar(MunicipioService.getAtivo() || SGA.config.municipioAtivo);
     }, 100);

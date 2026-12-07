@@ -15,7 +15,6 @@ const PainelPage = {
           <span class="ds-badge ds-ana">ANA HidroWeb</span>
           <span class="ds-badge ds-cem">CEMADEN</span>
           <span class="ds-badge ds-cprm">CPRM</span>
-          <span class="ds-badge ds-ai">IA LSTM-v3</span>
           <button class="btn btn-outline" onclick="PainelPage.atualizar()">Atualizar</button>
         </div>
       </div>
@@ -92,7 +91,7 @@ const PainelPage = {
 
     var dados = await DataService.buscarTudo(m);
     SGA.alertasAtivos = (dados && dados.alertas) || [];
-    if (window.RegistroAlertas) RegistroAlertas.sincronizar(SGA.alertasAtivos, SGA.municipioAtivo || {});
+    if (window.RegistroAlertas) RegistroAlertas.sincronizar(SGA.alertasAtivos, m || {});
     if (window.TopBar && TopBar.atualizarAlertas) TopBar.atualizarAlertas();
     if (!dados) { body.innerHTML = PainelPage._renderSemMunicipio(); return; }
 
@@ -134,7 +133,7 @@ const PainelPage = {
         <div class="mc">
           <div class="mc-label">Rio / Cota</div>
           <div class="mc-value" style="color:${corCota}">${c?.cota_m ?? 'N/D'}</div>
-          <div class="mc-sub">${c?.status||'N/D'}</div>
+          <div class="mc-sub">${(c?.cota_m==null&&c?.cache?('última: '+c.cache.cota_m+' m · '+DataService.fmtQuando(c.cache.medido_em)+' (cache)'):null)||c?.status||'N/D'}</div>
         </div>
       </div>
 
