@@ -29,6 +29,12 @@ const TopBar = {
 
       <div class="tb-status" style="display:flex;align-items:center;gap:8px;flex-shrink:0">
         <span id="clock" class="tb-clock" style="font-size:10px;color:rgba(255,255,255,.5);font-family:monospace;white-space:nowrap">--/--/---- --:--</span>
+        <button id="tb-acessos" onclick="go('acessos')" title="Acessos e Uso (perfil admin)"
+          style="display:none;background:rgba(75,175,130,.25);border:1px solid rgba(75,175,130,.6);
+                 color:#fff;padding:4px 10px;border-radius:5px;
+                 font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0">
+          Acessos
+        </button>
         <button onclick="fazerLogout()"
           style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
                  color:rgba(255,255,255,.8);padding:4px 10px;border-radius:5px;
