@@ -81,6 +81,7 @@ const Sidebar = {
       { id:'geodados',   icon:'G',  label:'Geodados e Sociais' },
       { id:'municipio',  icon:'MU', label:'Municipio Ativo', badge:'LIVE', badgeClass:'r' },
       { id:'relatorio',  icon:'R',  label:'Relatorios e Log' },
+      { id:'acessos',    icon:'AC', label:'Acessos e Uso', badge:'ADMIN', badgeClass:'b', oculto:true },
     ]},
   ],
 
@@ -89,7 +90,7 @@ const Sidebar = {
       return `<div class="sb-section">
         <div class="sb-section-label">${s.section}</div>
         ${s.items.map(function(i) {
-          return `<div class="nav-item" onclick="go('${i.id}')" id="nav-${i.id}">
+          return `<div class="nav-item" onclick="go('${i.id}')" id="nav-${i.id}"${i.oculto ? ' style="display:none"' : ''}>
             <span style="font-size:9px;font-weight:700;opacity:.6;min-width:20px">${i.icon}</span>
             ${i.label}
             ${i.badge ? `<span class="nav-badge ${i.badgeClass||''}">${i.badge}</span>` : ''}

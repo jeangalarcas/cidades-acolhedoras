@@ -5,11 +5,12 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const { exigirLogin } = require('../auth');
 
 const NIVEIS = ['amarelo', 'laranja', 'vermelho', 'roxo'];
 
 /* POST /api/registro/alerta — grava um alerta emitido (dedup de 6h por município+título) */
-router.post('/alerta', async (req, res) => {
+router.post('/alerta', exigirLogin, async (req, res) => {
   try {
     const { cod_ibge, municipio_nome, nivel, cobrade, titulo, descricao, gatilho, fonte_dados } = req.body || {};
     if (!titulo || !NIVEIS.includes(nivel))
@@ -44,7 +45,7 @@ router.get('/alertas', async (req, res) => {
 });
 
 /* POST /api/registro/ocorrencia — evento confirmado em campo */
-router.post('/ocorrencia', async (req, res) => {
+router.post('/ocorrencia', exigirLogin, async (req, res) => {
   try {
     const { cod_ibge, municipio_nome, cobrade, descricao, dados } = req.body || {};
     if (!descricao) return res.status(400).json({ erro: 'descricao é obrigatória' });

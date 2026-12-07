@@ -175,14 +175,15 @@ const RelatosPage = {
     if (this._timer) clearInterval(this._timer);
     this._timer = setInterval(function() {
       var pg = document.getElementById('p-relatos');
-      if (pg && pg.classList.contains('active') && self.chave()) self.carregar();
+      if (pg && pg.classList.contains('active') && (self.chave() || (window.Auth && Auth.token()))) self.carregar();
     }, 2 * 60 * 1000);
   },
 
   async carregar(manual) {
     var tbody = document.getElementById('rc-tbody');
     if (!tbody) return;
-    if (!this.chave()) return this._mostrarAuth(false);
+    var logado = !!(window.Auth && Auth.token());
+    if (!this.chave() && !logado) return this._mostrarAuth(false);
 
     var a = document.getElementById('rc-auth'), p = document.getElementById('rc-painel');
     if (a) a.style.display = 'none';
@@ -195,10 +196,11 @@ const RelatosPage = {
 
     try {
       if (manual) tbody.innerHTML = '<tr><td colspan="8" style="padding:18px;text-align:center;color:var(--text-3)">Atualizando…</td></tr>';
-      var url = api + '/api/cidadao/relatos?chave=' + encodeURIComponent(this.chave()) + '&limite=300';
+      var url = api + '/api/cidadao/relatos?limite=300';
+      if (this.chave()) url += '&chave=' + encodeURIComponent(this.chave());
       if (st)  url += '&status=' + encodeURIComponent(st);
       if (mun) url += '&ibge=' + encodeURIComponent(mun);
-      var resp = await fetch(url);
+      var resp = await fetch(url, { headers: window.Auth ? Auth.headers() : {} });
       if (resp.status === 403) { localStorage.removeItem('sga_relatos_chave'); return this._mostrarAuth(true); }
       var d = await resp.json();
       if (!resp.ok) throw new Error(d.erro || 'HTTP ' + resp.status);
@@ -349,10 +351,10 @@ const RelatosPage = {
     if (!st) return;
     var api = (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com';
     try {
-      var resp = await fetch(api + '/api/cidadao/relato/' + id + '/status?chave=' +
-        encodeURIComponent(this.chave()), {
+      var resp = await fetch(api + '/api/cidadao/relato/' + id + '/status' +
+        (this.chave() ? '?chave=' + encodeURIComponent(this.chave()) : ''), {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: window.Auth ? Auth.headers({ 'Content-Type': 'application/json' }) : { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: st, obs: obs || null }),
       });
       var d = await resp.json();

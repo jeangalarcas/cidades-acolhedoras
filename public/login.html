@@ -223,9 +223,17 @@
         localStorage.setItem('sga_session', JSON.stringify({
           access_token: data.access_token,
           expires_at:   data.expires_at,
-          email:        data.user.email,
-          role:         data.user.email.startsWith('admin') ? 'admin' : 'demo'
+          email:        data.user.email
         }));
+        // Registro do login para o relatório de acessos (o perfil admin é decidido no servidor).
+        // keepalive: o envio termina mesmo com a troca de página; falha não impede a entrada.
+        try {
+          fetch('https://sga-api-1705.onrender.com/api/acessos/evento', {
+            method: 'POST', keepalive: true,
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + data.access_token },
+            body: JSON.stringify({ evento: 'login' })
+          }).catch(function(){});
+        } catch (e) {}
         window.location.href = 'selecionar.html';
       } else {
         throw new Error(data.error_description || 'Credenciais inválidas');

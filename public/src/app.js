@@ -21,6 +21,12 @@ const App = {
     this.initSparklines();
     this.startDataRefresh();
 
+    // Item de menu do admin: só aparece se o servidor confirmar o perfil
+    if (window.Auth) Auth.eu().then(function (u) {
+      var n = document.getElementById('nav-acessos');
+      if (n && u && u.admin) n.style.display = '';
+    });
+
     // 4. Carregar tabela de municípios em background
     setTimeout(function() { MunicipiosPage.iniciar(); }, 1200);
     if (window.PainelSituacao) setTimeout(function() { PainelSituacao.iniciar(); }, 900);
@@ -36,6 +42,7 @@ const App = {
       setTimeout(async function() {
         var m = await MunicipioService.ativar(munId);
         if (m) {
+          if (window.Auth) Auth.registrar('municipio', m.nome || munId);
           MunicipioPage.iniciar(m);
           App._atualizarTopbar(m.nome, m.risco ? m.risco.nivel_str : '');
         }
@@ -43,6 +50,7 @@ const App = {
     } else if (bacId) {
       // Vindo do seletor com bacia hidrográfica oficial (modo bacia)
       Router.go('mapa');
+      if (window.Auth) Auth.registrar('municipio', 'bacia ' + bacId);
       if (window.BaciaMode) BaciaMode.iniciar(bacId);
       else App._atualizarTopbar('Bacia — ' + bacId, '');
     } else if (SGA.config.municipioAtivo) {
@@ -102,6 +110,7 @@ const App = {
           ${CanaisPage.render()}
           ${MunicipioPage.render()}
           ${RelatorioPage.render()}
+          ${AcessosPage.render()}
         </div>
       </div>
     `;

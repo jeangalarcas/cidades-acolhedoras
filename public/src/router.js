@@ -2,7 +2,7 @@ const Router = {
   pages: [
     'painel','controle','mapa','alertas','fluxo','sensores','integracoes',
     'hidroweb','geodados','ia','municipios','analise','abrigos','canais',
-    'municipio','relatorio','relatos','restinga'
+    'municipio','relatorio','relatos','restinga','acessos'
   ],
 
   go(pageId) {
@@ -16,6 +16,8 @@ const Router = {
     document.querySelectorAll('.page').forEach(function(p){ p.classList.remove('active'); });
     var pageEl = document.getElementById('p-' + pageId);
     if (pageEl) pageEl.classList.add('active');
+
+    if (window.Auth) Auth.registrar('tela', pageId);
 
     // Fechar sidebar no mobile
     if (window.innerWidth <= 768) closeSidebar();
@@ -41,6 +43,7 @@ const Router = {
     if (pageId === 'restinga' && window.RestingaPage) {
       if (RestingaPage._timer) RestingaPage.carregar(); else RestingaPage.iniciar();
     }
+    if (pageId === 'acessos' && window.AcessosPage) AcessosPage.carregar();
     if (pageId === 'relatorio' && window.RelatorioPage && RelatorioPage.carregar) RelatorioPage.carregar();
     if (pageId === 'municipio') setTimeout(function(){
       MunicipioPage.iniciar(MunicipioService.getAtivo() || SGA.config.municipioAtivo);

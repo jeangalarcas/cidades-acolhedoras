@@ -93,6 +93,16 @@ const TIPOS = [
 const chaveOk = (req) =>
   process.env.ANA_SYNC_TOKEN && req.query.chave === process.env.ANA_SYNC_TOKEN;
 
+/* Acesso do gestor aos dados pessoais: login do operador (preferido — fica registrado
+   quem consultou) ou, na transição, a chave de operação antiga. */
+const { usuarioDaRequisicao } = require('../auth');
+const acessos = require('./acessos');
+async function gestorOk(req) {
+  const u = await usuarioDaRequisicao(req);
+  if (u) { req.usuario = u; return true; }
+  return !!chaveOk(req);
+}
+
 /* ── GET /api/cidadao/tipos ───────────────────────────────────────────────── */
 router.get('/tipos', (req, res) => res.json({ tipos: TIPOS }));
 
@@ -211,7 +221,7 @@ router.get('/relato/:protocolo', async (req, res) => {
 /* ── PREFEITURA: lista completa (com dados do cidadão) ────────────────────── */
 router.get('/relatos', async (req, res) => {
   try {
-    if (!chaveOk(req)) return res.status(403).json({ erro: 'chave inválida' });
+    if (!(await gestorOk(req))) return res.status(403).json({ erro: 'login ou chave necessários' });
     const limite = Math.min(parseInt(req.query.limite || '100', 10), 300);
     const ibge = req.query.ibge ? parseInt(req.query.ibge, 10) : null;
     const status = req.query.status || null;
@@ -221,6 +231,8 @@ router.get('/relatos', async (req, res) => {
         WHERE ($1::int  IS NULL OR r.cod_ibge = $1)
           AND ($2::text IS NULL OR r.status = $2)
         ORDER BY r.criado_em DESC LIMIT $3`, [ibge, status, limite]);
+    if (req.usuario) acessos.registrar(req.usuario, 'relatos_consulta',
+      'ibge=' + (ibge || 'todos') + ' status=' + (status || 'todos') + ' n=' + rows.length, req);
     res.json({ total: rows.length, relatos: rows });
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
@@ -228,7 +240,7 @@ router.get('/relatos', async (req, res) => {
 /* ── PREFEITURA: mudança de status (com trilha) ───────────────────────────── */
 router.patch('/relato/:id/status', express.json(), async (req, res) => {
   try {
-    if (!chaveOk(req)) return res.status(403).json({ erro: 'chave inválida' });
+    if (!(await gestorOk(req))) return res.status(403).json({ erro: 'login ou chave necessários' });
     const { status, obs } = req.body || {};
     const VALIDOS = ['recebido', 'em_analise', 'em_atendimento', 'resolvido', 'improcedente'];
     if (!VALIDOS.includes(status)) return res.status(400).json({ erro: 'status inválido' });
@@ -239,6 +251,7 @@ router.patch('/relato/:id/status', express.json(), async (req, res) => {
         WHERE id = $1 RETURNING protocolo, status`, 
       [parseInt(req.params.id, 10), status, obs || null]);
     if (!r.rows.length) return res.status(404).json({ erro: 'relato não encontrado' });
+    if (req.usuario) acessos.registrar(req.usuario, 'relato_status', r.rows[0].protocolo + ' → ' + status, req);
     res.json({ ok: true, ...r.rows[0] });
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
