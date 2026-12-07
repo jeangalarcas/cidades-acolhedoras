@@ -24,7 +24,9 @@ const App = {
     // Item de menu do admin: só aparece se o servidor confirmar o perfil
     if (window.Auth) Auth.eu().then(function (u) {
       var n = document.getElementById('nav-acessos');
+      var b = document.getElementById('tb-acessos');   // atalho no topo: o item do menu fica abaixo da dobra em telas baixas
       if (n && u && u.admin) n.style.display = '';
+      if (b && u && u.admin) b.style.display = '';
     });
 
     // 4. Carregar tabela de municípios em background
