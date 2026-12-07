@@ -28,10 +28,6 @@ const TopBar = {
       </div>
 
       <div class="tb-status" style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-        <div class="ts-item" style="display:flex;align-items:center;gap:4px;font-size:10px"><span style="width:6px;height:6px;border-radius:50%;background:#4BAF82;display:inline-block"></span>OSM</div>
-        <div class="ts-item" style="display:flex;align-items:center;gap:4px;font-size:10px"><span style="width:6px;height:6px;border-radius:50%;background:#4BAF82;display:inline-block"></span>ANA</div>
-        <div class="ts-item" style="display:flex;align-items:center;gap:4px;font-size:10px"><span style="width:6px;height:6px;border-radius:50%;background:#4BAF82;display:inline-block"></span>CPRM</div>
-        <div class="ts-item" style="display:flex;align-items:center;gap:4px;font-size:10px"><span style="width:6px;height:6px;border-radius:50%;background:#E8A23A;display:inline-block"></span>IA</div>
         <span id="clock" class="tb-clock" style="font-size:10px;color:rgba(255,255,255,.5);font-family:monospace;white-space:nowrap">--/--/---- --:--</span>
         <button onclick="fazerLogout()"
           style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
@@ -85,6 +81,7 @@ const Sidebar = {
       { id:'geodados',   icon:'G',  label:'Geodados e Sociais' },
       { id:'municipio',  icon:'MU', label:'Municipio Ativo', badge:'LIVE', badgeClass:'r' },
       { id:'relatorio',  icon:'R',  label:'Relatorios e Log' },
+      { id:'acessos',    icon:'AC', label:'Acessos e Uso', badge:'ADMIN', badgeClass:'b', oculto:true },
     ]},
   ],
 
@@ -93,7 +90,7 @@ const Sidebar = {
       return `<div class="sb-section">
         <div class="sb-section-label">${s.section}</div>
         ${s.items.map(function(i) {
-          return `<div class="nav-item" onclick="go('${i.id}')" id="nav-${i.id}">
+          return `<div class="nav-item" onclick="go('${i.id}')" id="nav-${i.id}"${i.oculto ? ' style="display:none"' : ''}>
             <span style="font-size:9px;font-weight:700;opacity:.6;min-width:20px">${i.icon}</span>
             ${i.label}
             ${i.badge ? `<span class="nav-badge ${i.badgeClass||''}">${i.badge}</span>` : ''}

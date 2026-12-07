@@ -3,6 +3,7 @@ const express = require('express');
 const cors    = require('cors');
 
 const app = express();
+app.disable('x-powered-by');
 app.use(cors());
 app.use(express.json());
 
@@ -17,6 +18,7 @@ app.use('/api/sace', require('./routes/sace'));
 app.use('/api/bacias', require('./routes/bacias'));
 app.use('/api/cidadao', require('./routes/cidadao'));
 app.use('/api/cameras', require('./routes/cameras'));
+app.use('/api/acessos', require('./routes/acessos'));
 
 app.get('/health', (req, res) =>
   res.json({ status: 'ok', ts: new Date(), version: 'SGA v3', municipios: 497 })

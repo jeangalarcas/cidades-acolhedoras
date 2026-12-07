@@ -18,9 +18,12 @@ const EscalaRS = {
 
   /* Converte a escala interna do motor para a escala oficial */
   doMotor(nivelInterno) {
-    const mapa = { 'Atenção': 'amarelo', 'Alto': 'laranja', 'Alerta': 'laranja',
-                   'Crítico': 'vermelho', 'Emergência': 'roxo' };
-    return mapa[nivelInterno] || 'amarelo';
+    const mapa = { 'atencao': 'amarelo', 'alto': 'laranja', 'alerta': 'laranja',
+                   'critico': 'vermelho', 'emergencia': 'roxo' };
+    // O motor grava 'Critico'/'Atencao' SEM acento; a comparação ignora acento e caixa.
+    // (Antes, 'Critico' não casava com 'Crítico' e a inundação era registrada como amarelo.)
+    const chave = String(nivelInterno || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return mapa[chave] || 'amarelo';
   },
 
   info(nivel) { return this.niveis[nivel] || this.niveis.amarelo; },

@@ -64,7 +64,7 @@ async function tokenANA() {
 }
 
 /* GET autenticado na ANA (params já com nomes oficiais) */
-async function anaGet(path, params) {
+async function anaGet(path, params, _retentou) {
   const t = await tokenANA();
   const q = Object.entries(params || {})
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
@@ -73,6 +73,12 @@ async function anaGet(path, params) {
     headers: { accept: '*/*', Authorization: 'Bearer ' + t },
     signal: AbortSignal.timeout(6000),   // fail-fast: 6s e o plano B assume
   });
+  // Token recusado antes do prazo do cache (401 contínuo visto em 07/12/2026):
+  // descarta o token guardado e tenta UMA vez com um token novo.
+  if (r.status === 401 && !_retentou) {
+    _token = null; _tokenExpira = 0;
+    return anaGet(path, params, true);
+  }
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(`ANA ${path}: HTTP ${r.status}`);
   return j || {};
@@ -260,7 +266,7 @@ router.get('/serie/:codigo', async (req, res) => {
 router.get('/cota-municipio/:cod_ibge', async (req, res) => {
   try {
     const { rows } = await db.query(`
-      SELECT e.codigo, e.nome, e.rio_nome,
+      SELECT e.codigo, e.nome, e.rio_nome, e.ultima_cota_cm, e.ultima_medicao_em,
              round((extensions.ST_DistanceSphere(e.geom,
                extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326))/1000)::numeric,1) AS dist_km,
              cr.cota_atencao_cm, cr.cota_alerta_cm, cr.cota_inundacao_cm, cr.fonte AS ref_fonte
@@ -308,6 +314,13 @@ router.get('/cota-municipio/:cod_ibge', async (req, res) => {
       cota_alerta_m: est.cota_alerta_cm != null ? +(est.cota_alerta_cm/100).toFixed(2) : 3.5,
       cota_emergencia_m: est.cota_inundacao_cm != null ? +(est.cota_inundacao_cm/100).toFixed(2) : 4,
       medido_em: u ? u.medEm : null,
+      // Sem leitura ao vivo: última leitura guardada no banco, em campo SEPARADO.
+      // Não entra em cota_m nem no cálculo de alertas — é informativa e traz o horário.
+      cache: cota == null && est.ultima_cota_cm != null ? {
+        cota_m: +(est.ultima_cota_cm / 100).toFixed(2),
+        medido_em: est.ultima_medicao_em,
+        fonte: 'ANA — última leitura em cache do banco',
+      } : null,
     });
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });

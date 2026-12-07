@@ -23,7 +23,7 @@
 })();</script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="SGA Ã¢â‚¬â€ Sistema de GestÃƒÂ£o e Alertas Ã‚Â· Cidades Acolhedoras Ã‚Â· RS">
+  <meta name="description" content="SGA — Sistema de Gestão e Alertas · Cidades Acolhedoras · RS">
   <title>SGA - Cidades Acolhedoras RS</title>
   <link rel="icon" type="image/png" href="/app/icon-192.png">
 
@@ -33,13 +33,12 @@
   <!-- Estilos do sistema -->
   <link rel="stylesheet" href="/src/styles/variables.css">
   <link rel="stylesheet" href="/src/styles/tema-comando.css">
-  <link rel="stylesheet" href="/src/styles/mobile.css">
   <link rel="stylesheet" href="/src/styles/base.css">
   <link rel="stylesheet" href="/src/styles/layout.css">
   <link rel="stylesheet" href="/src/styles/components.css">
   <link rel="stylesheet" href="/src/styles/map.css">
 
-  <!-- Seletor de municÃƒÂ­pio (msel) -->
+  <!-- Seletor de município (msel) -->
   <style>
     .msel-select{padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:11px;font-family:var(--font);background:var(--white)}
     .msel-item{display:flex;align-items:center;gap:9px;padding:9px 14px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .1s}
@@ -67,9 +66,9 @@
       display:flex;flex-direction:column;align-items:center;justify-content:center;
       font-family:-apple-system,sans-serif;color:#fff;gap:16px;z-index:9999
     ">
-      <div style="font-size:13px;font-weight:700;background:#4BAF82;padding:4px 12px;border-radius:4px;letter-spacing:.6px">SGA Ã‚Â· v3</div>
+      <div style="font-size:13px;font-weight:700;background:#4BAF82;padding:4px 12px;border-radius:4px;letter-spacing:.6px">SGA · v3</div>
       <div style="font-size:18px;font-weight:600">Cidades Acolhedoras</div>
-      <div style="font-size:12px;color:rgba(255,255,255,.55)">Rio Grande do Sul Ã‚Â· 497 MunicÃƒÂ­pios</div>
+      <div style="font-size:12px;color:rgba(255,255,255,.55)">Rio Grande do Sul · 497 Municípios</div>
       <div style="width:200px;height:3px;background:rgba(255,255,255,.15);border-radius:2px;overflow:hidden;margin-top:8px">
         <div id="load-bar" style="height:100%;background:#4BAF82;border-radius:2px;width:0%;transition:width .4s"></div>
       </div>
@@ -100,13 +99,13 @@
   <!-- Estado global -->
   <script src="/src/state.js"></script>
 
-  <!-- UtilitÃƒÂ¡rios -->
+  <!-- Utilitários -->
   <script src="/src/utils/formatters.js"></script>
   <script src="/src/utils/sparklineUtils.js"></script>
   <script src="/src/utils/mapUtils.js"></script>
   <script src="/src/utils/municipioInit.js"></script>
 
-  <!-- ServiÃƒÂ§os -->
+  <!-- Serviços -->
   <script src="/src/services/dataService.js"></script>
   <script src="/src/services/canoasService.js"></script>
   <script src="/src/services/municipioService.js"></script>
@@ -120,7 +119,7 @@
 
   <!-- Componentes de Layout -->
   <script src="/src/components/TopBar.js"></script>
-  <!-- PÃƒÂ¡ginas -->
+  <!-- Páginas -->
   <script src="/src/pages/Painel.js"></script>
   <script src="/src/pages/Controle.js"></script>
   <script src="/src/pages/Mapa.js"></script>
@@ -131,11 +130,13 @@
   <script src="/src/pages/Canoas.js"></script>
   <script src="/src/pages/PaginasRestantes.js"></script>
   <script src="/src/pages/Restinga.js"></script>
+  <script src="/src/pages/Acessos.js"></script>
 
   <!-- Router + App -->
   <script src="/src/router.js"></script>
   <script src="/src/components/painelSituacao.js"></script>
 <script src="/src/services/escalaRS.js"></script>
+<script src="/src/services/auth.js"></script>
 <script src="/src/services/registroAlertas.js"></script>
 
   <script src="/src/services/camadasCheia.js"></script>

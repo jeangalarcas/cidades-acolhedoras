@@ -3,28 +3,30 @@
  */
 const FluxoPage = {
   render() {
+    // Modelo de referência do protocolo. NÃO representa evento em curso:
+    // nenhuma etapa é marcada como concluída e não há números de envio.
     const etapas = [
-      { n:1, titulo:'Detecção automática',   icone:'📡', status:'done',
-        desc:'Sensores IoT + ANA HidroWeb ultrapassaram limiar às 11:42',
-        checklist:['Cota do rio: acima do limite','Pluviometro: acima do limite','Solo: saturado'] },
-      { n:2, titulo:'Validação IA',           icone:'🧠', status:'done',
-        desc:'Modelo LSTM-v3 confirmou risco crítico com 94% de confiança',
-        checklist:['Score Camada 2: 0.94 (>0.65 ✓)','IA LSTM: P(evento)=0.94','IC 90%: [0.89 — 0.97]'] },
-      { n:3, titulo:'Emissão de alerta',      icone:'🔔', status:'active',
-        desc:'Alertas críticos emitidos para 3 municípios. Defesa Civil notificada.',
-        checklist:['App push: 12.480 dispositivos ✓','WhatsApp: 3.820 CadÚnico ✓','Telegram DC: enviado ✓','SMS em processamento...'] },
-      { n:4, titulo:'Notificação população',  icone:'📣', status:'active',
-        desc:'Sirenes ativadas no municipio. Radio FM em transmissao de emergencia.',
-        checklist:['Sirenes IoT: 4/6 ativas','Rádio FM: ao ar ✓','SMS CadÚnico: 3.820 envios'] },
-      { n:5, titulo:'Ação Defesa Civil',      icone:'🛡', status:'pending',
-        desc:'Aguardando confirmação do secretário Vanderlei Marcos',
-        checklist:['Plano de contingência: pronto','Equipes em stand-by','SAMU: 8 viaturas alertadas'] },
+      { n:1, titulo:'Detecção',               icone:'📡', status:'pending',
+        desc:'Régua, pluviômetro ou aviso oficial ultrapassa o limiar cadastrado.',
+        checklist:['Cota do rio × limiar oficial SGB/SACE','Chuva acumulada (CEMADEN/ANA)','Aviso do INMET para o município'] },
+      { n:2, titulo:'Validação técnica',      icone:'🔎', status:'pending',
+        desc:'O operador confere a leitura na fonte oficial antes de qualquer emissão.',
+        checklist:['Leitura confirmada na fonte','Horário da medição conferido','Tendência do rio (subindo/descendo)'] },
+      { n:3, titulo:'Registro do alerta',     icone:'🔔', status:'pending',
+        desc:'O alerta entra na trilha de auditoria (COBRADE) com nível, fonte e horário.',
+        checklist:['Nível na escala DC-RS','Fonte e horário registrados','Defesa Civil municipal comunicada'] },
+      { n:4, titulo:'Aviso à população',      icone:'📣', status:'pending',
+        desc:'Feito pelos canais oficiais da Defesa Civil. O SGA ainda não envia mensagens.',
+        checklist:['Canais oficiais da Defesa Civil','Rádio e imprensa locais','Envio pelo SGA: não implantado'] },
+      { n:5, titulo:'Ação da Defesa Civil',   icone:'🛡', status:'pending',
+        desc:'Decisão da autoridade municipal conforme o plano de contingência (PLANCON).',
+        checklist:['Plano de contingência','Equipes de campo','Serviços de emergência'] },
       { n:6, titulo:'Evacuação assistida',    icone:'🚌', status:'pending',
-        desc:'PCDs e idosos: 840 pessoas · SUAS/CRAS mobilizados',
-        checklist:['Rotas de fuga: RS-471 (Norte)','Ônibus municipais: a mobilizar','CRAS Guajuviras: a acionar'] },
+        desc:'Prioridade a idosos, pessoas com deficiência e áreas de risco mapeadas.',
+        checklist:['Rotas de saída','Transporte','Rede socioassistencial (CRAS/SUAS)'] },
       { n:7, titulo:'Ativação de abrigos',    icone:'🏠', status:'pending',
-        desc:'4 abrigos disponíveis · 6.700 vagas livres',
-        checklist:['Abrigo principal: vagas disponiveis','Abrigo secundario: vagas disponiveis','Abrigo terciario: vagas disponiveis'] },
+        desc:'Locais listados em "Abrigos e Rotas", a confirmar pela Defesa Civil.',
+        checklist:['Abrigos confirmados','Vagas e insumos','Registro das famílias acolhidas'] },
     ];
 
     return `
@@ -32,10 +34,10 @@ const FluxoPage = {
       <div class="page-header">
         <div>
           <div class="page-title">Fluxo de Decisão</div>
-          <div class="page-sub">Protocolo de 7 etapas · Atualizado em tempo real</div>
+          <div class="page-sub">Protocolo de 7 etapas · modelo de referência — não representa evento em curso</div>
         </div>
         <div class="page-actions">
-          <span class="pill pill-red">Evento ativo — Rio Pardo</span>
+          <span class="pill pill-gray">Modelo de referência</span>
         </div>
       </div>
       <div class="page-body">
@@ -48,7 +50,7 @@ const FluxoPage = {
                 <span style="font-size:18px">${e.icone}</span>
                 Etapa ${e.n}: ${e.titulo}
                 <span class="pill ${e.status==='done'?'pill-green':e.status==='active'?'pill-red':'pill-gray'}" style="margin-left:6px">
-                  ${e.status==='done'?'Concluído':e.status==='active'?'Em andamento':'Pendente'}
+                  ${e.status==='done'?'Concluído':e.status==='active'?'Em andamento':'Etapa do protocolo'}
                 </span>
               </div>
             </div>
@@ -79,7 +81,6 @@ const SensoresPage = {
     const pluvio = SGA.sensoresPluvio || [];
     const solo   = SGA.sensoresSolo   || [];
     const totalSensores = hidro.length + pluvio.length + solo.length;
-    const ativos = Math.max(totalSensores - 1, 0);
     const info = SGA.sensoresInfo || {};
     const sub = info.bacia
       ? `Bacia ${info.bacia} · ${info.exibFlu}${info.totalFlu > info.exibFlu ? ' de ' + info.totalFlu : ''} réguas · `
@@ -93,8 +94,7 @@ const SensoresPage = {
           <div class="page-sub">${sub}</div>
         </div>
         <div class="page-actions">
-          <span class="pill pill-green">${ativos} ativos</span>
-          <span class="pill pill-gray">1 offline</span>
+          <span class="pill pill-gray">${totalSensores} listados</span>
         </div>
       </div>
       <div class="page-body">
@@ -193,18 +193,15 @@ const IntegracoesPage = {
   ],
 
   render() {
-    const ativos  = this._integracoes.filter(i => i.status === 'g').length;
-    const parcial = this._integracoes.filter(i => i.status === 'y').length;
     return `
     <div class="page" id="p-integracoes">
       <div class="page-header">
         <div>
           <div class="page-title">Integrações de Dados</div>
-          <div class="page-sub">16 fontes integradas · ${ativos} ativas · ${parcial} parcial</div>
+          <div class="page-sub">${this._integracoes.length} fontes configuradas · esta tela não monitora o estado de cada fonte</div>
         </div>
         <div class="page-actions">
-          <span class="pill pill-green">${ativos} online</span>
-          <span class="pill pill-amber">${parcial} parcial</span>
+          <span class="pill pill-gray">${this._integracoes.length} fontes</span>
         </div>
       </div>
       <div class="page-body">
@@ -213,7 +210,6 @@ const IntegracoesPage = {
             <div class="int-card ${i.status === 'y' ? 'warn' : 'active'}">
               <div class="int-head">
                 <span class="int-name">${i.nome}</span>
-                <span class="int-dot ${i.status}"></span>
               </div>
               <div class="int-desc">${i.desc}</div>
               <div>
@@ -740,33 +736,36 @@ window.AbrigosPage = AbrigosPage;
  */
 const CanaisPage = {
   render() {
+    // Nenhum destes canais está implantado: o SGA ainda não envia avisos.
+    // A lista é o planejamento; números só entram aqui quando vierem de envio real.
     const canais = [
-      { nome:'App Cidades Acolhedoras', icone:'📱', status:'ok',   desc:'12.480 dispositivos registrados · Push iOS/Android' },
-      { nome:'SMS Twilio',              icone:'💬', status:'ok',   desc:'CadÚnico prioritário · 3.820 famílias' },
-      { nome:'WhatsApp Business',       icone:'🟢', status:'ok',   desc:'Grupos Defesa Civil + CadÚnico' },
-      { nome:'Rádio FM Emergência',     icone:'📻', status:'ok',   desc:'Frequência 101.5 FM · Cobertura regional' },
-      { nome:'Sirenes IoT',             icone:'🚨', status:'warn', desc:'6 sirenes · 4 ativas · 2 em manutenção' },
-      { nome:'Telegram Técnico',        icone:'✈️', status:'ok',   desc:'Canal Defesa Civil RS · Gestores municipais' },
-      { nome:'TV Regional',             icone:'📺', status:'ok',   desc:'Emissoras regionais RS · Crawl de emergência' },
-      { nome:'E-mail institucional',    icone:'📧', status:'ok',   desc:'Prefeituras · Defesa Civil · Secretarias' },
-      { nome:'Wearables',               icone:'⌚', status:'ok',   desc:'Samsung Health + Apple Health · Vibração' },
+      { nome:'App SGA Cidadão (notificação)', icone:'📱', desc:'Aviso no celular por localização · em projeto' },
+      { nome:'SMS',                           icone:'💬', desc:'Depende de contrato com operadora/integrador' },
+      { nome:'WhatsApp',                      icone:'🟢', desc:'Depende de conta WhatsApp Business' },
+      { nome:'Telegram',                      icone:'✈️', desc:'Canal técnico para gestores' },
+      { nome:'E-mail institucional',          icone:'📧', desc:'Prefeituras e Defesa Civil' },
+      { nome:'Rádio / TV',                    icone:'📻', desc:'Por convênio com emissoras locais' },
+      { nome:'Sirenes',                       icone:'🚨', desc:'Depende de equipamento instalado no município' },
     ];
     return `
     <div class="page" id="p-canais">
       <div class="page-header">
         <div>
           <div class="page-title">Canais de Emissão</div>
-          <div class="page-sub">9 canais ativos · Escalonamento por nível de alerta</div>
+          <div class="page-sub">Nenhum canal em operação · o aviso à população segue pelos canais oficiais da Defesa Civil</div>
+        </div>
+        <div class="page-actions">
+          <span class="pill pill-gray">0 de ${canais.length} implantados</span>
         </div>
       </div>
       <div class="page-body">
         <div class="channel-grid">
           ${canais.map(c => `
-            <div class="channel-card ${c.status === 'ok' ? 'active' : ''}">
+            <div class="channel-card">
               <div style="font-size:20px;margin-bottom:4px">${c.icone}</div>
               <div class="ch-name">${c.nome}</div>
               <div class="ch-desc">${c.desc}</div>
-              <div class="ch-status ${c.status}">${c.status === 'ok' ? '✓ Online' : '⚠ Parcial'}</div>
+              <div class="ch-status warn">○ Não implantado</div>
             </div>
           `).join('')}
         </div>
@@ -781,44 +780,75 @@ window.CanaisPage = CanaisPage;
  * SGA — Relatórios & Log
  */
 const RelatorioPage = {
+  _dados: [],
+  _API: (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com',
+  _esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) {
+      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch];
+    });
+  },
   render() {
-    const logs = [
-      { hora:'14:32', tipo:'r', msg:'Alerta Critico emitido',              sub:'Nivel de alerta atingido' },
-      { hora:'14:18', tipo:'r', msg:'LSTM-v3 confirmou risco crítico 94%',              sub:'Previsão: pico às 16h com IC90% [0.89–0.97]' },
-      { hora:'12:55', tipo:'y', msg:'PV-02 Serra Botucaraí: 138mm/h',                  sub:'Limiar de 80mm/h ultrapassado' },
-      { hora:'12:18', tipo:'y', msg:'Alerta Alto emitido — solo saturado',              sub:'T-04: 89% · I-02: 2,8mm/dia' },
-      { hora:'11:42', tipo:'r', msg:'Cota ANA 87480000 ultrapassou 3,5m',              sub:'Leitura: 4,2m → 4,8m em 50min' },
-      { hora:'09:00', tipo:'g', msg:'Sincronização de dados ANA/CEMADEN concluída',    sub:'6 estações · 5 pluviômetros' },
-      { hora:'06:00', tipo:'g', msg:'Retreino diário do modelo LSTM cancelado',        sub:'Dados insuficientes para nova iteração' },
-    ];
     return `
     <div class="page" id="p-relatorio">
       <div class="page-header">
         <div>
           <div class="page-title">Relatórios & Log de Eventos</div>
-          <div class="page-sub">Histórico em tempo real · Exportação CSV/PDF</div>
+          <div class="page-sub" id="rel-sub">Trilha de auditoria (COBRADE) · alertas registrados pelo SGA</div>
         </div>
         <div class="page-actions">
-          <button class="btn btn-outline" onclick="ExportUtils.toCSV(SGA.alertas,'alertas-sga')">⬇ CSV</button>
+          <button class="btn btn-outline" onclick="RelatorioPage.carregar()">↺ Atualizar</button>
+          <button class="btn btn-outline" onclick="ExportUtils.toCSV(RelatorioPage._csv(),'alertas-sga')">⬇ CSV</button>
           <button class="btn btn-outline" onclick="ExportUtils.printPage()">🖨 Imprimir</button>
         </div>
       </div>
       <div class="page-body">
         <div class="card">
-          <div class="card-header"><div class="card-title">📋 Log de Eventos — Hoje</div></div>
-          ${logs.map(l => `
-            <div class="log-row">
-              <span class="log-time">${l.hora}</span>
-              <span class="log-dot" style="background:${l.tipo==='r'?'var(--red)':l.tipo==='y'?'var(--amber)':'var(--green-light)'}"></span>
-              <div class="log-body">
-                ${l.msg}
-                <div class="log-sub">${l.sub}</div>
-              </div>
-            </div>
-          `).join('')}
+          <div class="card-header"><div class="card-title">📋 Alertas registrados — mais recentes</div></div>
+          <div id="rel-log"><div style="padding:16px;text-align:center;font-size:12px;color:var(--text-3)">Abra esta página para carregar o histórico.</div></div>
         </div>
       </div>
     </div>`;
+  },
+  _csv() {
+    return this._dados.map(function (a) {
+      var limpa = function (v) { return String(v == null ? '' : v).replace(/[,\r\n]+/g, ' '); };
+      return { criado_em: a.criado_em, nivel: a.nivel, cobrade: a.cobrade || '', cod_ibge: a.cod_ibge || '',
+               municipio: limpa(a.municipio_nome), titulo: limpa(a.titulo), fonte: limpa(a.fonte_dados) };
+    });
+  },
+  async carregar() {
+    var el = document.getElementById('rel-log'); if (!el) return;
+    var self = this;
+    var aviso = function (t, cor) {
+      el.innerHTML = '<div style="padding:16px;text-align:center;font-size:12px;color:' + cor + '">' + t + '</div>';
+    };
+    aviso('Carregando histórico…', 'var(--text-3)');
+    try {
+      var r = await fetch(this._API + '/api/registro/alertas?limite=50', { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var d = await r.json();
+      this._dados = Array.isArray(d.alertas) ? d.alertas : [];
+    } catch (e) {
+      this._dados = [];
+      return aviso('Histórico indisponível no momento (' + self._esc(e.message) + ').', 'var(--amber)');
+    }
+    if (!this._dados.length) return aviso('Nenhum alerta registrado.', 'var(--text-3)');
+    var cores = { amarelo:'#E6C229', laranja:'#E8842C', vermelho:'#C0392B', roxo:'#7D3C98' };
+    var quando = function (iso) {
+      var dt = new Date(iso); if (isNaN(dt)) return '—';
+      return dt.toLocaleString('pt-BR', { timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+    };
+    el.innerHTML = this._dados.map(function (a) {
+      return '<div class="log-row">' +
+        '<span class="log-time" style="width:92px">' + quando(a.criado_em) + '</span>' +
+        '<span class="log-dot" style="background:' + (cores[a.nivel] || 'var(--border)') + '"></span>' +
+        '<div class="log-body">' + self._esc(a.titulo) +
+          '<div class="log-sub">' + self._esc(a.municipio_nome || 'município não registrado') +
+            ' · nível ' + self._esc(a.nivel) + (a.fonte_dados ? ' · ' + self._esc(a.fonte_dados) : '') + '</div>' +
+        '</div></div>';
+    }).join('');
+    var sub = document.getElementById('rel-sub');
+    if (sub) sub.textContent = 'Trilha de auditoria (COBRADE) · ' + this._dados.length + ' registros mais recentes';
   },
 };
 window.RelatorioPage = RelatorioPage;

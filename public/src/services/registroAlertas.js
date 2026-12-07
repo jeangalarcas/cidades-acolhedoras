@@ -11,7 +11,7 @@ const RegistroAlertas = {
       const nivel = window.EscalaRS ? EscalaRS.doMotor(a.nivel || a.tipo) : 'amarelo';
       fetch(this._API + '/api/registro/alerta', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: window.Auth ? Auth.headers({ 'Content-Type': 'application/json' }) : { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           cod_ibge: municipio && municipio.cod_ibge,
           municipio_nome: municipio && municipio.nome,

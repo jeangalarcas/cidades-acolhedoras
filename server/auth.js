@@ -1,0 +1,89 @@
+/**
+ * SGA — Autenticação da API.
+ *
+ * O painel faz login no Supabase Auth e envia o token em
+ *   Authorization: Bearer <access_token>
+ * Aqui o token é validado perguntando ao próprio Supabase (GET /auth/v1/user):
+ * funciona com chave simétrica ou assimétrica e não exige guardar segredo novo.
+ *
+ * Perfil admin: app_metadata.role === 'admin' no cadastro do usuário.
+ * app_metadata só é alterável pelo servidor/SQL (user_metadata o próprio usuário edita,
+ * por isso NÃO é usado). Ver docs/migracoes/2026-12-07_acessos_log.sql.
+ *
+ * Variáveis: SUPABASE_URL e SUPABASE_ANON_KEY (ou SUPABASE_SERVICE_KEY, já usada
+ * no envio de fotos dos relatos).
+ */
+const TTL_MS = 60 * 1000;          // validade do cache de validação
+const MAX_CACHE = 500;
+const _cache = new Map();          // token -> { usuario, ate }
+
+function config() {
+  const url = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const chave = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_KEY || '';
+  return url && chave ? { url, chave } : null;
+}
+
+function tokenDe(req) {
+  const h = req.headers.authorization || '';
+  const m = /^Bearer\s+(.+)$/i.exec(h);
+  return m ? m[1].trim() : null;
+}
+
+/** Devolve { id, email, admin } ou null (token inválido). Lança erro se não deu para conferir. */
+async function usuarioDoToken(token) {
+  if (!token) return null;
+  const agora = Date.now();
+  const c = _cache.get(token);
+  if (c && c.ate > agora) return c.usuario;
+
+  const cfg = config();
+  if (!cfg) { const e = new Error('autenticação não configurada no servidor'); e.status = 503; throw e; }
+
+  let r;
+  try {
+    r = await fetch(cfg.url + '/auth/v1/user', {
+      headers: { apikey: cfg.chave, Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (_) {
+    const e = new Error('serviço de autenticação indisponível'); e.status = 503; throw e;
+  }
+  if (r.status === 401 || r.status === 403) return null;
+  if (!r.ok) { const e = new Error('serviço de autenticação indisponível'); e.status = 503; throw e; }
+
+  const u = await r.json().catch(() => null);
+  if (!u || !u.id) return null;
+  const usuario = {
+    id: u.id,
+    email: u.email || '',
+    admin: !!(u.app_metadata && u.app_metadata.role === 'admin'),
+  };
+  if (_cache.size >= MAX_CACHE) _cache.delete(_cache.keys().next().value);
+  _cache.set(token, { usuario, ate: agora + TTL_MS });
+  return usuario;
+}
+
+/** Usuário da requisição ou null; nunca lança (uso em rotas que aceitam outro meio de acesso). */
+async function usuarioDaRequisicao(req) {
+  try { return await usuarioDoToken(tokenDe(req)); } catch (_) { return null; }
+}
+
+async function exigirLogin(req, res, next) {
+  try {
+    const u = await usuarioDoToken(tokenDe(req));
+    if (!u) return res.status(401).json({ erro: 'login necessário' });
+    req.usuario = u;
+    next();
+  } catch (e) {
+    res.status(e.status || 500).json({ erro: e.status ? e.message : 'falha na autenticação' });
+  }
+}
+
+function exigirAdmin(req, res, next) {
+  exigirLogin(req, res, () => {
+    if (!req.usuario.admin) return res.status(403).json({ erro: 'acesso restrito ao perfil admin' });
+    next();
+  });
+}
+
+module.exports = { exigirLogin, exigirAdmin, usuarioDaRequisicao, usuarioDoToken, tokenDe, _cache };

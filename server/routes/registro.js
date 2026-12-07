@@ -5,18 +5,19 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const { exigirLogin } = require('../auth');
 
 const NIVEIS = ['amarelo', 'laranja', 'vermelho', 'roxo'];
 
 /* POST /api/registro/alerta — grava um alerta emitido (dedup de 6h por município+título) */
-router.post('/alerta', async (req, res) => {
+router.post('/alerta', exigirLogin, async (req, res) => {
   try {
     const { cod_ibge, municipio_nome, nivel, cobrade, titulo, descricao, gatilho, fonte_dados } = req.body || {};
     if (!titulo || !NIVEIS.includes(nivel))
       return res.status(400).json({ erro: 'titulo e nivel (amarelo|laranja|vermelho|roxo) são obrigatórios' });
     const dup = await db.query(
       `SELECT id FROM alertas_emitidos
-        WHERE cod_ibge = $1 AND titulo = $2 AND nivel = $3
+        WHERE cod_ibge IS NOT DISTINCT FROM $1 AND titulo = $2 AND nivel = $3
           AND criado_em > now() - interval '6 hours' AND encerrado_em IS NULL
         LIMIT 1`, [cod_ibge || null, titulo, nivel]);
     if (dup.rows.length) return res.json({ ok: true, id: dup.rows[0].id, duplicado: true });
@@ -44,7 +45,7 @@ router.get('/alertas', async (req, res) => {
 });
 
 /* POST /api/registro/ocorrencia — evento confirmado em campo */
-router.post('/ocorrencia', async (req, res) => {
+router.post('/ocorrencia', exigirLogin, async (req, res) => {
   try {
     const { cod_ibge, municipio_nome, cobrade, descricao, dados } = req.body || {};
     if (!descricao) return res.status(400).json({ erro: 'descricao é obrigatória' });
