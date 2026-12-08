@@ -264,10 +264,11 @@ router.get('/serie/:codigo', async (req, res) => {
 });
 
 /* ── GET /api/ana/cota-municipio/:cod_ibge — cota + COTAS DE REFERÊNCIA por estação ── */
-router.get('/cota-municipio/:cod_ibge', async (req, res) => {
-  try {
+/* Régua do município (estação do card Rio / Cota). Usada por /cota-municipio e,
+   para a chuva vir do MESMO ponto, por /chuva-municipio. */
+async function reguaDoMunicipio(ibge) {
     const { rows } = await db.query(`
-      SELECT e.codigo, e.nome, e.rio_nome, e.municipio_nome, e.ultima_cota_cm, e.ultima_medicao_em,
+      SELECT e.codigo, e.nome, e.rio_nome, e.municipio_nome, e.operadora_sigla, e.ultima_cota_cm, e.ultima_medicao_em,
              round((extensions.ST_DistanceSphere(e.geom,
                extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326))/1000)::numeric,1) AS dist_km,
              cr.cota_atencao_cm, cr.cota_alerta_cm, cr.cota_inundacao_cm, cr.fonte AS ref_fonte
@@ -282,9 +283,14 @@ router.get('/cota-municipio/:cod_ibge', async (req, res) => {
                  extensions.ST_DistanceSphere(e.geom,
                    extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326)) <= 40000) DESC,
                 e.geom <-> extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326)
-       LIMIT 1`, [parseInt(req.params.cod_ibge, 10)]);
-    if (!rows.length) return res.status(404).json({ erro: 'município não encontrado' });
-    const est = rows[0];
+       LIMIT 1`, [ibge]);
+    return rows[0] || null;
+}
+
+router.get('/cota-municipio/:cod_ibge', async (req, res) => {
+  try {
+    const est = await reguaDoMunicipio(parseInt(req.params.cod_ibge, 10));
+    if (!est) return res.status(404).json({ erro: 'município não encontrado' });
     const u = await ultimaLeitura(est.codigo);
     const cota = u ? u.cotaCm : null;
 
@@ -490,8 +496,10 @@ router.get('/resumo', async (req, res) => {
 
 /* ── GET /api/ana/chuva-municipio/:cod_ibge ───────────────────────────────
    Chuva MEDIDA por dia (últimos 30 dias, terminando hoje) + acumulado do mês
-   corrente (dia 1º até hoje), na estação pluviométrica telemétrica mais próxima
-   da sede que entrega chuva pela ANA.
+   corrente (dia 1º até hoje).
+   · Estação: a MESMA do card Rio / Cota quando ela está a até 20 km da sede e
+     mede chuva (cota e chuva do mesmo ponto — decisão do Jean, 08/12/2026);
+     senão, a pluviométrica telemétrica mais próxima da sede (até 3 tentativas).
    · Dia = dia civil 0h–24h na hora local que a ANA devolve em Data_Hora_Medicao.
    · Dia sem nenhuma leitura válida → mm: null ("sem dado"); nunca vira zero.
    · CEMADEN fica de fora: a ANA não repassa a telemetria dessas estações.
@@ -551,6 +559,7 @@ const serieChuva = (codigo, data, range) => anaGet(SERIE_PATH, {
 
 const temChuva = (ls) => ls.some(l => { const v = num(l.Chuva_Adotada); return v != null && v >= 0; });
 
+const RAIO_REGUA_KM = 20;                           // além disso a régua não representa a chuva da sede
 const _chuvaCache = new Map();                      // cod_ibge → { ate, corpo }
 router.get('/chuva-municipio/:cod_ibge', async (req, res) => {
   try {
@@ -560,7 +569,7 @@ router.get('/chuva-municipio/:cod_ibge', async (req, res) => {
     const emCache = _chuvaCache.get(ibge);
     if (emCache && Date.now() < emCache.ate && emCache.corpo.hoje === hoje) return res.json(emCache.corpo);
 
-    const { rows: candidatas } = await db.query(`
+    const [regua, { rows: pluvios }] = await Promise.all([reguaDoMunicipio(ibge), db.query(`
       SELECT e.codigo, e.nome, e.municipio_nome, e.operadora_sigla,
              round((extensions.ST_DistanceSphere(e.geom,
                extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326))/1000)::numeric,1) AS dist_km
@@ -570,8 +579,11 @@ router.get('/chuva-municipio/:cod_ibge', async (req, res) => {
        WHERE m.cod_ibge = $1
        ORDER BY (e.categoria = 'ativa') DESC,
                 e.geom <-> extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326)
-       LIMIT 3`, [ibge]);
-    if (!candidatas.length) return res.status(404).json({ erro: 'município não encontrado' });
+       LIMIT 3`, [ibge])]);
+    if (!regua && !pluvios.length) return res.status(404).json({ erro: 'município não encontrado' });
+    const reguaPerto = regua && +regua.dist_km <= RAIO_REGUA_KM ? regua : null;
+    const candidatas = (reguaPerto ? [Object.assign({ mesma_da_cota: true }, reguaPerto)] : [])
+      .concat(pluvios.filter(p => !reguaPerto || p.codigo !== reguaPerto.codigo));
 
     const FONTE = 'ANA HidroWebService — telemetria (chuva adotada)';
     const CONVENCAO = 'dia civil, 0h–24h (hora de Brasília); o dia de hoje é parcial';
@@ -587,7 +599,7 @@ router.get('/chuva-municipio/:cod_ibge', async (req, res) => {
       return res.json({
         estacao: null, dias: [], total_30d_mm: null, mes: null, ultima_leitura: null, hoje,
         fonte: FONTE, convencao: CONVENCAO,
-        aviso: 'Nenhuma das estações pluviométricas telemétricas mais próximas (rede ANA) tem chuva medida nos últimos 30 dias.',
+        aviso: 'Nenhuma das estações telemétricas mais próximas (rede ANA) tem chuva medida nos últimos 30 dias.',
       });
     }
 
@@ -610,7 +622,8 @@ router.get('/chuva-municipio/:cod_ibge', async (req, res) => {
     }, '');
     const corpo = Object.assign({
       estacao: { codigo: est.codigo, nome: est.nome, municipio: est.municipio_nome || null,
-                 operadora: est.operadora_sigla || null, dist_km: +est.dist_km },
+                 operadora: est.operadora_sigla || null, dist_km: +est.dist_km,
+                 mesma_da_cota: !!est.mesma_da_cota },
     }, montarChuva(agregarChuvaDiaria(leituras), hoje), {
       ultima_leitura: ultima ? ultima.slice(0, 16) : null, hoje,
       fonte: FONTE, convencao: CONVENCAO,

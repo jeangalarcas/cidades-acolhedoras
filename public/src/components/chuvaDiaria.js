@@ -1,8 +1,9 @@
 /**
  * SGA — Chuva diária medida · últimos 30 dias  (src/components/chuvaDiaria.js)
  * Gráfico de barras, dia a dia, + acumulado do MÊS CORRENTE (dia 1º até hoje).
- * Fonte: /api/ana/chuva-municipio/:cod_ibge (telemetria da ANA, estação mais
- * próxima da sede). Dia sem leitura aparece como "sem dado" — nunca como zero.
+ * Fonte: /api/ana/chuva-municipio/:cod_ibge (telemetria da ANA; a mesma estação
+ * do card Rio / Cota quando ela mede chuva e está a até 20 km da sede, senão a
+ * mais próxima). Dia sem leitura aparece como "sem dado" — nunca como zero.
  * Sem biblioteca: HTML/CSS (classes cd-* em components.css), com rolagem horizontal.
  */
 const ChuvaDiaria = {
@@ -62,7 +63,8 @@ const ChuvaDiaria = {
       +     '<div class="cd-titulo">Chuva diária medida — últimos 30 dias</div>'
       +     '<div class="cd-origem">Estação ' + esc(this._nome(e.nome)) + (e.operadora ? ' (' + esc(e.operadora) + ')' : '')
       +       (e.municipio ? ' — ' + esc(this._nome(e.municipio)) : '')
-      +       (e.dist_km != null ? ' · ' + e.dist_km + ' km da sede' : '') + '</div>'
+      +       (e.dist_km != null ? ' · ' + e.dist_km + ' km da sede' : '')
+      +       (e.mesma_da_cota ? ' · mesma do card Rio / Cota' : '') + '</div>'
       +   '</div>'
       +   '<div class="cd-mes" title="Soma dos dias ' + esc(periodo) + ' (zera no dia 1º de cada mês)">'
       +     '<div class="cd-mes-rot">Acumulado ' + esc(nomeMes) + '</div>'
