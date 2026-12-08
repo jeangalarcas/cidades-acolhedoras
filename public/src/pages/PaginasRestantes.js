@@ -735,32 +735,45 @@ window.AbrigosPage = AbrigosPage;
  * SGA — Canais de Emissão
  */
 const CanaisPage = {
+  _API: (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com',
+  _esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) {
+      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch];
+    });
+  },
+  // Canais ainda não implantados: o SGA não envia nada por eles. Números só entram
+  // nesta tela quando vêm de envio real (hoje, apenas a notificação no celular).
+  _planejados: [
+    { nome:'SMS',                  icone:'💬', desc:'Depende de contrato com operadora/integrador' },
+    { nome:'WhatsApp',             icone:'🟢', desc:'Depende de conta WhatsApp Business' },
+    { nome:'Telegram',             icone:'✈️', desc:'Canal técnico para gestores' },
+    { nome:'E-mail institucional', icone:'📧', desc:'Prefeituras e Defesa Civil' },
+    { nome:'Rádio / TV',           icone:'📻', desc:'Por convênio com emissoras locais' },
+    { nome:'Sirenes',              icone:'🚨', desc:'Depende de equipamento instalado no município' },
+  ],
   render() {
-    // Nenhum destes canais está implantado: o SGA ainda não envia avisos.
-    // A lista é o planejamento; números só entram aqui quando vierem de envio real.
-    const canais = [
-      { nome:'App SGA Cidadão (notificação)', icone:'📱', desc:'Aviso no celular por localização · em projeto' },
-      { nome:'SMS',                           icone:'💬', desc:'Depende de contrato com operadora/integrador' },
-      { nome:'WhatsApp',                      icone:'🟢', desc:'Depende de conta WhatsApp Business' },
-      { nome:'Telegram',                      icone:'✈️', desc:'Canal técnico para gestores' },
-      { nome:'E-mail institucional',          icone:'📧', desc:'Prefeituras e Defesa Civil' },
-      { nome:'Rádio / TV',                    icone:'📻', desc:'Por convênio com emissoras locais' },
-      { nome:'Sirenes',                       icone:'🚨', desc:'Depende de equipamento instalado no município' },
-    ];
     return `
     <div class="page" id="p-canais">
       <div class="page-header">
         <div>
           <div class="page-title">Canais de Emissão</div>
-          <div class="page-sub">Nenhum canal em operação · o aviso à população segue pelos canais oficiais da Defesa Civil</div>
+          <div class="page-sub">Só avisos oficiais (INMET e limiares SGB/SACE), com a fonte · os demais canais seguem com a Defesa Civil</div>
         </div>
         <div class="page-actions">
-          <span class="pill pill-gray">0 de ${canais.length} implantados</span>
+          <span class="pill pill-gray" id="cn-pill">consultando…</span>
         </div>
       </div>
       <div class="page-body">
         <div class="channel-grid">
-          ${canais.map(c => `
+          <div class="channel-card" id="cn-push">
+            <div style="font-size:20px;margin-bottom:4px">📱</div>
+            <div class="ch-name">Notificação no celular</div>
+            <div class="ch-desc" id="cn-push-desc">App SGA Cidadão e painel · por município</div>
+            <div class="ch-status warn" id="cn-push-status">consultando…</div>
+            <button class="btn btn-outline" style="margin-top:8px;font-size:10px" onclick="CanaisPage.ativar()">🔔 Receber neste aparelho</button>
+            <div id="cn-push-msg" style="font-size:10px;margin-top:6px;color:var(--text-3)"></div>
+          </div>
+          ${this._planejados.map(c => `
             <div class="channel-card">
               <div style="font-size:20px;margin-bottom:4px">${c.icone}</div>
               <div class="ch-name">${c.nome}</div>
@@ -769,8 +782,68 @@ const CanaisPage = {
             </div>
           `).join('')}
         </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-header"><div class="card-title">Últimos avisos enviados por notificação</div></div>
+          <div id="cn-ultimos"><div style="padding:14px;font-size:12px;color:var(--text-3)">Abra esta página para carregar.</div></div>
+        </div>
       </div>
     </div>`;
+  },
+
+  async carregar() {
+    var self = this, st = document.getElementById('cn-push-status'), pill = document.getElementById('cn-pill');
+    var ult = document.getElementById('cn-ultimos'); if (!st) return;
+    var total = this._planejados.length + 1;
+    try {
+      var r = await fetch(this._API + '/api/push/resumo', { headers: window.Auth ? Auth.headers() : {}, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var d = await r.json();
+      st.className = 'ch-status ok';
+      st.textContent = '● Em operação · ' + d.aparelhos + ' aparelho(s): ' + d.cidadaos + ' cidadão(s), ' + d.gestores + ' gestor(es) · ' + d.municipios + ' município(s)';
+      document.getElementById('cn-push').classList.add('active');
+      document.getElementById('cn-push-desc').textContent = d.avisos_30d + ' aviso(s) enviados em 30 dias · ' + d.entregues_30d + ' entrega(s)';
+      pill.textContent = '1 de ' + total + ' implantados';
+      var quando = function (iso) { var x = new Date(iso); return isNaN(x) ? '—' : x.toLocaleString('pt-BR', { timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }); };
+      ult.innerHTML = (d.ultimos || []).length ? d.ultimos.map(function (u) {
+        return '<div class="log-row"><span class="log-time" style="width:92px">' + quando(u.criado_em) + '</span>' +
+          '<div class="log-body">' + self._esc(u.titulo) + '<div class="log-sub">' + self._esc(u.municipio_nome || '—') + ' · ' +
+          self._esc(u.fonte) + ' · ' + u.entregues + ' de ' + u.destinatarios + ' aparelho(s)</div></div></div>';
+      }).join('') : '<div style="padding:14px;font-size:12px;color:var(--text-3)">Nenhum aviso enviado até agora.</div>';
+    } catch (e) {
+      st.className = 'ch-status warn'; st.textContent = '○ Estado indisponível (' + self._esc(e.message) + ')';
+      pill.textContent = 'estado não confirmado';
+      ult.innerHTML = '<div style="padding:14px;font-size:12px;color:var(--amber)">Não foi possível consultar os envios.</div>';
+    }
+  },
+
+  /* Gestor: recebe neste aparelho os avisos do município ativo no painel */
+  async ativar() {
+    var msg = function (t, cor) { var e = document.getElementById('cn-push-msg'); if (e) { e.textContent = t; e.style.color = cor || 'var(--text-3)'; } };
+    var m = (window.SGA && SGA.config && SGA.config.municipioAtivo) || null;
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
+        return msg('Este navegador não oferece notificações.', 'var(--amber)');
+      if (!m || !m.cod_ibge) return msg('Selecione um município no painel antes de ativar.', 'var(--amber)');
+      var perm = await Notification.requestPermission();
+      if (perm !== 'granted') return msg('Notificações bloqueadas para este site no navegador.', 'var(--amber)');
+      msg('Ativando…');
+      var reg = await navigator.serviceWorker.register('/app/sw.js');
+      await navigator.serviceWorker.ready.catch(function () {});
+      var k = await fetch(this._API + '/api/push/chave-publica').then(function (r) { return r.json(); });
+      if (!k.chave) throw new Error(k.erro || 'serviço indisponível');
+      var pad = '='.repeat((4 - k.chave.length % 4) % 4);
+      var bin = atob((k.chave + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      var chave = Uint8Array.from(bin, function (c) { return c.charCodeAt(0); });
+      var sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave });
+      var r = await fetch(this._API + '/api/push/inscrever', { method: 'POST',
+        headers: window.Auth ? Auth.headers({ 'Content-Type': 'application/json' }) : { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inscricao: sub.toJSON(), cod_ibge: m.cod_ibge }) });
+      var d = await r.json();
+      if (!r.ok) throw new Error(d.erro || 'falha no servidor');
+      msg('Ativo para ' + d.municipio + '. Uma notificação de confirmação foi enviada.', 'var(--green-mid)');
+      this.carregar();
+    } catch (e) { msg('Não foi possível ativar: ' + e.message, 'var(--amber)'); }
   },
 };
 window.CanaisPage = CanaisPage;
