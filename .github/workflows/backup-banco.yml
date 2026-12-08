@@ -1,8 +1,19 @@
 name: Backup — Banco de dados (Supabase)
 
 # Backup lógico semanal (pg_dump) guardado como artefato do GitHub (90 dias).
-# Restauração: baixar o artefato e rodar
-#   psql "$SUPABASE_DB_URL" < sga-backup-YYYY-MM-DD.sql
+#
+# O repositório é público e os artefatos podem ser baixados por qualquer conta
+# do GitHub. Por isso o dump só é enviado CIFRADO (GnuPG, AES-256), com a senha
+# do segredo BACKUP_SENHA (Settings → Secrets and variables → Actions).
+# Sem o segredo, ou com senha de menos de 20 caracteres, o backup falha de
+# propósito: nada é enviado em texto aberto.
+#
+# Guarde a senha também fora do GitHub (gerenciador de senhas): o GitHub não
+# mostra o valor de um segredo depois de salvo e, sem ela, o backup não abre.
+#
+# Restauração: baixar o artefato, descompactar o .zip e rodar
+#   gpg --decrypt sga-backup-YYYY-MM-DD.sql.gz.gpg | gunzip | psql "$SUPABASE_DB_URL"
+# (o gpg pede a senha).
 on:
   schedule:
     - cron: '0 6 * * 0'      # domingos às 06:00 UTC (03:00 no RS)
@@ -14,6 +25,24 @@ jobs:
   backup:
     runs-on: ubuntu-latest
     steps:
+      - name: Conferir a senha do backup
+        env:
+          BACKUP_SENHA: ${{ secrets.BACKUP_SENHA }}
+        run: |
+          # confere antes de gerar o dump, para não produzir nada em texto aberto
+          if [ -z "$BACKUP_SENHA" ]; then
+            echo "::error::Segredo BACKUP_SENHA não definido. Backup cancelado: o dump não é enviado sem cifra."
+            exit 1
+          fi
+          if [ "${#BACKUP_SENHA}" -lt 20 ]; then
+            echo "::error::BACKUP_SENHA tem menos de 20 caracteres. O arquivo fica em repositório público; use uma senha longa."
+            exit 1
+          fi
+          if [ "$(printf '%s' "$BACKUP_SENHA" | wc -l)" -ne 0 ]; then
+            echo "::error::BACKUP_SENHA não pode ter quebra de linha."
+            exit 1
+          fi
+
       - name: Instalar cliente PostgreSQL 17 (compatível com o servidor Supabase)
         run: |
           # chave do repositório em arquivo próprio + signed-by: o "apt-key" não
@@ -41,9 +70,28 @@ jobs:
           gzip "sga-backup-$DATA.sql"
           ls -lh sga-backup-*.sql.gz
 
-      - name: Guardar artefato (90 dias)
+      - name: Cifrar o dump
+        env:
+          BACKUP_SENHA: ${{ secrets.BACKUP_SENHA }}
+        run: |
+          set -euo pipefail
+          ARQ=$(ls sga-backup-*.sql.gz)
+          # senha pelo descritor 3: não aparece na linha de comando nem no log
+          gpg --batch --yes --pinentry-mode loopback --passphrase-fd 3 \
+            --symmetric --cipher-algo AES256 \
+            --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
+            --output "$ARQ.gpg" "$ARQ" 3<<<"$BACKUP_SENHA"
+          # prova de restauração: o arquivo cifrado abre com a senha e é igual ao original
+          gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
+            --decrypt "$ARQ.gpg" 3<<<"$BACKUP_SENHA" | cmp - "$ARQ"
+          # o dump em texto aberto não sai do runner
+          rm -f "$ARQ"
+          ls -lh sga-backup-*.sql.gz.gpg
+
+      - name: Guardar artefato cifrado (90 dias)
         uses: actions/upload-artifact@v7
         with:
           name: sga-backup-${{ github.run_id }}
-          path: sga-backup-*.sql.gz
+          path: sga-backup-*.sql.gz.gpg
+          if-no-files-found: error
           retention-days: 90
