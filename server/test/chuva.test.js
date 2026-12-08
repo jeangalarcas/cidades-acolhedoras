@@ -13,10 +13,11 @@ const path = require('node:path');
 process.env.ANA_IDENTIFICADOR = 'teste';
 process.env.ANA_SENHA = 'teste';
 
-let candidatas;
+let candidatas;          // pluviômetros mais próximos da sede
+let regua = [];          // estação do card Rio / Cota (mesma consulta de /cota-municipio)
 const dbPath = path.join(__dirname, '..', 'db.js');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
-  query: async () => ({ rows: candidatas }),
+  query: async (sql) => ({ rows: /tipo='Fluviometrica'/.test(sql) ? regua : candidatas }),
 } };
 
 let comportamento, pedidos;
@@ -44,7 +45,8 @@ const get = (rota) => new Promise((ok, erro) => http.get(base + rota, r => {
 
 const EST1 = { codigo: '2951080', nome: 'PASSO MONTENEGRO', municipio_nome: 'MONTENEGRO', operadora_sigla: 'SGB-CPRM', dist_km: '3.3' };
 const EST2 = { codigo: '2951161', nome: 'MONTENEGRO', municipio_nome: 'MONTENEGRO', operadora_sigla: 'DCRS', dist_km: '4.1' };
-const reinicia = (hoje) => { rotaAna._limparCache(); rotaAna._setHoje(hoje); pedidos = []; };
+const REGUA = { codigo: '87270000', nome: 'PASSO MONTENEGRO', rio_nome: 'RIO CAÍ', municipio_nome: 'MONTENEGRO', operadora_sigla: 'SGB-CPRM', dist_km: '3.3' };
+const reinicia = (hoje) => { rotaAna._limparCache(); rotaAna._setHoje(hoje); pedidos = []; regua = []; };
 
 test('agregação: soma por dia, ignora leitura repetida e não transforma falta de dado em zero', () => {
   const m = rotaAna._agregarChuvaDiaria([
@@ -73,7 +75,7 @@ test('30 dias terminando hoje, acumulado do mês corrente e dia sem dado como nu
   const r = await get('/api/ana/chuva-municipio/4312401');
   assert.strictEqual(r.status, 200);
   const c = r.corpo;
-  assert.deepStrictEqual(c.estacao, { codigo: '2951080', nome: 'PASSO MONTENEGRO', municipio: 'MONTENEGRO', operadora: 'SGB-CPRM', dist_km: 3.3 });
+  assert.deepStrictEqual(c.estacao, { codigo: '2951080', nome: 'PASSO MONTENEGRO', municipio: 'MONTENEGRO', operadora: 'SGB-CPRM', dist_km: 3.3, mesma_da_cota: false });
   assert.strictEqual(c.dias.length, 30);
   assert.strictEqual(c.dias[0].data, '2026-11-09');
   assert.strictEqual(c.dias[29].data, '2026-12-08');
@@ -173,4 +175,59 @@ test('município inexistente → 404; código que não é do RS → 400', async 
   assert.strictEqual((await get('/api/ana/chuva-municipio/abc')).status, 400);
   assert.strictEqual((await get('/api/ana/chuva-municipio/3550308')).status, 400);
   assert.strictEqual(pedidos.length, 0, 'não consulta a ANA sem município válido');
+});
+
+/* ── estação do card Rio / Cota tem prioridade até 20 km da sede (decisão do Jean, 08/12/2026) ── */
+test('régua do card Rio / Cota a até 20 km e com chuva → é a estação do gráfico', async () => {
+  reinicia('2026-12-08');
+  regua = [REGUA]; candidatas = [EST2];                    // EST2 (1,8 km) está mais perto, mas a régua tem prioridade
+  comportamento = (p) => itens([L('2026-12-06 08:00:00.0', p.codigo === '87270000' ? '34.80' : '6.20')]);
+  const r = await get('/api/ana/chuva-municipio/4312401');
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.corpo.estacao, { codigo: '87270000', nome: 'PASSO MONTENEGRO', municipio: 'MONTENEGRO', operadora: 'SGB-CPRM', dist_km: 3.3, mesma_da_cota: true });
+  assert.strictEqual(r.corpo.dias[27].mm, 34.8);
+  assert.deepStrictEqual(pedidos, [{ codigo: '87270000', data: '2026-12-08', range: 'DIAS_30' }]);
+});
+
+test('régua exatamente a 20 km entra; a 20,1 km não entra (usa o pluviômetro mais próximo)', async () => {
+  reinicia('2026-12-08');
+  regua = [Object.assign({}, REGUA, { dist_km: '20.0' })]; candidatas = [EST2];
+  comportamento = () => itens([L('2026-12-06 08:00:00.0', '1.00')]);
+  assert.strictEqual((await get('/api/ana/chuva-municipio/4312401')).corpo.estacao.codigo, '87270000');
+
+  reinicia('2026-12-08');
+  regua = [Object.assign({}, REGUA, { dist_km: '20.1' })]; candidatas = [EST2];
+  const r = await get('/api/ana/chuva-municipio/4312401');
+  assert.strictEqual(r.corpo.estacao.codigo, '2951161');
+  assert.strictEqual(r.corpo.estacao.mesma_da_cota, false);
+  assert.deepStrictEqual(pedidos.map(p => p.codigo), ['2951161'], 'a régua distante nem é consultada');
+});
+
+test('régua perto mas sem pluviômetro → continua valendo o pluviômetro mais próximo', async () => {
+  reinicia('2026-12-08');
+  regua = [REGUA]; candidatas = [EST2];
+  comportamento = (p) => p.codigo === '87270000'
+    ? itens([L('2026-12-08 09:45:00.0', null)])              // só cota, sem chuva
+    : itens([L('2026-12-08 09:50:00.0', '0.40')]);
+  const r = await get('/api/ana/chuva-municipio/4312401');
+  assert.strictEqual(r.corpo.estacao.codigo, '2951161');
+  assert.strictEqual(r.corpo.estacao.mesma_da_cota, false);
+  assert.deepStrictEqual(pedidos.map(p => p.codigo), ['87270000', '2951161']);
+});
+
+test('régua e pluviômetro com o mesmo código não são consultados duas vezes', async () => {
+  reinicia('2026-12-08');
+  regua = [REGUA]; candidatas = [Object.assign({}, EST1, { codigo: '87270000' }), EST2];
+  comportamento = (p) => p.codigo === '87270000' ? itens([]) : itens([L('2026-12-08 09:50:00.0', '0.40')]);
+  await get('/api/ana/chuva-municipio/4312401');
+  assert.deepStrictEqual(pedidos.map(p => p.codigo), ['87270000', '2951161']);
+});
+
+test('município com régua mas sem pluviômetro cadastrado ainda responde (não vira 404)', async () => {
+  reinicia('2026-12-08');
+  regua = [REGUA]; candidatas = [];
+  comportamento = () => itens([L('2026-12-08 09:45:00.0', '2.00')]);
+  const r = await get('/api/ana/chuva-municipio/4312401');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.corpo.estacao.mesma_da_cota, true);
 });

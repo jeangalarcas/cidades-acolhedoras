@@ -198,3 +198,10 @@ test('gráfico: 30 dias sem chuva não divide por zero', () => {
   assert.doesNotMatch(h, /NaN|Infinity/);
   assert.match(h, /0<span[^>]*> mm/);
 });
+
+test('gráfico: avisa quando a estação é a mesma do card Rio / Cota', () => {
+  const d = JSON.parse(JSON.stringify(DADOS));
+  assert.doesNotMatch(CD.html(d), /mesma do card Rio \/ Cota/);
+  d.estacao.mesma_da_cota = true;
+  assert.match(CD.html(d), /3\.3 km da sede · mesma do card Rio \/ Cota/);
+});

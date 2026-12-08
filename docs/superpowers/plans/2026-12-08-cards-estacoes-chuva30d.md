@@ -88,3 +88,7 @@ Regras: candidatas = até 3 estações telemétricas pluviométricas não-CEMADE
 - [x] Teste (vm): `html()` gera 30 barras, marca "sem dado", mostra o acumulado do mês e a estação; `estacao:null` → mensagem de indisponível.
 - [x] Implementar: barras em HTML/CSS, largura fixa por dia, `overflow-x:auto`, rolado para o dia mais recente, mês corrente em azul cheio e mês anterior em azul claro.
 - [x] Conferir no navegador (1440 px e 390 px) com a API real, só leitura; commit.
+
+## Atualização — 08/12/2026, depois do PR nº 8
+
+Decisão do Jean: o gráfico de chuva usa **a mesma estação do card Rio / Cota** quando ela mede chuva e está a **até 20 km da sede**; nos demais casos vale a pluviométrica mais próxima. Motivo: cota e chuva do mesmo ponto (em Montenegro, Passo Montenegro/SGB em vez de Montenegro/Defesa Civil RS). O limite de 20 km existe porque em 86 dos 497 municípios a régua fica mais longe que isso (Chuí usa a régua de Jaguarão, a 121 km). A resposta da API ganha `estacao.mesma_da_cota`.
