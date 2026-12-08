@@ -12,6 +12,7 @@
  *   POST /api/ana/enriquecer-status?chave=.. → atualiza categoria 12h (c/ plano B)
  *   GET  /api/ana/estacoes-geojson           → FeatureCollection p/ o mapa
  *   GET  /api/ana/resumo                     → KPIs do Painel de Situação
+ *   GET  /api/ana/chuva-municipio/:cod_ibge  → chuva diária medida (30 dias) + mês corrente
  *
  * PLANO B (15/07/2026): quando a API nova responde 5xx/demora, a última leitura
  * vem do serviço público antigo (telemetriaws1) — o campo `fonte` sempre informa.
@@ -64,20 +65,20 @@ async function tokenANA() {
 }
 
 /* GET autenticado na ANA (params já com nomes oficiais) */
-async function anaGet(path, params, _retentou) {
+async function anaGet(path, params, _retentou, tetoMs) {
   const t = await tokenANA();
   const q = Object.entries(params || {})
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');
   const r = await fetch(`${BASE}${path}${q ? '?' + q : ''}`, {
     headers: { accept: '*/*', Authorization: 'Bearer ' + t },
-    signal: AbortSignal.timeout(6000),   // fail-fast: 6s e o plano B assume
+    signal: AbortSignal.timeout(tetoMs || 6000),   // fail-fast: 6s e o plano B assume
   });
   // Token recusado antes do prazo do cache (401 contínuo visto em 07/12/2026):
   // descarta o token guardado e tenta UMA vez com um token novo.
   if (r.status === 401 && !_retentou) {
     _token = null; _tokenExpira = 0;
-    return anaGet(path, params, true);
+    return anaGet(path, params, true, tetoMs);
   }
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(`ANA ${path}: HTTP ${r.status}`);
@@ -266,7 +267,7 @@ router.get('/serie/:codigo', async (req, res) => {
 router.get('/cota-municipio/:cod_ibge', async (req, res) => {
   try {
     const { rows } = await db.query(`
-      SELECT e.codigo, e.nome, e.rio_nome, e.ultima_cota_cm, e.ultima_medicao_em,
+      SELECT e.codigo, e.nome, e.rio_nome, e.municipio_nome, e.ultima_cota_cm, e.ultima_medicao_em,
              round((extensions.ST_DistanceSphere(e.geom,
                extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326))/1000)::numeric,1) AS dist_km,
              cr.cota_atencao_cm, cr.cota_alerta_cm, cr.cota_inundacao_cm, cr.fonte AS ref_fonte
@@ -301,6 +302,8 @@ router.get('/cota-municipio/:cod_ibge', async (req, res) => {
       online: cota != null, cota_m: cota != null ? +(cota / 100).toFixed(2) : null,
       fonte: u ? u.fonte : 'ANA', status: cota != null ? 'OK' : 'N/D',
       nome: est.nome + (est.rio_nome ? ' · ' + est.rio_nome : ''),
+      // identificação da origem do dado, em campos separados (cards do painel)
+      estacao: est.nome, rio: est.rio_nome || null, municipio: est.municipio_nome || null,
       cod_estacao: est.codigo, dist_km: +est.dist_km,
       // limiares oficiais desta estação (null = sem referência cadastrada — nunca inventado)
       referencia: temRef ? {
@@ -430,30 +433,199 @@ router.get('/estacoes-geojson', async (req, res) => {
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
 
-/* ── GET /api/ana/resumo ──────────────────────────────────────────────────── */
+/* ── GET /api/ana/resumo ──────────────────────────────────────────────────
+   KPIs do Painel de Situação. Cada número sai com a estação e a cidade de origem.
+   · chuva_max: maior ACUMULADO DE 24 h entre as estações CEMADEN ativas. Só
+     CEMADEN porque ali `ultima_chuva_mm` é o acc24hr do feed; nas demais redes o
+     mesmo campo guarda a chuva da última leitura (15 min) — não são comparáveis.
+   · cota_critica: régua ativa com maior % da cota de inundação OFICIAL (SGB/SACE).
+     A "maior cota" absoluta saiu: cada régua tem seu zero, o número não indicava risco. */
 let _resCache = null, _resAte = 0;
 router.get('/resumo', async (req, res) => {
   try {
     if (_resCache && Date.now() < _resAte) return res.json(_resCache);
-    const { rows } = await db.query(`
-      SELECT
-        count(*) FILTER (WHERE categoria='ativa')::int      AS estacoes_ativas,
-        count(*) FILTER (WHERE categoria='silenciosa')::int AS silenciosas,
-        count(*) FILTER (WHERE telemetrica)::int            AS telemetricas,
-        (SELECT count(DISTINCT cod_ibge) FROM estacoes_ana
-          WHERE categoria='ativa' AND cod_ibge IS NOT NULL)::int AS municipios_monitorados,
-        (SELECT json_build_object('mm', max(ultima_chuva_mm))
-           FROM estacoes_ana WHERE categoria='ativa')            AS chuva_max,
-        (SELECT json_build_object('cota_m', round((ultima_cota_cm/100.0)::numeric,2),
-                                  'nome', nome, 'rio', rio_nome)
-           FROM estacoes_ana
-          WHERE categoria='ativa' AND ultima_cota_cm IS NOT NULL
-            AND nome !~* 'UHE|CGH|PCH|BARRAMENTO'   -- réguas de rio, não reservatórios
-          ORDER BY ultima_cota_cm DESC LIMIT 1)                  AS cota_max
-      FROM estacoes_ana`);
-    _resCache = rows[0]; _resAte = Date.now() + 60 * 1000;
+    const [cont, chuva, cota] = await Promise.all([
+      db.query(`
+        SELECT
+          count(*) FILTER (WHERE categoria='ativa')::int      AS estacoes_ativas,
+          count(*) FILTER (WHERE categoria='silenciosa')::int AS silenciosas,
+          count(*) FILTER (WHERE telemetrica)::int            AS telemetricas,
+          (SELECT count(DISTINCT cod_ibge) FROM estacoes_ana
+            WHERE categoria='ativa' AND cod_ibge IS NOT NULL)::int AS municipios_monitorados
+        FROM estacoes_ana`),
+      db.query(`
+        SELECT codigo, nome, municipio_nome, cod_ibge, ultima_chuva_mm
+          FROM estacoes_ana
+         WHERE categoria = 'ativa' AND responsavel_sigla = 'CEMADEN'
+           AND ultima_chuva_mm IS NOT NULL
+         ORDER BY ultima_chuva_mm DESC LIMIT 1`),
+      db.query(`
+        SELECT e.codigo, e.nome, e.rio_nome, e.municipio_nome, e.cod_ibge,
+               e.ultima_cota_cm, e.ultima_medicao_em, cr.cota_inundacao_cm, cr.fonte
+          FROM cotas_referencia cr
+          JOIN estacoes_ana e ON e.codigo = cr.codigo_estacao
+         WHERE cr.cota_inundacao_cm > 0 AND e.ultima_cota_cm IS NOT NULL
+           AND e.categoria = 'ativa'
+         ORDER BY (e.ultima_cota_cm / cr.cota_inundacao_cm) DESC LIMIT 1`),
+    ]);
+    const ch = chuva.rows[0], ct = cota.rows[0];
+    const nomeCemaden = (n) => { const t = String(n || ''); const k = t.indexOf('_'); return (k >= 0 ? t.slice(k + 1) : t).trim(); };
+    _resCache = Object.assign({}, cont.rows[0], {
+      chuva_max: ch ? {
+        mm: +ch.ultima_chuva_mm, janela: '24h', estacao: nomeCemaden(ch.nome),
+        municipio: ch.municipio_nome || null, cod_ibge: ch.cod_ibge, codigo: ch.codigo, rede: 'CEMADEN',
+      } : null,
+      cota_critica: ct ? {
+        cota_m: +(ct.ultima_cota_cm / 100).toFixed(2),
+        pct_inundacao: Math.round(ct.ultima_cota_cm / ct.cota_inundacao_cm * 1000) / 10,
+        inundacao_m: +(ct.cota_inundacao_cm / 100).toFixed(2),
+        estacao: ct.nome, rio: ct.rio_nome || null, municipio: ct.municipio_nome || null,
+        cod_ibge: ct.cod_ibge, codigo: ct.codigo, medido_em: ct.ultima_medicao_em, fonte: ct.fonte,
+      } : null,
+    });
+    _resAte = Date.now() + 60 * 1000;
     res.json(_resCache);
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
 
+/* ── GET /api/ana/chuva-municipio/:cod_ibge ───────────────────────────────
+   Chuva MEDIDA por dia (últimos 30 dias, terminando hoje) + acumulado do mês
+   corrente (dia 1º até hoje), na estação pluviométrica telemétrica mais próxima
+   da sede que entrega chuva pela ANA.
+   · Dia = dia civil 0h–24h na hora local que a ANA devolve em Data_Hora_Medicao.
+   · Dia sem nenhuma leitura válida → mm: null ("sem dado"); nunca vira zero.
+   · CEMADEN fica de fora: a ANA não repassa a telemetria dessas estações.
+   · A janela DIAS_30 começa "agora − 30 dias": o 1º dia dela vem parcial e é
+     descartado; só no dia 31 ele coincide com o dia 1º do mês, que então é
+     buscado inteiro numa consulta extra (HORA_24 daquela data). */
+const SERIE_PATH = '/EstacoesTelemetricas/HidroinfoanaSerieTelemetricaAdotada/v1';
+let _hojeFixo = null;                               // só para testes
+const hojeRS = () => _hojeFixo || dataLocalRS();
+const somaDias = (iso, n) => {
+  const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const dec1 = (v) => Math.round(v * 10) / 10;
+
+/* leituras da ANA → Map 'AAAA-MM-DD' → { mm, leituras }  (leituras = nº de leituras com chuva válida) */
+function agregarChuvaDiaria(leituras) {
+  const vistas = new Set(), dias = new Map();
+  for (const l of leituras || []) {
+    const dh = l && l.Data_Hora_Medicao;
+    if (!dh || vistas.has(dh)) continue;            // mesma medição repetida conta uma vez
+    vistas.add(dh);
+    const dia = String(dh).slice(0, 10);
+    const d = dias.get(dia) || { mm: 0, leituras: 0 };
+    const v = num(l.Chuva_Adotada);
+    if (v != null && v >= 0) { d.mm += v; d.leituras++; }
+    dias.set(dia, d);
+  }
+  for (const d of dias.values()) d.mm = dec1(d.mm);
+  return dias;
+}
+
+function montarChuva(dias, hoje) {
+  const doDia = (data) => {
+    const d = dias.get(data);
+    return { data, mm: d && d.leituras ? d.mm : null, leituras: d ? d.leituras : 0 };
+  };
+  const serie = [];
+  for (let i = 29; i >= 0; i--) serie.push(doDia(somaDias(hoje, -i)));
+  const inicio = hoje.slice(0, 8) + '01';
+  let acum = 0, com = 0, sem = 0;
+  for (let d = inicio; d <= hoje; d = somaDias(d, 1)) {
+    const x = doDia(d);
+    if (x.mm == null) sem++; else { com++; acum += x.mm; }
+  }
+  return {
+    dias: serie,
+    total_30d_mm: dec1(serie.reduce((a, x) => a + (x.mm || 0), 0)),
+    mes: { ref: hoje.slice(0, 7), inicio, fim: hoje, acumulado_mm: dec1(acum), dias_com_dado: com, dias_sem_dado: sem },
+  };
+}
+
+const serieChuva = (codigo, data, range) => anaGet(SERIE_PATH, {
+  'Código da Estação': codigo, 'Tipo Filtro Data': 'DATA_LEITURA',
+  'Data de Busca (yyyy-MM-dd)': data, 'Range Intervalo de busca': range,
+}, false, 20000).then(j => (Array.isArray(j.items) ? j.items : []));
+
+const temChuva = (ls) => ls.some(l => { const v = num(l.Chuva_Adotada); return v != null && v >= 0; });
+
+const _chuvaCache = new Map();                      // cod_ibge → { ate, corpo }
+router.get('/chuva-municipio/:cod_ibge', async (req, res) => {
+  try {
+    const ibge = /^\d{7}$/.test(req.params.cod_ibge) ? ibgeRS(req.params.cod_ibge) : null;
+    if (!ibge) return res.status(400).json({ erro: 'cod_ibge inválido (município do RS, 7 dígitos)' });
+    const hoje = hojeRS();
+    const emCache = _chuvaCache.get(ibge);
+    if (emCache && Date.now() < emCache.ate && emCache.corpo.hoje === hoje) return res.json(emCache.corpo);
+
+    const { rows: candidatas } = await db.query(`
+      SELECT e.codigo, e.nome, e.municipio_nome, e.operadora_sigla,
+             round((extensions.ST_DistanceSphere(e.geom,
+               extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326))/1000)::numeric,1) AS dist_km
+        FROM municipios m
+        JOIN estacoes_ana e ON e.telemetrica AND e.tipo='Pluviometrica' AND e.geom IS NOT NULL
+             AND e.responsavel_sigla IS DISTINCT FROM 'CEMADEN'
+       WHERE m.cod_ibge = $1
+       ORDER BY (e.categoria = 'ativa') DESC,
+                e.geom <-> extensions.ST_SetSRID(extensions.ST_MakePoint(m.lng, m.lat),4326)
+       LIMIT 3`, [ibge]);
+    if (!candidatas.length) return res.status(404).json({ erro: 'município não encontrado' });
+
+    const FONTE = 'ANA HidroWebService — telemetria (chuva adotada)';
+    const CONVENCAO = 'dia civil, 0h–24h (hora de Brasília); o dia de hoje é parcial';
+    let est = null, leituras = null, respondeu = false;
+    for (const c of candidatas) {
+      let ls;
+      try { ls = await serieChuva(c.codigo, hoje, 'DIAS_30'); } catch (_) { continue; }
+      respondeu = true;
+      if (temChuva(ls)) { est = c; leituras = ls; break; }
+    }
+    if (!respondeu) return res.status(502).json({ erro: 'Fonte ANA indisponível no momento' });
+    if (!est) {
+      return res.json({
+        estacao: null, dias: [], total_30d_mm: null, mes: null, ultima_leitura: null, hoje,
+        fonte: FONTE, convencao: CONVENCAO,
+        aviso: 'Nenhuma das estações pluviométricas telemétricas mais próximas (rede ANA) tem chuva medida nos últimos 30 dias.',
+      });
+    }
+
+    // dia 31: o dia 1º do mês é o dia parcial da janela → busca o dia inteiro
+    const inicioMes = hoje.slice(0, 8) + '01';
+    let avisoMes = null;
+    if (inicioMes < somaDias(hoje, -29)) {
+      try {
+        const dia1 = await serieChuva(est.codigo, inicioMes, 'HORA_24');
+        leituras = leituras.filter(l => !String(l.Data_Hora_Medicao || '').startsWith(inicioMes)).concat(dia1);
+      } catch (_) {
+        leituras = leituras.filter(l => !String(l.Data_Hora_Medicao || '').startsWith(inicioMes));
+        avisoMes = 'O dia 1º do mês não pôde ser consultado na ANA e ficou fora do acumulado.';
+      }
+    }
+
+    const ultima = leituras.reduce((u, l) => {
+      const v = num(l.Chuva_Adotada), dh = String(l.Data_Hora_Medicao || '');
+      return v != null && v >= 0 && dh > u ? dh : u;
+    }, '');
+    const corpo = Object.assign({
+      estacao: { codigo: est.codigo, nome: est.nome, municipio: est.municipio_nome || null,
+                 operadora: est.operadora_sigla || null, dist_km: +est.dist_km },
+    }, montarChuva(agregarChuvaDiaria(leituras), hoje), {
+      ultima_leitura: ultima ? ultima.slice(0, 16) : null, hoje,
+      fonte: FONTE, convencao: CONVENCAO,
+    }, avisoMes ? { aviso: avisoMes } : {});
+    _chuvaCache.set(ibge, { ate: Date.now() + 15 * 60 * 1000, corpo });
+    res.json(corpo);
+  } catch (e) {
+    console.error('[ana/chuva-municipio]', e.message);
+    res.status(500).json({ erro: 'Erro interno ao montar a chuva diária' });
+  }
+});
+
 module.exports = router;
+// uso em testes
+module.exports._agregarChuvaDiaria = agregarChuvaDiaria;
+module.exports._montarChuva = montarChuva;
+module.exports._setHoje = (iso) => { _hojeFixo = iso || null; };
+module.exports._limparCache = () => { _resCache = null; _resAte = 0; _chuvaCache.clear(); };

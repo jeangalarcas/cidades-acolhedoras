@@ -74,8 +74,7 @@ const MunicipioPage = {
     const seloCota=(c&&c.nivel_referencia&&NIVROT[c.nivel_referencia])
       ?`<span style="background:${c.cor_nivel};color:#fff;font-weight:800;font-size:9px;padding:2px 7px;border-radius:9px;letter-spacing:.4px" title="Fonte: ${REFC&&REFC.fonte?REFC.fonte:'SGB/SACE'}">${NIVROT[c.nivel_referencia]}</span> <span style="opacity:.75">${REFC&&REFC.alerta_m!=null?`alerta ${REFC.alerta_m}m \u00b7 `:''}inund. ${REFC&&REFC.inundacao_m!=null?REFC.inundacao_m+'m':'\u2014'}</span>`
       :null;
-    const maxMmh=Math.max(...serie.map(h=>h.precip_mmh),1);
-    const pts=serie.slice(0,12).map((h,i)=>`${i*(100/11)},${100-(h.precip_mmh/maxMmh*85)}`).join(' ');
+    const prevOn=!!p&&p.online!==false;   // previsao fora do ar: cards mostram "—", nunca zero
 
     body.innerHTML=`
       <div class="metric-grid cols-5" style="margin-bottom:14px">
@@ -91,18 +90,21 @@ const MunicipioPage = {
         </div>
         <div class="mc blue">
           <div class="mc-label">Chuva agora</div>
-          <div class="mc-value" style="color:var(--blue)">${(agora.precipitacao_mmh||0).toFixed(1)}</div>
+          <div class="mc-value" style="color:var(--blue)">${prevOn?(agora.precipitacao_mmh||0).toFixed(1):'—'}</div>
           <div class="mc-sub">mm/h</div>
+          <div class="mc-origem">${Fmt.esc(Fmt.origemPrevisao(p,m,'agora'))}</div>
         </div>
         <div class="mc ${prox6.precip_acum_mm>30?'warn':'ok'}">
           <div class="mc-label">Acum 6h</div>
-          <div class="mc-value" style="color:${prox6.precip_acum_mm>30?'var(--amber)':'var(--green-mid)'}">${(prox6.precip_acum_mm||0).toFixed(0)}</div>
+          <div class="mc-value" style="color:${prox6.precip_acum_mm>30?'var(--amber)':'var(--green-mid)'}">${prevOn?(prox6.precip_acum_mm||0).toFixed(0):'—'}</div>
           <div class="mc-sub">mm</div>
+          <div class="mc-origem">${Fmt.esc(Fmt.origemPrevisao(p,m,'6h'))}</div>
         </div>
         <div class="mc">
           <div class="mc-label">Rio / Cota</div>
           <div class="mc-value" style="color:${corCota}">${c?.cota_m??'N/D'}</div>
           <div class="mc-sub">${seloCota||(c?.cota_m==null&&c?.cache?('última: '+c.cache.cota_m+' m · '+DataService.fmtQuando(c.cache.medido_em)+' (cache)'):null)||c?.status||'N/D'}</div>
+          ${Fmt.origemCota(c)?`<div class="mc-origem">${Fmt.esc(Fmt.origemCota(c))}</div>`:''}
         </div>
       </div>
       <div class="g2" style="margin-bottom:14px">
@@ -141,11 +143,8 @@ const MunicipioPage = {
               <div style="font-size:10px;color:var(--text-3)">${(dia.temp_max_c||0).toFixed(0)}/${(dia.temp_min_c||0).toFixed(0)}deg</div>
             </div>`;
           }).join('')}
-          <div style="padding:10px 14px 8px">
-            <div style="font-size:9px;color:var(--text-3);margin-bottom:4px">Precipitacao horaria (12h)</div>
-            <svg viewBox="0 0 100 40" style="width:100%;height:36px">
-              <polyline points="${pts}" fill="none" stroke="var(--blue)" stroke-width="1.5" opacity="0.8"/>
-            </svg>
+          <div id="mun-chuva-diaria" class="cd-bloco">
+            <div class="cd-msg">Carregando chuva medida dos últimos 30 dias…</div>
           </div>
         </div>
       </div>
@@ -212,6 +211,7 @@ const MunicipioPage = {
     `;
     setTimeout(()=>this._initMapa(m),150);
     this.carregarCameras(m.cod_ibge);
+    if(window.ChuvaDiaria) ChuvaDiaria.montar('mun-chuva-diaria',m.cod_ibge);
   },
 
   async carregarCameras(ibge){
