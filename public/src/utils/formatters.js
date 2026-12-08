@@ -40,7 +40,10 @@ const Fmt = {
     if (est) id=Fmt.nome(est)+(c.rio?' · '+Fmt.nome(c.rio):'')+(c.municipio?' — '+Fmt.nome(c.municipio):'');
     else if (c.nome) id=Fmt.nome(c.nome);          // API antiga: 'ESTAÇÃO · RIO', sem cidade
     if (!id) return '';
-    return 'Estação '+id+(c.dist_km!=null&&!isNaN(c.dist_km)?' · '+c.dist_km+' km da sede':'')+' · ANA';
+    // horário da leitura exibida: a ANA pode ter linhas mais novas ainda sem cota
+    const q=c.cota_m!=null&&c.medido_em?String(c.medido_em).replace('T',' '):'';
+    const quando=q.length>=16?' · leitura '+q.slice(8,10)+'/'+q.slice(5,7)+' '+q.slice(11,16):'';
+    return 'Estação '+id+(c.dist_km!=null&&!isNaN(c.dist_km)?' · '+c.dist_km+' km da sede':'')+' · ANA'+quando;
   },
 
   /* Linha de origem dos cards de chuva prevista ('agora' | '6h'): é modelo, não estação */

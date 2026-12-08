@@ -97,6 +97,45 @@ const ibgeRS = (v) => {
   return Number.isInteger(n) && n >= 4300000 && n <= 4399999 ? n : null;
 };
 
+/* ── Última leitura VÁLIDA de uma série ───────────────────────────────────
+   A ANA entrega as linhas mais novas ainda SEM valor adotado (o lote da hora
+   chega vazio e é preenchido minutos depois) e, em algumas estações, fora de
+   ordem e com horário repetido (visto em 08/12/2026: Uruguaiana, Estrela,
+   Passo São Borja). Por isso a "última leitura" NÃO é a última posição do vetor:
+   é, para cada grandeza, a linha de maior horário que TEM o valor.
+   · medEm    = horário da cota (ou da chuva, se a estação não tem cota)
+   · ultimaEm = horário mais recente com qualquer valor (estação transmitindo)
+   Sem nenhuma linha com cota ou chuva → null. */
+function resumirLeituras(itens, campos) {
+  const k = campos || { dh: 'Data_Hora_Medicao', cota: 'Cota_Adotada', chuva: 'Chuva_Adotada' };
+  let cota = null, chuva = null;
+  for (const l of itens || []) {
+    const dh = l && l[k.dh];
+    if (!dh) continue;
+    const c = num(l[k.cota]), p = num(l[k.chuva]);
+    // horário repetido: fica a linha completa (com cota E chuva)
+    if (c != null && (!cota || dh > cota.dh || (dh === cota.dh && p != null && !cota.completa)))
+      cota = { dh, v: c, completa: p != null };
+    if (p != null && (!chuva || dh > chuva.dh)) chuva = { dh, v: p };
+  }
+  if (!cota && !chuva) return null;
+  return {
+    medEm: (cota || chuva).dh,
+    cotaCm: cota ? cota.v : null, chuvaMm: chuva ? chuva.v : null,
+    cotaEm: cota ? cota.dh : null, chuvaEm: chuva ? chuva.dh : null,
+    ultimaEm: cota && chuva ? (cota.dh > chuva.dh ? cota.dh : chuva.dh) : (cota || chuva).dh,
+  };
+}
+
+/* Série para o front: em ordem de horário e sem as linhas totalmente vazias,
+   para que a última posição volte a ser a leitura mais recente com dado. */
+const temValor = (v) => v !== null && v !== undefined && v !== '';
+function ordenarLeituras(itens) {
+  return (itens || [])
+    .filter(l => l && (temValor(l.Cota_Adotada) || temValor(l.Chuva_Adotada) || temValor(l.Vazao_Adotada)))
+    .sort((a, b) => String(a.Data_Hora_Medicao || '').localeCompare(String(b.Data_Hora_Medicao || '')));
+}
+
 /* ── Fallback: última leitura pelo serviço PÚBLICO antigo (telemetriaws1) ── */
 async function ultimaLeituraPublica(codigo) {
   const d = new Date(); const f = x => ('0' + x).slice(-2);
@@ -109,21 +148,18 @@ async function ultimaLeituraPublica(codigo) {
   if (!r.ok) throw new Error('telemetriaws HTTP ' + r.status);
   const xml = await r.text();
   const blocos = xml.match(/<DadosHidrometereologicos[\s\S]*?<\/DadosHidrometereologicos>/g) || [];
-  let ult = null;
-  for (const b of blocos) {
+  const itens = blocos.map(b => {
     const g = t => { const m = b.match(new RegExp('<' + t + '>([^<]*)</' + t + '>')); return m ? m[1].trim() : null; };
-    const dh = g('DataHora');
-    if (dh && (!ult || dh > ult.dh)) ult = { dh, nivel: g('Nivel'), chuva: g('Chuva') };
-  }
-  if (!ult) return null;
-  return {
-    medEm: ult.dh.replace(' ', 'T'),
-    cotaCm: ult.nivel != null && ult.nivel !== '' ? num(ult.nivel) : null,
-    chuvaMm: ult.chuva != null && ult.chuva !== '' ? num(ult.chuva) : null,
-  };
+    return { dh: g('DataHora'), nivel: g('Nivel'), chuva: g('Chuva') };
+  });
+  const u = resumirLeituras(itens, { dh: 'dh', cota: 'nivel', chuva: 'chuva' });
+  if (!u) return null;
+  const T = (x) => (x ? x.replace(' ', 'T') : x);
+  return Object.assign(u, { medEm: T(u.medEm), cotaEm: T(u.cotaEm), chuvaEm: T(u.chuvaEm), ultimaEm: T(u.ultimaEm) });
 }
 
-/* Última leitura: tenta a API nova; em FALHA ou resposta VAZIA, plano B público */
+/* Última leitura: tenta a API nova; em FALHA, resposta VAZIA ou só com linhas
+   sem valor, plano B público */
 async function ultimaLeitura(codigo) {
   try {
     const j = await anaGet('/EstacoesTelemetricas/HidroinfoanaSerieTelemetricaAdotada/v1', {
@@ -131,15 +167,8 @@ async function ultimaLeitura(codigo) {
       'Data de Busca (yyyy-MM-dd)': dataLocalRS(),
       'Range Intervalo de busca': 'HORA_24',
     });
-    const ls = j.items || []; const u = ls[ls.length - 1];
-    if (u) {
-      return {
-        medEm: u.Data_Hora_Medicao,
-        cotaCm: u.Cota_Adotada != null ? num(u.Cota_Adotada) : null,
-        chuvaMm: u.Chuva_Adotada != null ? num(u.Chuva_Adotada) : null,
-        fonte: 'ANA HidroWebService',
-      };
-    }
+    const u = resumirLeituras(j.items);
+    if (u) return Object.assign(u, { fonte: 'ANA HidroWebService' });
     // respondeu 200 mas VAZIO → não desiste: cai para o público (fix 16/07/2026)
   } catch (e) { /* segue para o plano B */ }
   const p = await ultimaLeituraPublica(codigo).catch(() => null);
@@ -255,7 +284,7 @@ router.get('/serie/:codigo', async (req, res) => {
       'Data de Busca (yyyy-MM-dd)': data,
       'Range Intervalo de busca':   range,
     });
-    const leituras = Array.isArray(j.items) ? j.items : [];
+    const leituras = ordenarLeituras(Array.isArray(j.items) ? j.items : []);
     res.json({ codigo: req.params.codigo, range, data, total: leituras.length,
                leituras, fonte: 'ANA HidroWebService (tempo quase-real)' });
   } catch (e) {
@@ -389,8 +418,9 @@ router.post('/enriquecer-status', async (req, res) => {
     for (const { codigo } of alvos) {
       try {
         const u = await ultimaLeitura(codigo);
-        const medEm = u ? u.medEm : null;
-        const ativa = medEm && (Date.now() - new Date(medEm).getTime()) <= LIMIAR_H * 3600e3;
+        const medEm = u ? u.medEm : null;                       // horário da cota (ou da chuva)
+        const transmitiuEm = u ? (u.ultimaEm || u.medEm) : null;
+        const ativa = transmitiuEm && (Date.now() - new Date(transmitiuEm).getTime()) <= LIMIAR_H * 3600e3;
         if (ativa) ativas++; else silenciosas++;
         await db.query(
           `UPDATE estacoes_ana SET
@@ -520,13 +550,14 @@ function agregarChuvaDiaria(leituras) {
   const vistas = new Set(), dias = new Map();
   for (const l of leituras || []) {
     const dh = l && l.Data_Hora_Medicao;
-    if (!dh || vistas.has(dh)) continue;            // mesma medição repetida conta uma vez
-    vistas.add(dh);
+    if (!dh) continue;
     const dia = String(dh).slice(0, 10);
     const d = dias.get(dia) || { mm: 0, leituras: 0 };
-    const v = num(l.Chuva_Adotada);
-    if (v != null && v >= 0) { d.mm += v; d.leituras++; }
     dias.set(dia, d);
+    const v = num(l.Chuva_Adotada);
+    // a ANA às vezes repete o horário, uma das linhas sem chuva: conta uma vez só,
+    // e só a linha que tem o valor (a vazia não pode esconder a válida)
+    if (v != null && v >= 0 && !vistas.has(dh)) { vistas.add(dh); d.mm += v; d.leituras++; }
   }
   for (const d of dias.values()) d.mm = dec1(d.mm);
   return dias;
@@ -638,6 +669,7 @@ router.get('/chuva-municipio/:cod_ibge', async (req, res) => {
 
 module.exports = router;
 // uso em testes
+module.exports._resumirLeituras = resumirLeituras;
 module.exports._agregarChuvaDiaria = agregarChuvaDiaria;
 module.exports._montarChuva = montarChuva;
 module.exports._setHoje = (iso) => { _hojeFixo = iso || null; };

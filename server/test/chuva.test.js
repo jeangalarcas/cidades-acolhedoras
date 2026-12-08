@@ -60,6 +60,15 @@ test('agregação: soma por dia, ignora leitura repetida e não transforma falta
   assert.deepStrictEqual(m.get('2026-12-08'), { mm: 0, leituras: 1 });
 });
 
+test('agregação: horário repetido com uma linha vazia e outra com chuva → conta a que tem chuva', () => {
+  // visto em produção (Passo São Borja, 08/12/2026): a ANA repete o horário, uma das linhas sem chuva
+  const m = rotaAna._agregarChuvaDiaria([
+    L('2026-12-07 17:00:00.0', null), L('2026-12-07 17:00:00.0', '2.40'),
+    L('2026-12-07 18:00:00.0', '1.00'), L('2026-12-07 18:00:00.0', null),
+  ]);
+  assert.deepStrictEqual(m.get('2026-12-07'), { mm: 3.4, leituras: 2 });
+});
+
 test('30 dias terminando hoje, acumulado do mês corrente e dia sem dado como nulo', async () => {
   reinicia('2026-12-08');
   candidatas = [EST1, EST2];
