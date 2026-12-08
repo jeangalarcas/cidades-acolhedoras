@@ -74,12 +74,20 @@ async function fetchPrevisao(lat,lng){
   }
 }
 
-function calcScore(previsao,cota){
+/* hourly.time da Open-Meteo começa na 0h do dia: a hora atual (fuso do RS) NÃO é a posição 0 */
+function indiceHoraAtual(times,agoraISO){
+  const agora=agoraISO||new Date().toLocaleString('sv-SE',{timeZone:'America/Sao_Paulo'}).slice(0,13).replace(' ','T')+':00';
+  const i=Array.isArray(times)?times.indexOf(agora):-1;
+  return i>=0?i:0;
+}
+
+function calcScore(previsao,cota,agoraISO){
   const h=previsao?.hourly||{};
-  const mmh=h.precipitation?.[0]||0;
-  const acum6h=(h.precipitation||[]).slice(0,6).reduce((a,b)=>a+b,0);
-  const solo=h.soil_moisture_0_to_1cm?.[0]||0;
-  const cape=h.cape?.[0]||0;
+  const i0=indiceHoraAtual(h.time,agoraISO);
+  const mmh=h.precipitation?.[i0]||0;
+  const acum6h=(h.precipitation||[]).slice(i0,i0+6).reduce((a,b)=>a+b,0);
+  const solo=h.soil_moisture_0_to_1cm?.[i0]||0;
+  const cape=h.cape?.[i0]||0;
   let s=0;
   s+=Math.min(mmh/120,1)*0.35;
   s+=Math.min(acum6h/60,1)*0.25;
@@ -176,3 +184,4 @@ router.get('/:cod_ibge/social', async (req, res) => {
 });
 
 module.exports=router;
+module.exports._calcScore=calcScore;   // uso em testes

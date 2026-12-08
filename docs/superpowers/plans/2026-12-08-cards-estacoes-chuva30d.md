@@ -55,9 +55,9 @@
 - `resumo.cota_max` deixa de existir.
 - `cota-municipio` ganha `estacao`, `rio`, `municipio` (o campo `nome` fica igual).
 
-- [ ] Teste: banco simulado por trecho de SQL → `chuva_max.estacao === 'Secretaria da Agricultura'`, `cota_critica.pct_inundacao === 59`, sem `cota_max`; sem linhas → ambos `null`.
-- [ ] Implementar (três consultas em paralelo; cache de 60 s mantido).
-- [ ] `npm test` verde; commit.
+- [x] Teste: banco simulado por trecho de SQL → `chuva_max.estacao === 'Secretaria da Agricultura'`, `cota_critica.pct_inundacao === 59`, sem `cota_max`; sem linhas → ambos `null`.
+- [x] Implementar (três consultas em paralelo; cache de 60 s mantido).
+- [x] `npm test` verde; commit.
 
 ### Task 2 — `GET /api/ana/chuva-municipio/:cod_ibge`
 
@@ -67,17 +67,17 @@
 
 Regras: candidatas = até 3 estações telemétricas pluviométricas não-CEMADEN mais próximas da sede (ativas primeiro); `anaGet` com teto de 20 s; cache de 15 min por município; soma arredondada a 0,1 mm.
 
-- [ ] Testes: agregação por dia; dia sem leitura válida → `null`; janela de 30 dias terminando hoje; mês corrente; dia 31 faz a consulta extra; 1ª estação sem chuva → usa a 2ª; ANA fora → 502; município inexistente → 404.
-- [ ] Implementar; `npm test` verde; commit.
+- [x] Testes: agregação por dia; dia sem leitura válida → `null`; janela de 30 dias terminando hoje; mês corrente; dia 31 faz a consulta extra; 1ª estação sem chuva → usa a 2ª; ANA fora → 502; município inexistente → 404.
+- [x] Implementar; `npm test` verde; commit.
 
 ### Task 3 — hora da previsão + textos dos cards
 
-**Files:** Modify `public/src/services/dataService.js`, `public/src/components/painelSituacao.js`, `public/src/pages/Painel.js`, `public/src/pages/MunicipioPage.js`, `public/src/utils/formatters.js`, `server/routes/municipio.js`; Create `server/test/previsao.test.js`.
+**Files:** Modify `public/src/services/dataService.js`, `public/src/components/painelSituacao.js`, `public/src/pages/Painel.js`, `public/src/pages/MunicipioPage.js`, `public/src/utils/formatters.js`, `public/src/styles/components.css`, `public/src/styles/mobile.css`, `server/routes/municipio.js`; Create `server/test/painel.test.js`.
 
 **Produces:** `DataService._indiceHora(times, agoraISO)` → índice da hora atual (0 se ausente); `previsao.agora.hora`; `Fmt.nome(s)` (MAIÚSCULAS → "Rio Caí"); `Fmt.esc(s)`.
 
-- [ ] Teste (vm, como `escala.test.js`): `_indiceHora` às 10h → 10; às 23h → 23; hora ausente → 0; `buscarPrevisao` com fetch simulado usa a hora atual em `agora` e `proximas6h`.
-- [ ] Implementar; cards conforme a tabela do desenho; `npm test` verde; commit.
+- [x] Teste (vm, como `escala.test.js`): `_indiceHora` às 10h → 10; às 23h → 23; hora ausente → 0; `buscarPrevisao` com fetch simulado usa a hora atual em `agora` e `proximas6h`.
+- [x] Implementar; cards conforme a tabela do desenho; `npm test` verde; commit.
 
 ### Task 4 — gráfico de 30 dias
 
@@ -85,6 +85,6 @@ Regras: candidatas = até 3 estações telemétricas pluviométricas não-CEMADE
 
 **Produces:** `ChuvaDiaria.montar(elementoId, cod_ibge)`; `ChuvaDiaria.html(dados)` (pura, testável).
 
-- [ ] Teste (vm): `html()` gera 30 barras, marca "sem dado", mostra o acumulado do mês e a estação; `estacao:null` → mensagem de indisponível.
-- [ ] Implementar: barras em HTML/CSS, largura fixa por dia, `overflow-x:auto`, rolado para o dia mais recente, mês corrente em azul cheio e mês anterior em azul claro.
-- [ ] Conferir no navegador (1440 px e 390 px) com a API real, só leitura; commit.
+- [x] Teste (vm): `html()` gera 30 barras, marca "sem dado", mostra o acumulado do mês e a estação; `estacao:null` → mensagem de indisponível.
+- [x] Implementar: barras em HTML/CSS, largura fixa por dia, `overflow-x:auto`, rolado para o dia mais recente, mês corrente em azul cheio e mês anterior em azul claro.
+- [x] Conferir no navegador (1440 px e 390 px) com a API real, só leitura; commit.

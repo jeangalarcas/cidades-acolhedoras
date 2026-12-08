@@ -9,6 +9,7 @@
 .ps-kpi   { flex:1; min-width:150px; background:var(--white);
             border:1px solid var(--border); border-radius:var(--border-r-sm);
             padding:10px 14px; }
+.ps-origem { font-size:9px; line-height:1.35; margin-top:2px; color:var(--text-3); overflow-wrap:anywhere; }
 
 /* ---- Smartphone (≤ 768px) ---- */
 @media (max-width: 768px) {

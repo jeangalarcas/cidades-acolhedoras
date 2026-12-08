@@ -54,6 +54,8 @@
 .mc-label { font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 5px; }
 .mc-value { font-size: 22px; font-weight: 700; font-family: var(--mono); line-height: 1; }
 .mc-sub   { font-size: 10px; margin-top: 4px; }
+/* origem do dado (estação, rio, cidade, fonte) — texto menor, sempre presente */
+.mc-origem { font-size: 9px; line-height: 1.35; margin-top: 4px; color: var(--text-3); overflow-wrap: anywhere; }
 .mc-sub.ok    { color: var(--green-mid); }
 .mc-sub.warn  { color: var(--amber); }
 .mc-sub.error { color: var(--red); }
@@ -444,3 +446,43 @@
   background: rgba(255,59,48,.10); border: 1px solid rgba(255,59,48,.5);
   color: #FF3B30; animation: st-blink-off 1s ease-in-out infinite;
 }
+
+/* ── Chuva diária medida · 30 dias (components/chuvaDiaria.js) ─────────── */
+.cd-bloco    { padding: 10px 14px 10px; border-top: 1px solid var(--border); }
+.cd-msg      { font-size: 11px; color: var(--text-3); padding: 14px 0; text-align: center; }
+.cd-btn      { margin-left: 6px; font: inherit; font-size: 10px; color: var(--blue); background: none;
+               border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+.cd-cab      { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 6px; }
+.cd-cab-esq  { min-width: 0; }
+.cd-titulo   { font-size: 11px; font-weight: 700; color: var(--text-2); }
+.cd-origem   { font-size: 9px; line-height: 1.35; color: var(--text-3); margin-top: 2px; overflow-wrap: anywhere; }
+.cd-mes      { text-align: right; flex-shrink: 0; }
+.cd-mes-rot  { font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--text-3); }
+.cd-mes-val  { font-size: 18px; font-weight: 800; font-family: var(--mono); color: var(--blue); line-height: 1.15; }
+.cd-un       { font-size: 10px; font-weight: 600; }
+.cd-mes-per  { font-size: 9px; color: var(--text-3); }
+/* área do gráfico: cabe no card e rola na horizontal quando os 30 dias não cabem */
+.cd-rolagem  { overflow-x: auto; overflow-y: hidden; padding-bottom: 6px;
+               scrollbar-width: thin; scrollbar-color: var(--text-3) transparent;
+               -webkit-overflow-scrolling: touch; }
+.cd-rolagem:focus-visible { outline: 1px solid var(--blue); outline-offset: 2px; }
+.cd-rolagem::-webkit-scrollbar       { height: 8px; }
+.cd-rolagem::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.cd-barras   { display: flex; align-items: flex-end; gap: 3px; width: max-content; min-width: 100%; }
+.cd-dia      { flex: 1 0 20px; min-width: 20px; display: flex; flex-direction: column; align-items: center; }
+.cd-dia.cd-vira { margin-left: 5px; padding-left: 5px; border-left: 1px dashed var(--border); }
+.cd-val      { font-size: 8px; font-family: var(--mono); color: var(--text-2); height: 11px; line-height: 11px; white-space: nowrap; }
+.cd-col      { width: 100%; height: 74px; display: flex; align-items: flex-end;
+               border-bottom: 1px solid var(--border); }
+.cd-barra    { width: 100%; min-height: 0; border-radius: 2px 2px 0 0; background: var(--blue); opacity: .42; }
+.cd-atual .cd-barra { opacity: 1; }
+.cd-sd .cd-barra    { opacity: 1; background: repeating-linear-gradient(135deg, var(--border) 0 3px, transparent 3px 6px); }
+.cd-sd .cd-val      { color: var(--text-3); }
+.cd-data     { font-size: 8px; font-family: var(--mono); color: var(--text-3); margin-top: 2px; }
+.cd-hoje .cd-data   { color: var(--text); font-weight: 800; }
+.cd-mesr     { font-size: 8px; color: var(--text-3); line-height: 10px; text-transform: uppercase; letter-spacing: .3px; }
+.cd-rodape   { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 4px; font-size: 9px; color: var(--text-3); }
+.cd-rodape b { color: var(--text-2); }
+.cd-leg      { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; background: var(--blue); }
+.cd-leg-ant  { opacity: .42; }
+.cd-leg-sd   { background: repeating-linear-gradient(135deg, var(--border) 0 2px, transparent 2px 4px); border: 1px solid var(--border); }

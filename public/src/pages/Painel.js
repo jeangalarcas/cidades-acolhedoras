@@ -103,6 +103,7 @@ const PainelPage = {
     var agora = p?.agora || {};
     var prox6 = p?.proximas6h || {};
     var dias  = p?.previsao_dias || [];
+    var prevOn = !!p && p.online !== false;   // previsao fora do ar: cards mostram "—", nunca zero
 
     var corScore = ri?.cor || '#4BAF82';
     var corCota  = !c?.cota_m ? '#888' : c.status==='Emergencia'?'var(--red)':c.status==='Alerta'?'var(--amber)':'var(--green-mid)';
@@ -122,18 +123,21 @@ const PainelPage = {
         </div>
         <div class="mc blue">
           <div class="mc-label">Chuva Agora</div>
-          <div class="mc-value" style="color:var(--blue)">${(agora.precipitacao_mmh||0).toFixed(1)}</div>
+          <div class="mc-value" style="color:var(--blue)">${prevOn?(agora.precipitacao_mmh||0).toFixed(1):'—'}</div>
           <div class="mc-sub">mm/h</div>
+          <div class="mc-origem">${Fmt.esc(Fmt.origemPrevisao(p,m,'agora'))}</div>
         </div>
         <div class="mc ${prox6.precip_acum_mm>30?'warn':'ok'}">
           <div class="mc-label">Acum 6h</div>
-          <div class="mc-value" style="color:${prox6.precip_acum_mm>30?'var(--amber)':'var(--green-mid)'}">${(prox6.precip_acum_mm||0).toFixed(0)}</div>
+          <div class="mc-value" style="color:${prox6.precip_acum_mm>30?'var(--amber)':'var(--green-mid)'}">${prevOn?(prox6.precip_acum_mm||0).toFixed(0):'—'}</div>
           <div class="mc-sub">mm</div>
+          <div class="mc-origem">${Fmt.esc(Fmt.origemPrevisao(p,m,'6h'))}</div>
         </div>
         <div class="mc">
           <div class="mc-label">Rio / Cota</div>
           <div class="mc-value" style="color:${corCota}">${c?.cota_m ?? 'N/D'}</div>
           <div class="mc-sub">${(c?.cota_m==null&&c?.cache?('última: '+c.cache.cota_m+' m · '+DataService.fmtQuando(c.cache.medido_em)+' (cache)'):null)||c?.status||'N/D'}</div>
+          ${Fmt.origemCota(c)?`<div class="mc-origem">${Fmt.esc(Fmt.origemCota(c))}</div>`:''}
         </div>
       </div>
 

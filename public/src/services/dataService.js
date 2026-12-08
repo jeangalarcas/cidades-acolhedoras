@@ -33,6 +33,16 @@ const DataService = {
     } catch(e){ return null; }
   },
 
+  /* Hora atual no fuso do RS, no formato de hourly.time da Open-Meteo: 'AAAA-MM-DDTHH:00' */
+  _agoraRS(){
+    return new Date().toLocaleString('sv-SE',{timeZone:'America/Sao_Paulo'}).slice(0,13).replace(' ','T')+':00';
+  },
+  /* Posicao da hora atual na serie horaria (0 se nao estiver na serie) */
+  _indiceHora(times,agoraISO){
+    const i=Array.isArray(times)?times.indexOf(agoraISO):-1;
+    return i>=0?i:0;
+  },
+
   async buscarPrevisao(lat,lng){
     const key=`prev_${lat.toFixed(4)}_${lng.toFixed(4)}`;
     if(this._cache[key]&&Date.now()-this._cache[key].ts<this._CACHE_TTL) return this._cache[key].data;
@@ -45,27 +55,31 @@ const DataService = {
       if(!r.ok) throw new Error('HTTP '+r.status);
       const d=await r.json();
       const h=d.hourly, di=d.daily;
+      // hourly comeca na 0h do dia: "agora" e a posicao da HORA ATUAL, nao a posicao 0
+      const i0=this._indiceHora(h.time,this._agoraRS());
       const resultado={
         fonte:'Open-Meteo', online:true, atualizado:new Date().toISOString(),
         agora:{
-          precipitacao_mmh:h.precipitation[0]||0,
-          prob_chuva_pct:h.precipitation_probability[0]||0,
-          temperatura_c:h.temperature_2m[0]||0,
-          vento_kmh:h.windspeed_10m[0]||0,
-          rajada_kmh:h.wind_gusts_10m[0]||0,
-          umidade_pct:h.relative_humidity_2m[0]||0,
-          cape_jkg:h.cape[0]||0,
-          umidade_solo:h.soil_moisture_0_to_1cm[0]||0,
-          risco_convectivo:(h.cape[0]||0)>1000,
+          hora:h.time[i0],
+          precipitacao_mmh:h.precipitation[i0]||0,
+          prob_chuva_pct:h.precipitation_probability[i0]||0,
+          temperatura_c:h.temperature_2m[i0]||0,
+          vento_kmh:h.windspeed_10m[i0]||0,
+          rajada_kmh:h.wind_gusts_10m[i0]||0,
+          umidade_pct:h.relative_humidity_2m[i0]||0,
+          cape_jkg:h.cape[i0]||0,
+          umidade_solo:h.soil_moisture_0_to_1cm[i0]||0,
+          risco_convectivo:(h.cape[i0]||0)>1000,
         },
         proximas6h:{
-          precip_acum_mm:h.precipitation.slice(0,6).reduce((a,b)=>a+b,0),
-          prob_max_pct:Math.max(...h.precipitation_probability.slice(0,6)),
-          precip_max_mmh:Math.max(...h.precipitation.slice(0,6)),
+          ate:h.time[Math.min(i0+6,h.time.length-1)],
+          precip_acum_mm:h.precipitation.slice(i0,i0+6).reduce((a,b)=>a+b,0),
+          prob_max_pct:Math.max(...h.precipitation_probability.slice(i0,i0+6)),
+          precip_max_mmh:Math.max(...h.precipitation.slice(i0,i0+6)),
         },
         proximas24h:{
-          precip_acum_mm:h.precipitation.slice(0,24).reduce((a,b)=>a+b,0),
-          prob_max_pct:Math.max(...h.precipitation_probability.slice(0,24)),
+          precip_acum_mm:h.precipitation.slice(i0,i0+24).reduce((a,b)=>a+b,0),
+          prob_max_pct:Math.max(...h.precipitation_probability.slice(i0,i0+24)),
         },
         previsao_dias:di.time.map((t,i)=>({
           data:t, precip_mm:di.precipitation_sum[i]||0,
@@ -75,10 +89,10 @@ const DataService = {
           temp_max_c:di.temperature_2m_max[i]||0,
           temp_min_c:di.temperature_2m_min[i]||0,
         })),
-        serie_horaria:h.time.slice(0,24).map((t,i)=>({
-          hora:t, precip_mmh:h.precipitation[i]||0,
-          prob_pct:h.precipitation_probability[i]||0,
-          temp_c:h.temperature_2m[i]||0, vento_kmh:h.windspeed_10m[i]||0,
+        serie_horaria:h.time.slice(i0,i0+24).map((t,k)=>({
+          hora:t, precip_mmh:h.precipitation[i0+k]||0,
+          prob_pct:h.precipitation_probability[i0+k]||0,
+          temp_c:h.temperature_2m[i0+k]||0, vento_kmh:h.windspeed_10m[i0+k]||0,
         })),
       };
       this._cache[key]={ts:Date.now(),data:resultado};
