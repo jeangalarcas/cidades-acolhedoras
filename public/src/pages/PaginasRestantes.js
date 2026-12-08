@@ -828,7 +828,18 @@ const CanaisPage = {
       if (perm !== 'granted') return msg('Notificações bloqueadas para este site no navegador.', 'var(--amber)');
       msg('Ativando…');
       var reg = await navigator.serviceWorker.register('/app/sw.js');
-      await navigator.serviceWorker.ready.catch(function () {});
+      // Espera ESTE registro ficar ativo. Não usar navigator.serviceWorker.ready aqui:
+      // o sw.js cuida de /app/ e o painel fica fora desse escopo, então "ready" nunca resolve.
+      await new Promise(function (ok, falha) {
+        if (reg.active) return ok();
+        var w = reg.installing || reg.waiting;
+        if (!w) return ok();
+        var t = setTimeout(function () { falha(new Error('o serviço de notificações demorou a iniciar; toque de novo')); }, 15000);
+        w.addEventListener('statechange', function () {
+          if (w.state === 'activated') { clearTimeout(t); ok(); }
+          else if (w.state === 'redundant') { clearTimeout(t); falha(new Error('o serviço de notificações não pôde ser instalado')); }
+        });
+      });
       var k = await fetch(this._API + '/api/push/chave-publica').then(function (r) { return r.json(); });
       if (!k.chave) throw new Error(k.erro || 'serviço indisponível');
       var pad = '='.repeat((4 - k.chave.length % 4) % 4);
