@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/ana.test.js test/escala.test.js test/auth.test.js test/push.test.js"
+    "test": "node --test test/ana.test.js test/escala.test.js test/auth.test.js test/push.test.js test/resumo.test.js test/chuva.test.js"
   },
   "keywords": [],
   "author": "",
