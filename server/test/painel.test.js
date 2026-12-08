@@ -109,6 +109,12 @@ test('origem da cota: estação, rio, cidade, distância e fonte', () => {
     'Estação Passo Montenegro · Rio Caí — Montenegro · 3.3 km da sede · ANA');
   // API antiga (sem os campos novos): usa o campo `nome`, sem inventar cidade
   assert.strictEqual(Fmt.origemCota({ nome: 'PASSO MONTENEGRO · RIO CAÍ', dist_km: 3.3 }), 'Estação Passo Montenegro · Rio Caí · 3.3 km da sede · ANA');
+  // com leitura ao vivo, mostra o horário dela (pode não ser a linha mais nova da ANA)
+  assert.strictEqual(
+    Fmt.origemCota({ estacao: 'PASSO SÃO BORJA', rio: 'RIO URUGUAI', municipio: 'SÃO BORJA', dist_km: 2, cota_m: 4.68, medido_em: '2026-12-08 09:45:00.0' }),
+    'Estação Passo São Borja · Rio Uruguai — São Borja · 2 km da sede · ANA · leitura 08/12 09:45');
+  assert.match(Fmt.origemCota({ estacao: 'X', cota_m: 1, medido_em: '2026-12-08T09:45:00' }), /leitura 08\/12 09:45$/);
+  assert.doesNotMatch(Fmt.origemCota({ estacao: 'X', cota_m: null, medido_em: '2026-12-08 10:15:00.0' }), /leitura/, 'sem cota ao vivo não mostra horário');
   assert.strictEqual(Fmt.origemCota({ online: false, cota_m: null }), '');
   assert.strictEqual(Fmt.origemCota(null), '');
 });
