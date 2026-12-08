@@ -44,6 +44,7 @@ const Router = {
       if (RestingaPage._timer) RestingaPage.carregar(); else RestingaPage.iniciar();
     }
     if (pageId === 'acessos' && window.AcessosPage) AcessosPage.carregar();
+    if (pageId === 'canais' && window.CanaisPage && CanaisPage.carregar) CanaisPage.carregar();
     if (pageId === 'relatorio' && window.RelatorioPage && RelatorioPage.carregar) RelatorioPage.carregar();
     if (pageId === 'municipio') setTimeout(function(){
       MunicipioPage.iniciar(MunicipioService.getAtivo() || SGA.config.municipioAtivo);

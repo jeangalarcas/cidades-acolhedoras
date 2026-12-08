@@ -74,6 +74,18 @@ h2{font-size:17px;margin-bottom:8px}
   </div>
   <button class="btn btn-p" onclick="irNovo()">📸 Novo relato</button>
   <button class="btn btn-s" onclick="mostrar('t-consulta')">🔎 Acompanhar protocolo</button>
+  <div class="card" id="card-avisos" style="display:none;margin-top:12px">
+    <h2>🔔 Avisos oficiais no celular</h2>
+    <div style="font-size:12px;color:var(--sub);margin-bottom:8px">Receba os avisos do <b>INMET</b> e das
+      <b>cotas oficiais dos rios (SGB/SACE)</b> para o seu município. Guardamos só o município escolhido —
+      a sua localização não sai do aparelho.</div>
+    <div id="av-form">
+      <label>Município</label><select id="av-mun"><option value="">Selecione o município…</option></select>
+      <button class="btn btn-p" id="av-btn" onclick="ativarAvisos()" style="margin-top:10px">🔔 Ativar avisos</button>
+      <button class="btn btn-s" id="av-off" onclick="desativarAvisos()" style="display:none;margin-top:8px">Desativar avisos</button>
+    </div>
+    <div id="av-msg" style="font-size:12px;margin-top:8px;color:var(--sub)"></div>
+  </div>
   <div class="instalar" id="dica-ios" style="display:none">📲 Para instalar no iPhone: toque em
     <b>Compartilhar</b> (□↑) e depois <b>“Adicionar à Tela de Início”</b>.</div>
 </div>
@@ -190,7 +202,7 @@ function distKm(a,b){
 function carregarMunicipios(){
   fetch(API+'/api/cidadao/municipios').then(r=>r.json()).then(d=>{
     MUNICIPIOS=(d.municipios||[]).filter(m=>m.nome&&m.cod_ibge);
-    if(MUNICIPIOS.length) renderMun();
+    if(MUNICIPIOS.length){ renderMun(); if(window.avisosMun) avisosMun(); if(window.avEstado) avEstado(); }
     else document.getElementById('card-mun').style.display='none';
   }).catch(()=>{ /* sem lista: campo some e o relato segue sem município (como antes) */
     document.getElementById('card-mun').style.display='none';
@@ -357,7 +369,104 @@ async function consultar(){
 }
 
 /* PWA */
+/* ── AVISOS OFICIAIS NO CELULAR (Web Push) ─────────────────────────────────────
+   O aparelho envia ao servidor só o município escolhido; a coordenada fica aqui. */
+const avEl = id => document.getElementById(id);
+function avSuportado(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+function avMsg(t, cor){ const e = avEl('av-msg'); e.textContent = t || ''; e.style.color = cor || 'var(--sub)'; }
+function avB64(s){
+  const p = '='.repeat((4 - s.length % 4) % 4);
+  const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(b, c => c.charCodeAt(0));
+}
+function avisosMun(){
+  const sel = avEl('av-mun'); if(!sel || !MUNICIPIOS.length) return;
+  const atual = sel.value || localStorage.getItem('sga_avisos_mun') || '';
+  const az = [...MUNICIPIOS].sort((a,b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const op = m => '<option value="'+m.cod_ibge+'">'+m.nome+'</option>';
+  let html = '<option value="">Selecione o município…</option>', prox = null;
+  if(POS){
+    const p = [...MUNICIPIOS].filter(m => m.lat!=null && m.lng!=null).sort((a,b) => distKm(POS,a)-distKm(POS,b)).slice(0,5);
+    prox = p[0] || null;
+    html += '<optgroup label="📍 Mais próximos de você">'+p.map(op).join('')+'</optgroup>';
+  }
+  html += '<optgroup label="Todos (A–Z)">'+az.map(op).join('')+'</optgroup>';
+  sel.innerHTML = html;
+  sel.value = atual || (prox ? String(prox.cod_ibge) : '');
+}
+async function avEstado(){
+  const cartao = avEl('card-avisos'); if(!cartao) return;
+  cartao.style.display = 'block';
+  if(!avSuportado()){
+    avEl('av-form').style.display = 'none';
+    return avMsg(/iphone|ipad|ipod/i.test(navigator.userAgent)
+      ? 'No iPhone, os avisos funcionam depois de instalar o app na Tela de Início (iOS 16.4 ou mais novo).'
+      : 'Este navegador não oferece notificações.');
+  }
+  try{
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    const ativo = !!sub && Notification.permission === 'granted';
+    avEl('av-btn').textContent = ativo ? 'Atualizar município' : '🔔 Ativar avisos';
+    avEl('av-off').style.display = ativo ? 'block' : 'none';
+    if(ativo){
+      const m = MUNICIPIOS.find(x => String(x.cod_ibge) === localStorage.getItem('sga_avisos_mun'));
+      avMsg('Avisos ativos' + (m ? ' para ' + m.nome : '') + '.', 'var(--claro)');
+    }
+  }catch(e){}
+}
+async function ativarAvisos(){
+  const sel = avEl('av-mun'), btn = avEl('av-btn');
+  try{
+    if(!sel.value){                       // 1º toque sem município: sugere o mais próximo e pede confirmação
+      avMsg('Localizando…');
+      await new Promise(ok => {
+        if(!navigator.geolocation) return ok();
+        navigator.geolocation.getCurrentPosition(
+          p => { POS = {lat:p.coords.latitude, lng:p.coords.longitude}; ok(); }, () => ok(),
+          {enableHighAccuracy:false, timeout:10000, maximumAge:300000});
+      });
+      avisosMun();
+      return avMsg(sel.value ? 'Confira o município acima e toque de novo no botão.'
+                             : 'Escolha o município na lista e toque de novo no botão.');
+    }
+    const perm = await Notification.requestPermission();      // precisa partir do toque do usuário
+    if(perm !== 'granted')
+      return avMsg('As notificações estão bloqueadas para este app. Libere nas configurações do aparelho.', '#b3261e');
+    btn.disabled = true; avMsg('Ativando…');
+    const reg = await navigator.serviceWorker.ready;
+    const k = await fetch(API+'/api/push/chave-publica').then(r => r.json());
+    if(!k.chave) throw new Error(k.erro || 'serviço indisponível');
+    let sub = await reg.pushManager.getSubscription();
+    if(!sub) sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:avB64(k.chave)});
+    const r = await fetch(API+'/api/push/inscrever', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({inscricao: sub.toJSON(), cod_ibge: +sel.value})});
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.erro || 'falha no servidor');
+    localStorage.setItem('sga_avisos_mun', sel.value);
+    await avEstado();
+    avMsg('Avisos ativos para ' + d.municipio + '. Enviamos uma notificação de confirmação.', 'var(--claro)');
+  }catch(e){ avMsg('Não foi possível ativar: ' + e.message, '#b3261e'); }
+  finally{ btn.disabled = false; }
+}
+async function desativarAvisos(){
+  try{
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if(sub){
+      await fetch(API+'/api/push/cancelar', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({endpoint: sub.endpoint})}).catch(() => {});
+      await sub.unsubscribe();
+    }
+    localStorage.removeItem('sga_avisos_mun');
+    await avEstado();
+    avMsg('Avisos desativados. Seu aparelho foi removido da lista.');
+  }catch(e){ avMsg('Não foi possível desativar: ' + e.message, '#b3261e'); }
+}
+window.avisosMun = avisosMun; window.avEstado = avEstado;
+
 if('serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js');
+avEstado();
 if(/iphone|ipad/i.test(navigator.userAgent) && !window.navigator.standalone)
   document.getElementById('dica-ios').style.display='block';
 </script>

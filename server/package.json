@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/ana.test.js test/escala.test.js test/auth.test.js"
+    "test": "node --test test/ana.test.js test/escala.test.js test/auth.test.js test/push.test.js"
   },
   "keywords": [],
   "author": "",
@@ -17,6 +17,7 @@
     "multer": "^2.2.0",
     "node-fetch": "^2.7.0",
     "pdf-parse": "^1.1.1",
-    "pg": "^8.21.0"
+    "pg": "^8.21.0",
+    "web-push": "^3.6.7"
   }
 }

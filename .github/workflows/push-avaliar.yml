@@ -1,0 +1,30 @@
+name: Avisos no celular — avaliar e enviar
+
+# A cada 15 minutos o servidor confere os avisos OFICIAIS (INMET e cotas em limiar
+# SGB/SACE) dos municípios com aparelhos inscritos e envia o que ainda não saiu.
+# O mesmo aviso nunca é enviado duas vezes ao mesmo município (tabela push_envios).
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: push-avaliar
+  cancel-in-progress: false
+
+jobs:
+  avaliar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Avaliar avisos oficiais e enviar
+        env:
+          CHAVE: ${{ secrets.ANA_SYNC_TOKEN }}
+        run: |
+          set -e
+          resp=$(curl -sS --max-time 150 -X POST -H "x-sga-chave: ${CHAVE}" \
+            "https://sga-api-1705.onrender.com/api/push/avaliar")
+          echo "$resp"
+          echo "$resp" | grep -q '"municipios_inscritos"' || { echo "::error::a avaliação não respondeu como esperado"; exit 1; }
