@@ -1,7 +1,7 @@
 # 🌊 SGA — Sistema de Gestão e Alertas
 ## Vale do Rio Pardo · Cidades Acolhedoras · RS
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Licença: Proprietária](https://img.shields.io/badge/Licen%C3%A7a-Propriet%C3%A1ria-red.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Protótipo%20v3-blue)](https://github.com/)
 [![ODS](https://img.shields.io/badge/ODS-9%20objetivos-orange)](https://odsbrasil.gov.br/)
 [![Leaflet](https://img.shields.io/badge/Map-Leaflet%20%2B%20OSM-brightgreen)](https://leafletjs.com/)
@@ -186,7 +186,7 @@ O SGA é um **sistema de apoio à decisão** para defesa civil e gestores munici
 sga-vale-rio-pardo/
 │
 ├── 📄 README.md                    # Este arquivo
-├── 📄 LICENSE                      # MIT License
+├── 📄 LICENSE                      # Licença proprietária (JM Engenharia)
 ├── 📄 .gitignore                   # Arquivos ignorados
 ├── 📄 package.json                 # Dependências e scripts npm
 │
@@ -496,7 +496,9 @@ O projeto Cidades Acolhedoras atende **9 dos 17 ODS da ONU**:
 
 ## 📄 Licença
 
-Este projeto está licenciado sob a **MIT License** — veja o arquivo [LICENSE](LICENSE) para detalhes.
+© 2026 **JM Engenharia e Consultoria Ambiental Ltda** (CNPJ 70.294.500/0001-69). Todos os direitos reservados.
+
+Software proprietário: o uso, a cópia, a modificação e a distribuição dependem de autorização prévia e por escrito da titular — veja o arquivo [LICENSE](LICENSE). Contato para licenciamento: contato@jm-engenharia.com
 
 Os dados utilizados são de fontes públicas abertas (OSM, ANA, CPRM, IBGE, CEMADEN, INMET).
 
@@ -514,4 +516,4 @@ Os dados utilizados são de fontes públicas abertas (OSM, ANA, CPRM, IBGE, CEMA
 
 ---
 
-*Desenvolvido com ❤️ para o Vale do Rio Pardo · Cidades Acolhedoras © 2026*
+*Desenvolvido com ❤️ para o Vale do Rio Pardo · Cidades Acolhedoras · © 2026 JM Engenharia e Consultoria Ambiental Ltda*
