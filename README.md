@@ -6,7 +6,7 @@
 [![ODS](https://img.shields.io/badge/ODS-9%20objetivos-orange)](https://odsbrasil.gov.br/)
 [![Leaflet](https://img.shields.io/badge/Map-Leaflet%20%2B%20OSM-brightgreen)](https://leafletjs.com/)
 
-Sistema profissional desktop de **gestão de riscos climáticos** e **emissão de alertas** para os 23 municípios do Vale do Rio Pardo — desenvolvido no âmbito do projeto **Cidades Acolhedoras** da Correa Eco Social.
+Sistema profissional desktop de **gestão de riscos climáticos** e **emissão de alertas** para os 23 municípios do Vale do Rio Pardo — desenvolvido no âmbito do projeto **Cidades Acolhedoras**.
 
 ---
 
@@ -482,15 +482,11 @@ O projeto Cidades Acolhedoras atende **9 dos 17 ODS da ONU**:
 
 ## 👥 Equipe
 
-**Correa Eco Social**
-- **Márcia Correa** — CEO · Gestão do projeto
-- Equipe multidisciplinar: +15 profissionais
-- Especialidades: geoprocessamento, hidrologia, design, capacitação, tecnologia, defesa civil
+**JM Engenharia e Consultoria Ambiental Ltda**
+- **Jean Carlo Galarça Pereira** — Engenheiro Cartógrafo · Sócio-administrador
 
 **Contato**
-- 📧 Site: [www.correaecosocial.com.br](https://www.correaecosocial.com.br)
-- 📱 Instagram: [@correaecosocial](https://instagram.com/correaecosocial)
-- 📞 (51) 99282-1021
+- 📧 contato@jm-engenharia.com
 
 ---
 
