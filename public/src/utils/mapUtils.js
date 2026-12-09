@@ -15,7 +15,7 @@ const MapUtils = {
 
       // ── BASE MAPS — seletor no canto superior direito ──────────────────
       var baseOSM = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© OpenStreetMap | CPRM · ANA HidroWeb · Cidades Acolhedoras / Correa Eco Social',
+        attribution: '© OpenStreetMap | CPRM · ANA HidroWeb · Cidades Acolhedoras / JM Engenharia e Consultoria Ambiental',
         maxZoom: 18,
       }).addTo(m);
       var baseMaps = {

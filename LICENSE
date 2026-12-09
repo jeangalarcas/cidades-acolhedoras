@@ -1,21 +1,50 @@
-MIT License
+LICENÇA DE SOFTWARE PROPRIETÁRIO
 
-Copyright (c) 2026 Correa Eco Social
+SGA — Sistema de Gestão e Alertas
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Copyright (c) 2026 JM ENGENHARIA E CONSULTORIA AMBIENTAL LTDA
+CNPJ 70.294.500/0001-69
+Rua Doutor Barcelos, 2375, sala 1405, Centro, Canoas/RS, CEP 92310-200
+contato@jm-engenharia.com
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Todos os direitos reservados.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. TITULARIDADE
+
+Este programa de computador (código-fonte, código-objeto, estrutura de banco
+de dados, interfaces e documentação) é protegido pela Lei nº 9.609/1998 e
+pela Lei nº 9.610/1998. A titular dos direitos sobre o programa é a pessoa
+jurídica identificada acima.
+
+2. USO RESTRITO
+
+Este documento não concede licença de uso. É vedado, sem autorização prévia e
+por escrito da titular, copiar, reproduzir, modificar, adaptar, traduzir,
+distribuir, publicar, sublicenciar, vender, alugar ou explorar comercialmente
+o software, no todo ou em parte.
+
+A disponibilização do código-fonte para consulta não constitui licença de uso
+nem cessão de direitos.
+
+3. LICENCIAMENTO
+
+O uso do software por terceiros depende de contrato de licença ou de prestação
+de serviços firmado com a titular. Contato: contato@jm-engenharia.com
+
+4. COMPONENTES E DADOS DE TERCEIROS
+
+As bibliotecas de terceiros utilizadas pelo software e os dados obtidos de
+fontes públicas (entre elas OpenStreetMap, ANA, SGB/CPRM, IBGE, CEMADEN e
+INMET) permanecem sujeitos às suas próprias licenças e termos de uso e não
+são abrangidos por esta licença.
+
+5. AUSÊNCIA DE GARANTIA
+
+Nos limites admitidos pela legislação, o software é fornecido no estado em que
+se encontra, sem garantia de qualquer natureza, salvo o que for expressamente
+ajustado em contrato com a titular.
+
+6. LEGISLAÇÃO E FORO
+
+Esta licença é regida pelas leis da República Federativa do Brasil. Fica
+eleito o foro da Comarca de Canoas/RS.

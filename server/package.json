@@ -7,8 +7,8 @@
     "test": "node --test test/ana.test.js test/escala.test.js test/auth.test.js test/push.test.js test/resumo.test.js test/chuva.test.js test/painel.test.js test/leitura.test.js"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "JM Engenharia e Consultoria Ambiental Ltda <contato@jm-engenharia.com>",
+  "license": "SEE LICENSE IN ../LICENSE",
   "type": "commonjs",
   "dependencies": {
     "cors": "^2.8.6",

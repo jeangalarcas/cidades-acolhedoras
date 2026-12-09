@@ -2,12 +2,12 @@
   "name": "sga-vale-rio-pardo",
   "version": "3.0.0",
   "description": "Sistema de Gestão e Alertas — Vale do Rio Pardo · Cidades Acolhedoras · RS",
-  "author": "Correa Eco Social <contato@correaecosocial.com.br>",
-  "license": "MIT",
-  "homepage": "https://correaecosocial.github.io/sga-vale-rio-pardo",
+  "author": "JM Engenharia e Consultoria Ambiental Ltda <contato@jm-engenharia.com>",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://cidades-acolhedoras.vercel.app",
   "repository": {
     "type": "git",
-    "url": "https://github.com/correaecosocial/sga-vale-rio-pardo.git"
+    "url": "https://github.com/jeangalarcas/cidades-acolhedoras.git"
   },
   "keywords": [
     "defesa-civil",
