@@ -1,7 +1,7 @@
 {
-  "name": "sga-vale-rio-pardo",
+  "name": "sga-cidades-acolhedoras",
   "version": "3.0.0",
-  "description": "Sistema de Gestão e Alertas — Vale do Rio Pardo · Cidades Acolhedoras · RS",
+  "description": "SGA — Sistema de Gestão e Alertas Climáticos · Rio Grande do Sul · Cidades Acolhedoras",
   "author": "JM Engenharia e Consultoria Ambiental Ltda <contato@jm-engenharia.com>",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://cidades-acolhedoras.vercel.app",
@@ -12,7 +12,6 @@
   "keywords": [
     "defesa-civil",
     "alertas-climaticos",
-    "vale-do-rio-pardo",
     "rio-grande-do-sul",
     "cidades-acolhedoras",
     "hidrologia",
@@ -21,26 +20,18 @@
     "openstreetmap",
     "ana-hidroweb",
     "cprm",
-    "IA-preditiva",
     "gestao-de-riscos"
   ],
   "scripts": {
-    "dev": "npx serve . --listen 8080 --single",
-    "build": "npm run copy-assets && echo 'Build OK — arquivos prontos em /public'",
-    "copy-assets": "cp -r src/assets/data public/data 2>/dev/null || true",
-    "deploy": "gh-pages -d public",
-    "fetch-data": "node scripts/fetch-data.js",
-    "export-report": "node scripts/export-report.js",
-    "lint": "echo 'Linting...' && npx jshint src/**/*.js",
-    "test": "echo 'Testes unitários — em implementação'",
-    "start": "npm run dev"
+    "dev": "npx serve public --listen 8080",
+    "start": "npm run dev",
+    "build": "echo 'Sem etapa de build: o conteudo de public/ e servido como esta'",
+    "api": "npm --prefix server start",
+    "test": "npm --prefix server test",
+    "seed": "node scripts/seed-db.js"
   },
   "dependencies": {
-    "chart.js": "^4.4.0",
     "dotenv": "^17.4.2",
-    "gh-pages": "^6.1.1",
-    "leaflet": "^1.9.4",
-    "pdf-parse": "^2.4.5",
     "pg": "^8.21.0"
   },
   "devDependencies": {

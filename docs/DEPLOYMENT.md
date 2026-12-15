@@ -30,7 +30,7 @@ O endereço da API está escrito no código do painel, não em variável de ambi
 | Diretório raiz | `server` |
 | Comando de build | `npm install` |
 | Comando de início | `node index.js` |
-| Branch | `main`, com publicação automática a cada commit |
+| Branch | `main`, com publicação automática quando o commit altera arquivos de `server/` |
 | Verificação | `GET /health` |
 
 Variáveis de ambiente do serviço, lidas pelo código:
@@ -73,7 +73,6 @@ Segredos em **Settings → Secrets and variables → Actions**:
 |---|---|
 | `ANA_SYNC_TOKEN` | `ana-status.yml`, `push-avaliar.yml`, `sace-cotas.yml` (mesmo valor configurado na API) |
 | `SUPABASE_DB_URL`, `BACKUP_SENHA` | `backup-banco.yml` |
-| `ANA_API_KEY`, `CEMADEN_API_KEY` | `data-sync.yml` |
 
 | Workflow | Quando roda | O que faz |
 |---|---|---|
@@ -81,7 +80,6 @@ Segredos em **Settings → Secrets and variables → Actions**:
 | `push-avaliar.yml` | Quatro vezes por hora | Chama a API para avaliar e enviar os avisos oficiais no celular |
 | `sace-cotas.yml` | Dia 1 de cada mês | Confere as cotas de referência contra os boletins do SGB; falha quando encontra possível mudança |
 | `backup-banco.yml` | Domingos, 06:00 UTC | Backup do banco, descrito abaixo |
-| `data-sync.yml` | Duas vezes ao dia | Executa `scripts/fetch-data.js`, que é um script de teste (ver `docs/API_INTEGRATION.md`) |
 | `gitleaks.yml` | Manual | Varre todo o histórico em busca de segredos |
 
 ### Backup do banco

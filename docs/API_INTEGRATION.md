@@ -173,12 +173,6 @@ Cada aviso é enviado uma única vez por município.
 
 ---
 
-## Script `scripts/fetch-data.js`
-
-É um script de teste de uma versão anterior. Para ANA, CEMADEN e INMET ele grava dados de exemplo (marcados como `mock`), não leituras reais; só a consulta ao Open-Meteo é feita de verdade. Nenhum arquivo do painel ou da API lê os JSON que ele gera em `public/data/`. O workflow `data-sync.yml` ainda o executa duas vezes ao dia.
-
----
-
 ## Fontes sem integração no código
 
 Versões anteriores deste guia descreviam integrações que não existem no código:
