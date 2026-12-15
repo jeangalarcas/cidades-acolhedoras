@@ -136,7 +136,7 @@ O sistema separa o que calcula do que envia.
 | `push-avaliar.yml` | Quatro vezes por hora | Avalia e envia os avisos oficiais no celular |
 | `sace-cotas.yml` | Dia 1 de cada mês | Confere as cotas de referência contra os boletins do SGB |
 | `backup-banco.yml` | Domingos | Gera o backup cifrado do banco de dados |
-| `data-sync.yml` | Duas vezes ao dia | Executa `scripts/fetch-data.js` |
+| `data-sync.yml` | Duas vezes ao dia | Executa `scripts/fetch-data.js`, um script de teste que grava dados de exemplo |
 | `gitleaks.yml` | Manual | Varre o histórico em busca de segredos |
 | `deploy.yml` | Desativado | A publicação do painel é feita pelo Vercel |
 
@@ -175,7 +175,7 @@ cidades-acolhedoras/
 │   └── test/                   # Testes automatizados
 │
 ├── scripts/
-│   ├── fetch-data.js           # Busca dados das fontes e salva em public/data
+│   ├── fetch-data.js           # Script de teste: grava dados de exemplo em public/data
 │   ├── seed-db.js              # Carrega os municípios no banco
 │   ├── gerar_geo_restinga.py   # Gera os dados geográficos do módulo Restinga
 │   └── setup.sh                # Preparação do ambiente de desenvolvimento
