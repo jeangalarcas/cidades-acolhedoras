@@ -30,7 +30,7 @@ O endereço da API está escrito no código do painel, não em variável de ambi
 | Diretório raiz | `server` |
 | Comando de build | `npm install` |
 | Comando de início | `node index.js` |
-| Branch | `main`, com publicação automática a cada commit |
+| Branch | `main`, com publicação automática quando o commit altera arquivos de `server/` |
 | Verificação | `GET /health` |
 
 Variáveis de ambiente do serviço, lidas pelo código:
