@@ -1,8 +1,8 @@
 #!/bin/bash
-# ═══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════
 # SGA — Setup do Ambiente de Desenvolvimento
-# Vale do Rio Pardo · Cidades Acolhedoras
-# ═══════════════════════════════════════════════════════════════
+# Rio Grande do Sul · Cidades Acolhedoras
+# ══════════════════════════════════════════════════════════════
 
 set -e
 
@@ -13,13 +13,13 @@ NC='\033[0m'
 
 echo -e "${BLUE}"
 echo "╔═══════════════════════════════════════════════╗"
-echo "║  SGA v3 — Sistema de Gestão e Alertas        ║"
-echo "║  Vale do Rio Pardo · Cidades Acolhedoras      ║"
+echo "║  SGA v3 — Sistema de Gestão e Alertas         ║"
+echo "║  Rio Grande do Sul · Cidades Acolhedoras      ║"
 echo "╚═══════════════════════════════════════════════╝"
 echo -e "${NC}"
 
 # Verifica Node.js
-echo -e "${YELLOW}[1/5] Verificando Node.js...${NC}"
+echo -e "${YELLOW}[1/3] Verificando Node.js...${NC}"
 if ! command -v node &> /dev/null; then
   echo "Node.js não encontrado. Instale em: https://nodejs.org/"
   exit 1
@@ -27,41 +27,29 @@ fi
 NODE_VERSION=$(node -v)
 echo -e "${GREEN}✓ Node.js ${NODE_VERSION}${NC}"
 
-# Cria diretório de dados
-echo -e "${YELLOW}[2/5] Criando diretório de dados...${NC}"
-mkdir -p public/data
-echo -e "${GREEN}✓ public/data criado${NC}"
-
-# Instala dependências
-echo -e "${YELLOW}[3/5] Instalando dependências npm...${NC}"
+# Dependências da raiz (servidor estático do painel e scripts)
+echo -e "${YELLOW}[2/3] Instalando dependências da raiz...${NC}"
 npm install
-echo -e "${GREEN}✓ Dependências instaladas${NC}"
+echo -e "${GREEN}✓ Dependências da raiz instaladas${NC}"
 
-# Busca dados iniciais (Open-Meteo é gratuito, sem chave)
-echo -e "${YELLOW}[4/5] Buscando dados iniciais (Open-Meteo)...${NC}"
-node scripts/fetch-data.js --source meteo || echo "Aviso: fetch falhou, usando dados mock"
-echo -e "${GREEN}✓ Dados iniciais carregados${NC}"
+# Dependências da API
+echo -e "${YELLOW}[3/3] Instalando dependências da API (server/)...${NC}"
+npm --prefix server install
+echo -e "${GREEN}✓ Dependências da API instaladas${NC}"
 
-# Instruções finais
-echo -e "${YELLOW}[5/5] Setup concluído!${NC}"
 echo ""
 echo -e "${GREEN}═══════════════════════════════════════════════${NC}"
 echo -e "${GREEN}  ✓ SGA pronto para desenvolvimento${NC}"
 echo -e "${GREEN}═══════════════════════════════════════════════${NC}"
 echo ""
-echo "  Para iniciar o servidor de desenvolvimento:"
+echo "  Painel (http://localhost:8080):"
 echo -e "  ${BLUE}npm run dev${NC}"
 echo ""
-echo "  O sistema estará disponível em:"
-echo -e "  ${BLUE}http://localhost:8080${NC}"
+echo "  API (porta 4000, precisa do arquivo .env na raiz):"
+echo -e "  ${BLUE}npm run api${NC}"
 echo ""
-echo "  Para buscar dados das APIs:"
-echo -e "  ${BLUE}node scripts/fetch-data.js --all${NC}"
+echo "  Testes da API:"
+echo -e "  ${BLUE}npm test${NC}"
 echo ""
-echo "  Para fazer deploy no GitHub Pages:"
-echo -e "  ${BLUE}npm run deploy${NC}"
-echo ""
-echo "  Configure as chaves de API no arquivo .env:"
-echo "    ANA_API_KEY=sua_chave"
-echo "    CEMADEN_API_KEY=sua_chave"
+echo "  Variáveis de ambiente: copie .env.example para .env e preencha."
 echo ""
