@@ -1,110 +1,114 @@
-# 🚀 Guia de Deploy
-## SGA — Vale do Rio Pardo
+# 🚀 Guia de Publicação
+## SGA — Sistema de Gestão e Alertas Climáticos
+
+O SGA é publicado em três serviços, todos ligados à branch `main` deste repositório. Este guia descreve a configuração em uso na versão 3.0.0.
+
+| Parte | Serviço | Origem no repositório | Endereço |
+|---|---|---|---|
+| Painel e app SGA Cidadão | Vercel | `public/` | https://cidades-acolhedoras.vercel.app |
+| API | Render | `server/` | https://sga-api-1705.onrender.com |
+| Banco, login e fotos | Supabase | — | definido em `SUPABASE_URL` |
+| Rotinas periódicas | GitHub Actions | `.github/workflows/` | — |
 
 ---
 
-## Deploy no GitHub Pages (recomendado para protótipo)
+## Painel — Vercel
 
-### 1. Criar repositório no GitHub
+- Projeto `cidades-acolhedoras`, sem framework. O conteúdo de `public/` é servido na raiz do site.
+- Cada commit na `main` publica em produção. Cada pull request recebe um endereço de prévia.
+- O workflow `.github/workflows/deploy.yml` está desativado; a publicação é feita só pelo Vercel.
 
-```bash
-# No GitHub: criar repositório público ou privado
-# Nome sugerido: sga-vale-rio-pardo
-```
-
-### 2. Inicializar Git e enviar o código
-
-```bash
-cd sga-vale-rio-pardo
-
-git init
-git add .
-git commit -m "feat: SGA v3 — sistema inicial com OSM, CPRM e ANA HidroWeb"
-
-git remote add origin https://github.com/SEU_USUARIO/sga-vale-rio-pardo.git
-git branch -M main
-git push -u origin main
-```
-
-### 3. Ativar GitHub Pages
-
-1. No repositório, vá em **Settings → Pages**
-2. Em **Source**, selecione **Deploy from a branch**
-3. Branch: `main`, pasta: `/ (root)`
-4. Salvar
-
-**Ou usar GitHub Actions (automático):**
-1. Settings → Pages → Source: **GitHub Actions**
-2. O workflow `.github/workflows/deploy.yml` cuida do resto
-
-**URL do sistema:** `https://SEU_USUARIO.github.io/sga-vale-rio-pardo`
+O endereço da API está escrito no código do painel, não em variável de ambiente. A referência principal é `MunicipioInit.API_BASE`, em `public/src/utils/municipioInit.js`, e há cópias de reserva em outros arquivos de `public/`. Para trocar o endereço da API, procure por `sga-api-1705.onrender.com` em `public/` e em `.github/workflows/`.
 
 ---
 
-## Deploy com servidor próprio (produção)
+## API — Render
 
-### Nginx (recomendado)
+| Configuração | Valor |
+|---|---|
+| Serviço | `sga-api` (web service, Node.js) |
+| Diretório raiz | `server` |
+| Comando de build | `npm install` |
+| Comando de início | `node index.js` |
+| Branch | `main`, com publicação automática a cada commit |
+| Verificação | `GET /health` |
 
-```nginx
-server {
-    listen 80;
-    server_name sga.seudominio.com.br;
+Variáveis de ambiente do serviço, lidas pelo código:
 
-    root /var/www/sga-vale-rio-pardo;
-    index public/index.html;
+| Variável | Para que serve |
+|---|---|
+| `DATABASE_URL` | Conexão com o PostgreSQL |
+| `SUPABASE_URL` | Endereço do projeto Supabase |
+| `SUPABASE_ANON_KEY` | Validação do token de login |
+| `SUPABASE_SERVICE_KEY` | Envio das fotos dos relatos; nunca vai para o painel |
+| `ANA_IDENTIFICADOR`, `ANA_SENHA` | Credenciais do HidroWebService da ANA |
+| `ANA_SYNC_TOKEN` | Chave das rotas de sincronização e das rotas da prefeitura |
+| `CEMADEN_EMAIL`, `CEMADEN_SENHA` | Credenciais da PED do CEMADEN |
+| `PUSH_CONTATO` | Contato informado no envio de notificações (opcional) |
+| `PORT` | Porta da API (padrão 4000) |
 
-    location / {
-        try_files $uri $uri/ /public/index.html;
-    }
+O par de chaves do Web Push não é variável de ambiente: o servidor gera as chaves na primeira execução e as guarda na tabela `sga_privado.push_config`.
 
-    # Cache para assets estáticos
-    location ~* \.(js|css|png|jpg|svg|ico)$ {
-        expires 7d;
-        add_header Cache-Control "public, immutable";
-    }
+---
 
-    # Segurança
-    add_header X-Frame-Options "SAMEORIGIN";
-    add_header X-Content-Type-Options "nosniff";
-}
-```
+## Banco, login e fotos — Supabase
 
-### Docker (opcional)
+- **Banco:** PostgreSQL acessado pela API por `DATABASE_URL`.
+- **Login:** Supabase Auth. O perfil de administrador vem de `app_metadata.role = 'admin'`, alterável só pelo servidor ou por SQL.
+- **Fotos dos relatos:** bucket `relatos` do Supabase Storage.
 
-```dockerfile
-FROM nginx:alpine
-COPY . /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-EXPOSE 80
-```
+O esquema completo do banco não está versionado neste repositório. Estão aqui:
+
+- `docs/migracoes/2026-12-07_acessos_log.sql` e `docs/migracoes/2026-12-07_avisos_celular.sql`;
+- `docs/modulo_restinga.sql`;
+- `scripts/seed-db.js`, que carrega os 497 municípios na tabela `municipios` (`node scripts/seed-db.js`, com `DATABASE_URL` definido).
+
+---
+
+## Rotinas — GitHub Actions
+
+Segredos em **Settings → Secrets and variables → Actions**:
+
+| Segredo | Usado por |
+|---|---|
+| `ANA_SYNC_TOKEN` | `ana-status.yml`, `push-avaliar.yml`, `sace-cotas.yml` (mesmo valor configurado na API) |
+| `SUPABASE_DB_URL`, `BACKUP_SENHA` | `backup-banco.yml` |
+| `ANA_API_KEY`, `CEMADEN_API_KEY` | `data-sync.yml` |
+
+| Workflow | Quando roda | O que faz |
+|---|---|---|
+| `ana-status.yml` | A cada 3 horas | Chama a API para atualizar o status das estações da ANA e a chuva do CEMADEN |
+| `push-avaliar.yml` | Quatro vezes por hora | Chama a API para avaliar e enviar os avisos oficiais no celular |
+| `sace-cotas.yml` | Dia 1 de cada mês | Confere as cotas de referência contra os boletins do SGB; falha quando encontra possível mudança |
+| `backup-banco.yml` | Domingos, 06:00 UTC | Backup do banco, descrito abaixo |
+| `data-sync.yml` | Duas vezes ao dia | Executa `scripts/fetch-data.js`, que é um script de teste (ver `docs/API_INTEGRATION.md`) |
+| `gitleaks.yml` | Manual | Varre todo o histórico em busca de segredos |
+
+### Backup do banco
+
+O backup é um `pg_dump` semanal, guardado como artefato do GitHub por 90 dias. Como os artefatos de um repositório público podem ser baixados por qualquer conta, o arquivo só é enviado cifrado (GnuPG, AES-256) com a senha do segredo `BACKUP_SENHA`. Sem o segredo, ou com senha de menos de 20 caracteres, o backup falha de propósito.
+
+Guarde a senha também fora do GitHub: sem ela o backup não abre.
+
+Restauração:
 
 ```bash
-docker build -t sga-vale-rio-pardo .
-docker run -d -p 8080:80 --name sga sga-vale-rio-pardo
+gpg --decrypt sga-backup-YYYY-MM-DD.sql.gz.gpg | gunzip | psql "$SUPABASE_DB_URL"
 ```
 
 ---
 
-## Variáveis de ambiente para produção
+## Execução local
 
-Criar arquivo `.env` (não commitado) baseado no `.env.example`:
-
-```bash
-cp .env.example .env
-# Editar .env com as chaves reais
-```
-
-No GitHub Actions, adicionar em **Settings → Secrets and variables → Actions**:
-- `ANA_API_KEY`
-- `CEMADEN_API_KEY`
-- (demais chaves conforme `docs/API_INTEGRATION.md`)
+Os comandos para rodar o painel e a API na máquina de desenvolvimento estão no `README.md`, seção "Como executar".
 
 ---
 
-## Checklist pré-deploy
+## Checklist antes de publicar
 
-- [ ] `.env` não está commitado (verificar `.gitignore`)
-- [ ] Chaves de API configuradas nos Secrets do GitHub
-- [ ] `public/data/` tem dados iniciais (executar `npm run fetch-data`)
-- [ ] Mapa Leaflet apontando para o tile server correto (OSM ou custom)
-- [ ] HTTPS configurado (obrigatório para Geolocation API no app mobile)
+- [ ] O arquivo `.env` não está no repositório
+- [ ] As variáveis da API estão configuradas no Render
+- [ ] Os segredos das rotinas estão configurados no GitHub
+- [ ] `npm test`, em `server/`, passa
+- [ ] `GET /health` responde na API publicada
+- [ ] `gitleaks.yml` foi executado antes de qualquer mudança de visibilidade do repositório
