@@ -44,6 +44,7 @@ const RelatosPage = {
         <div class="page-actions">
           <span class="pill pill-gray" id="rc-hora">—</span>
           <button class="btn btn-outline" onclick="RelatosPage.carregar(true)">↺ Atualizar</button>
+          <button class="btn btn-outline" onclick="RelatosPage.exportarCSV()" title="Baixa os relatos do filtro atual em CSV, sem nome, telefone e e-mail de quem relatou (LGPD)">⬇ Exportar CSV</button>
         </div>
       </div>
       <div class="page-body">
@@ -253,6 +254,39 @@ const RelatosPage = {
       if (String(self._aberto) === String(r.id)) linha += self._detalhe(r);
       return linha;
     }).join('');
+  },
+
+  // Exporta o filtro atual em CSV (separador ";" e BOM, para abrir no Excel em pt-BR).
+  // Sem dados pessoais de quem relatou (nome, telefone, e-mail): LGPD, minimização.
+  exportarCSV() {
+    var lista = this._dados || [];
+    if (!lista.length) { alert('Nenhum relato no filtro atual para exportar.'); return; }
+    var self = this;
+    var cel = function(v) {
+      if (v == null) return '';
+      var s = String(v).replace(/\r?\n/g, ' ');
+      if (/^[=+\-@]/.test(s)) s = "'" + s;                 // evita fórmula ao abrir na planilha
+      return /[;"]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    var num = function(v) { return v == null || v === '' ? '' : String(v).replace('.', ','); };
+    var cab = ['Protocolo', 'Data e hora', 'Tipo', 'COBRADE', 'Situação', 'Município', 'Código IBGE',
+               'Endereço', 'Latitude', 'Longitude', 'Descrição', 'Fotos'];
+    var linhas = lista.map(function(r) {
+      var t = self._tipos[r.tipo] || { rotulo: r.tipo };
+      var s = self.STATUS[r.status] || [r.status];
+      var dt = r.criado_em ? new Date(r.criado_em).toLocaleString('pt-BR') : '';
+      return [cel(r.protocolo), cel(dt), cel(t.rotulo), cel(r.cobrade), cel(s[0]), cel(r.municipio_nome),
+              cel(r.cod_ibge), cel(r.endereco), num(r.lat), num(r.lng), cel(r.descricao),
+              Array.isArray(r.fotos) ? r.fotos.length : 0].join(';');
+    });
+    var csv = '\ufeff' + cab.join(';') + '\r\n' + linhas.join('\r\n') + '\r\n';
+    var url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    var a = document.createElement('a');
+    var hoje = new Date(), dd = function(n) { return ('0' + n).slice(-2); };
+    a.href = url; a.download = 'relatos-sga-' + hoje.getFullYear() + '-' + dd(hoje.getMonth() + 1) + '-' + dd(hoje.getDate()) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'relatos (' + lista.length + ')');
   },
 
   abrir(id) {

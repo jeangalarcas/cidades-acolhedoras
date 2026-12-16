@@ -106,6 +106,20 @@
     }
 
     .btn-login:hover { background: #2D7A5C; }
+    .campo-senha { position: relative; }
+    .campo-senha input { padding-right: 44px; }
+    .ver-senha {
+      position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+      border: none; background: none; cursor: pointer; font-size: 16px; padding: 6px; color: #777;
+    }
+    .link-esqueci {
+      display: inline-block; margin-top: 8px; font-size: 12px; color: #2D7A5C;
+      background: none; border: none; padding: 0; cursor: pointer; font-family: inherit; text-decoration: underline;
+    }
+    .aviso {
+      background: #EAF5EF; color: #1B3A2D; border-radius: 8px; padding: 10px 14px;
+      font-size: 13px; margin-top: 16px; display: none;
+    }
     .btn-login:disabled { background: #aaa; cursor: not-allowed; }
 
     .erro {
@@ -157,10 +171,28 @@
   <label for="email">E-mail</label>
   <input type="email" id="email" placeholder="seu@email.com.br" autocomplete="email">
 
+  <div id="bloco-login">
   <label for="senha">Senha</label>
-  <input type="password" id="senha" placeholder="••••••••" autocomplete="current-password">
+  <div class="campo-senha">
+    <input type="password" id="senha" placeholder="••••••••" autocomplete="current-password">
+    <button type="button" class="ver-senha" onclick="verSenha('senha', this)" title="Mostrar senha" aria-label="Mostrar senha">👁</button>
+  </div>
+  <button type="button" class="link-esqueci" onclick="esqueciSenha()">Esqueci minha senha</button>
+  </div>
+
+  <!-- Nova senha (aberto pelo link de recuperação enviado por e-mail) -->
+  <div id="bloco-nova" style="display:none">
+    <label for="nova1">Nova senha</label>
+    <div class="campo-senha">
+      <input type="password" id="nova1" placeholder="mínimo 8 caracteres" autocomplete="new-password">
+      <button type="button" class="ver-senha" onclick="verSenha('nova1', this)" title="Mostrar senha" aria-label="Mostrar senha">👁</button>
+    </div>
+    <label for="nova2">Repita a nova senha</label>
+    <input type="password" id="nova2" placeholder="••••••••" autocomplete="new-password">
+  </div>
 
   <div class="erro" id="erro-msg">E-mail ou senha incorretos. Tente novamente.</div>
+  <div class="aviso" id="aviso-msg"></div>
 
   <button class="btn-login" id="btn-login" onclick="fazerLogin()">
     Entrar no Sistema
@@ -177,6 +209,7 @@
 
   // Verificar se já está logado
   window.addEventListener('load', function() {
+    if (abrirRecuperacao()) return;
     const session = localStorage.getItem('sga_session');
     if (session) {
       try {
@@ -205,6 +238,7 @@
     btn.disabled = true;
     btn.innerHTML = '<span class="loading-spinner"></span>Entrando...';
     erro.style.display = 'none';
+    document.getElementById('aviso-msg').style.display = 'none';
 
     try {
       const resp = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=password', {
@@ -246,10 +280,108 @@
     }
   }
 
-  // Enter para fazer login
+  // Enter para fazer login (ou salvar a nova senha)
   document.addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') fazerLogin();
+    if (e.key === 'Enter') (modoNovaSenha ? salvarNovaSenha() : fazerLogin());
   });
+
+  // ── Mostrar/ocultar senha ───────────────────────────────────────────────
+  function verSenha(id, btn) {
+    const el = document.getElementById(id);
+    const mostrar = el.type === 'password';
+    el.type = mostrar ? 'text' : 'password';
+    btn.title = mostrar ? 'Ocultar senha' : 'Mostrar senha';
+    btn.setAttribute('aria-label', btn.title);
+    btn.style.opacity = mostrar ? '1' : '.7';
+  }
+
+  function mensagem(tipo, texto) {
+    const erro = document.getElementById('erro-msg'), aviso = document.getElementById('aviso-msg');
+    erro.style.display = 'none'; aviso.style.display = 'none';
+    if (!texto) return;
+    const el = tipo === 'erro' ? erro : aviso;
+    el.textContent = texto; el.style.display = 'block';
+  }
+
+  // ── Esqueci minha senha: o Supabase Auth envia um link de recuperação ──
+  async function esqueciSenha() {
+    const email = document.getElementById('email').value.trim();
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      return mensagem('erro', 'Digite seu e-mail no campo acima e clique de novo em "Esqueci minha senha".');
+    }
+    mensagem('aviso', 'Enviando…');
+    try {
+      const volta = window.location.origin + '/login.html';
+      const resp = await fetch(SUPABASE_URL + '/auth/v1/recover?redirect_to=' + encodeURIComponent(volta), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY },
+        body: JSON.stringify({ email })
+      });
+      if (resp.status === 429) return mensagem('erro', 'Muitos pedidos seguidos. Aguarde alguns minutos e tente de novo.');
+      if (!resp.ok && resp.status >= 500) throw new Error('HTTP ' + resp.status);
+      // resposta neutra: não revela se o e-mail tem cadastro
+      mensagem('aviso', 'Se este e-mail tiver acesso ao SGA, chegará em instantes uma mensagem com o link para criar uma nova senha. Confira também a caixa de spam.');
+    } catch (e) {
+      mensagem('erro', 'Não foi possível pedir a recuperação agora. Tente de novo em instantes.');
+    }
+  }
+
+  // ── Link de recuperação: #access_token=…&type=recovery ──────────────────
+  let modoNovaSenha = false, tokenRecuperacao = null;
+  window.addEventListener('hashchange', function() { abrirRecuperacao(); });
+  function abrirRecuperacao() {
+    const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    if (h.get('error_code') || h.get('error')) {
+      history.replaceState(null, '', window.location.pathname);
+      mensagem('erro', h.get('error_code') === 'otp_expired'
+        ? 'O link de recuperação expirou ou já foi usado. Peça um novo em "Esqueci minha senha".'
+        : 'Link inválido: ' + (h.get('error_description') || h.get('error')).replace(/\+/g, ' '));
+      return false;
+    }
+    if (h.get('type') !== 'recovery' || !h.get('access_token')) return false;
+    tokenRecuperacao = h.get('access_token');
+    history.replaceState(null, '', window.location.pathname);   // tira o token da barra de endereço
+    modoNovaSenha = true;
+    document.getElementById('bloco-login').style.display = 'none';
+    document.getElementById('bloco-nova').style.display = 'block';
+    document.getElementById('email').style.display = 'none';
+    const lbl = document.querySelector('label[for="email"]'); if (lbl) lbl.style.display = 'none';
+    const btn = document.getElementById('btn-login');
+    btn.innerHTML = 'Salvar nova senha'; btn.onclick = salvarNovaSenha;
+    const h2 = document.querySelector('h2'); if (h2) h2.textContent = 'Criar nova senha';
+    return true;
+  }
+
+  async function salvarNovaSenha() {
+    const a = document.getElementById('nova1').value, b = document.getElementById('nova2').value;
+    if (a.length < 8) return mensagem('erro', 'A nova senha precisa ter pelo menos 8 caracteres.');
+    if (a !== b) return mensagem('erro', 'As duas senhas não são iguais.');
+    const btn = document.getElementById('btn-login');
+    btn.disabled = true; btn.innerHTML = 'Salvando…';
+    try {
+      const resp = await fetch(SUPABASE_URL + '/auth/v1/user', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + tokenRecuperacao },
+        body: JSON.stringify({ password: a })
+      });
+      const d = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(d.msg || d.error_description || d.message || ('HTTP ' + resp.status));
+      tokenRecuperacao = null; modoNovaSenha = false;
+      document.getElementById('bloco-nova').style.display = 'none';
+      document.getElementById('bloco-login').style.display = 'block';
+      document.getElementById('email').style.display = '';
+      const lbl = document.querySelector('label[for="email"]'); if (lbl) lbl.style.display = '';
+      const h2 = document.querySelector('h2'); if (h2) h2.textContent = 'Acesso ao Sistema';
+      btn.onclick = fazerLogin;
+      if (d.email) document.getElementById('email').value = d.email;
+      mensagem('aviso', 'Senha alterada. Entre agora com a nova senha.');
+    } catch (e) {
+      mensagem('erro', 'Não foi possível salvar a nova senha (' + e.message + '). Se o link expirou, peça outro em "Esqueci minha senha".');
+    } finally {
+      btn.disabled = false;
+      if (modoNovaSenha) btn.innerHTML = 'Salvar nova senha'; else btn.innerHTML = 'Entrar no Sistema';
+    }
+  }
 </script>
 
 </body>

@@ -165,7 +165,8 @@ window.GeoOficial = GeoOficial;
  * SGA — Ferramentas Web GIS de medição (turf.js) no mapa principal.
  * 📏 Distância: cliques adicionam vértices; duplo clique encerra.
  * ⬛ Área: cliques desenham o polígono; duplo clique fecha e mede.
- * Medição geodésica (WGS84) via turf.length / turf.area.
+ * Medição geodésica (WGS84) via turf.distance / turf.area: comprimento de cada
+ * trecho, total ou perímetro, e área em m², hectares e km².
  */
 const MedirMapa = {
   _modo: null, _pts: [], _layer: null, _click: null, _dbl: null,
@@ -185,7 +186,12 @@ const MedirMapa = {
     this._modo = modo; this._pts = [];
     mapa._container.style.cursor = 'crosshair';
     mapa.doubleClickZoom.disable();
-    this._click = (ev) => { this._pts.push([ev.latlng.lng, ev.latlng.lat]); this._desenhar(); };
+    this._click = (ev) => {
+      const p = [ev.latlng.lng, ev.latlng.lat], u = this._pts[this._pts.length - 1];
+      // o duplo clique também dispara cliques: ignora o vértice repetido
+      if (u && Math.abs(u[0] - p[0]) < 1e-9 && Math.abs(u[1] - p[1]) < 1e-9) return;
+      this._pts.push(p); this._desenhar();
+    };
     this._dbl   = () => this._finalizar();
     mapa.on('click', this._click);
     mapa.on('dblclick', this._dbl);
@@ -193,27 +199,67 @@ const MedirMapa = {
     if (btn) btn.className = 'layer-btn on-amber';
   },
 
+  // formatos: m até 1 km; área em m², ha e km²
+  _fmtDist(km) { return km >= 1 ? km.toLocaleString('pt-BR', { maximumFractionDigits: 3 }) + ' km'
+                                : Math.round(km * 1000).toLocaleString('pt-BR') + ' m'; },
+  _fmtArea(m2) {
+    const f = (v, d) => v.toLocaleString('pt-BR', { maximumFractionDigits: d });
+    return f(m2, 0) + ' m² · ' + f(m2 / 1e4, 4) + ' ha' + (m2 >= 1e5 ? ' · ' + f(m2 / 1e6, 3) + ' km²' : '');
+  },
+
+  // Calcula a medição atual (também usada nos testes)
+  medir(pts, modo) {
+    const segs = [];
+    for (let i = 1; i < pts.length; i++) segs.push(turf.distance(pts[i - 1], pts[i], { units: 'kilometers' }));
+    const fechar = modo === 'area' && pts.length >= 3;
+    if (fechar) segs.push(turf.distance(pts[pts.length - 1], pts[0], { units: 'kilometers' }));
+    const total = segs.reduce((a, b) => a + b, 0);
+    const area = fechar ? turf.area(turf.polygon([[...pts, pts[0]]])) : null;
+    return { segmentosKm: segs, totalKm: total, areaM2: area };
+  },
+
   _desenhar(fechado) {
     const mapa = this._mapa();
+    if (!mapa) return;
     if (this._layer) mapa.removeLayer(this._layer);
-    if (this._pts.length < 1) return;
+    this._layer = null;
+    if (this._pts.length < 1 || !this._modo) return;
     const latlngs = this._pts.map(p => [p[1], p[0]]);
-    let rotulo = '';
-    if (this._modo === 'area' && this._pts.length >= 3) {
-      const anel = [...this._pts, this._pts[0]];
-      const km2 = turf.area(turf.polygon([anel])) / 1e6;
-      rotulo = km2 >= 1 ? km2.toFixed(2) + ' km²' : Math.round(km2 * 1e6).toLocaleString('pt-BR') + ' m²';
-      this._layer = L.polygon(latlngs, { color: '#E8A23A', weight: 2, fillOpacity: 0.12 });
-    } else if (this._pts.length >= 2) {
-      const km = turf.length(turf.lineString(this._pts), { units: 'kilometers' });
-      rotulo = km >= 1 ? km.toFixed(2) + ' km' : Math.round(km * 1000) + ' m';
-      this._layer = L.polyline(latlngs, { color: '#E8A23A', weight: 3, dashArray: fechado ? null : '6 4' });
-    } else {
-      this._layer = L.circleMarker(latlngs[0], { radius: 4, color: '#E8A23A' });
+    const r = this.medir(this._pts, this._modo);
+    const g = L.featureGroup();
+    const ehArea = this._modo === 'area' && this._pts.length >= 3;
+    if (ehArea) g.addLayer(L.polygon(latlngs, { color: '#E8A23A', weight: 2, fillOpacity: 0.12 }));
+    else if (this._pts.length >= 2) g.addLayer(L.polyline(latlngs, { color: '#E8A23A', weight: 3, dashArray: fechado ? null : '6 4' }));
+    latlngs.forEach(ll => g.addLayer(L.circleMarker(ll, { radius: 3, color: '#E8A23A', weight: 2, fillOpacity: 1 })));
+    // comprimento de cada segmento no meio dele
+    const anel = ehArea ? [...latlngs, latlngs[0]] : latlngs;
+    if (r.segmentosKm.length > 1) {
+      r.segmentosKm.forEach((km, i) => {
+        const a = anel[i], b = anel[i + 1];
+        g.addLayer(L.marker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], {
+          interactive: false,
+          icon: L.divIcon({ className: 'medir-seg', html: '<span>' + this._fmtDist(km) + '</span>', iconSize: null }),
+        }));
+      });
     }
-    if (rotulo) this._layer.bindTooltip('📐 ' + rotulo + (fechado ? '' : ' (duplo clique encerra)'),
-                                        { permanent: true, sticky: false });
-    this._layer.addTo(mapa);
+    let rotulo = '';
+    if (ehArea) rotulo = '📐 Área: ' + this._fmtArea(r.areaM2) + '<br>Perímetro: ' + this._fmtDist(r.totalKm);
+    else if (this._pts.length >= 2) rotulo = '📏 Total: ' + this._fmtDist(r.totalKm) + (r.segmentosKm.length > 1 ? ' · ' + r.segmentosKm.length + ' trechos' : '');
+    if (rotulo) {
+      const alvo = ehArea ? L.polygon(latlngs).getBounds().getCenter() : latlngs[latlngs.length - 1];
+      g.addLayer(L.tooltip({ permanent: true, direction: 'top', className: 'medir-total' })
+        .setLatLng(alvo).setContent(rotulo + (fechado ? '' : '<br><span style="opacity:.7">duplo clique encerra</span>')));
+    }
+    if (!document.getElementById('medir-css')) {
+      const st = document.createElement('style');
+      st.id = 'medir-css';
+      st.textContent = '.medir-seg span{background:rgba(255,255,255,.9);border:1px solid #E8A23A;border-radius:3px;' +
+        'padding:0 4px;font-size:10px;white-space:nowrap;color:#5a3a06;transform:translate(-50%,-50%);display:inline-block}' +
+        '.medir-total{font-size:12px;font-weight:600}';
+      document.head.appendChild(st);
+    }
+    this._ultimo = r;
+    this._layer = g.addTo(mapa);
   },
 
   _finalizar() {
@@ -231,6 +277,7 @@ const MedirMapa = {
     const mapa = this._mapa();
     if (mapa && this._layer) mapa.removeLayer(this._layer);
     this._layer = null;
+    this._pts = [];   // antes, o ✕ redesenhava a medição ao encerrar
     this._finalizar();
   },
 };

@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
 <script>(function(){
+  // Link de recuperação de senha que caiu na página inicial: levar ao login
+  if(/[#&](type=recovery|error_code=)/.test(location.hash)){window.location.replace("login.html"+location.hash);return;}
   // Verificar sessão
   var s=localStorage.getItem("sga_session");
   if(!s){window.location.href="login.html";return;}
@@ -116,6 +118,7 @@
   <script src="/src/services/anaSensores.js"></script>
   <script src="/src/services/baciaMode.js"></script>
   <script src="/src/services/geoOficial.js"></script>
+  <script src="/src/services/ferramentasMapa.js"></script>
 
   <!-- Componentes de Layout -->
   <script src="/src/components/TopBar.js"></script>

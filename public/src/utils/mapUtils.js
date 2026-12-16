@@ -36,6 +36,7 @@ const MapUtils = {
       L.control.layers(baseMaps, null, { position: 'topright', collapsed: true }).addTo(m);
 
       SGA.maps.main = m;
+      if (window.FerramentasMapa) FerramentasMapa.iniciar(m);   // escala, vista, coordenadas, busca, importar
 
       // Carregar TODOS os 497 municípios
       var todos = await MapUtils._carregarTodosMunicipios();
