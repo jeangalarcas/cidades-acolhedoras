@@ -36,7 +36,9 @@ const MapUtils = {
       L.control.layers(baseMaps, null, { position: 'topright', collapsed: true }).addTo(m);
 
       SGA.maps.main = m;
+      SGA.maps.baseMaps = baseMaps; SGA.maps.baseAtual = baseOSM;   // usados pelo painel de camadas
       if (window.FerramentasMapa) FerramentasMapa.iniciar(m);   // escala, vista, coordenadas, busca, importar
+      if (window.CamadasMapa) CamadasMapa.iniciar(m);           // painel de camadas, estilos, legenda, exportação
 
       // Carregar TODOS os 497 municípios
       var todos = await MapUtils._carregarTodosMunicipios();

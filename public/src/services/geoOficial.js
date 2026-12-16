@@ -141,7 +141,15 @@ const GeoOficial = {
 
   /* Labels permanentes só a partir de um zoom mínimo (senão 499 nomes = ruído) */
   _labelsPorZoom(mapa, layer, campo, minZoom, cls) {
+    // Ligar ou tirar um rótulo dispara layeradd/layerremove, que chamaria esta função
+    // de novo para cada feição (2.240 bairros estouravam a pilha ao mudar o zoom).
+    let ocupado = false;
     const aplica = () => {
+      if (ocupado) return;
+      ocupado = true;
+      try { aplicaTodos(); } finally { ocupado = false; }
+    };
+    const aplicaTodos = () => {
       const mostrar = mapa.getZoom() >= minZoom && mapa.hasLayer(layer);
       layer.eachLayer(l => {
         const nome = l.feature && l.feature.properties[campo];
@@ -186,14 +194,21 @@ const MedirMapa = {
     this._modo = modo; this._pts = [];
     mapa._container.style.cursor = 'crosshair';
     mapa.doubleClickZoom.disable();
+    // Clique lido direto do contêiner (fase de captura): camadas com popup, como os
+    // bairros, seguram o clique e o mapa não o recebia — não dava para medir sobre elas.
     this._click = (ev) => {
-      const p = [ev.latlng.lng, ev.latlng.lat], u = this._pts[this._pts.length - 1];
+      if (ev.target.closest && ev.target.closest('.leaflet-control, .cm-painel, .cm-div')) return;   // controles do mapa
+      if (mapa.dragging && mapa.dragging.moved && mapa.dragging.moved()) return;                     // fim de um arrasto
+      ev.stopPropagation();                                                                          // medindo: não abre popup
+      const bruto = mapa.mouseEventToLatLng(ev);
+      const ll = window.CamadasMapa && CamadasMapa._map === mapa ? CamadasMapa.encaixar(bruto) : bruto;   // encaixe nos vértices
+      const p = [ll.lng, ll.lat], u = this._pts[this._pts.length - 1];
       // o duplo clique também dispara cliques: ignora o vértice repetido
       if (u && Math.abs(u[0] - p[0]) < 1e-9 && Math.abs(u[1] - p[1]) < 1e-9) return;
       this._pts.push(p); this._desenhar();
     };
     this._dbl   = () => this._finalizar();
-    mapa.on('click', this._click);
+    mapa.getContainer().addEventListener('click', this._click, true);
     mapa.on('dblclick', this._dbl);
     const btn = document.getElementById(modo === 'dist' ? 'wg-dist' : 'wg-area');
     if (btn) btn.className = 'layer-btn on-amber';
@@ -266,7 +281,8 @@ const MedirMapa = {
     const mapa = this._mapa();
     this._desenhar(true);
     if (mapa) {
-      mapa.off('click', this._click); mapa.off('dblclick', this._dbl);
+      if (this._click) mapa.getContainer().removeEventListener('click', this._click, true);
+      mapa.off('dblclick', this._dbl);
       mapa._container.style.cursor = ''; mapa.doubleClickZoom.enable();
     }
     ['wg-dist', 'wg-area'].forEach(id => { const b = document.getElementById(id); if (b) b.className = 'layer-btn'; });

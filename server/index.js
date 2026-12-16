@@ -21,10 +21,15 @@ app.use('/api/cameras', require('./routes/cameras'));
 app.use('/api/acessos', require('./routes/acessos'));
 app.use('/api/push', require('./routes/push'));
 
+const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
+
 app.get('/health', (req, res) =>
-  res.json({ status: 'ok', ts: new Date(), version: 'SGA v3', municipios: 497 })
+  res.json({ status: 'ok', ts: new Date(), version: 'SGA v3', municipios: 497, cacheFotos: estadoPurga() })
 );
 
 const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => console.log(`SGA API rodando na porta ${PORT}`));
+app.listen(PORT, () => {
+  console.log(`SGA API rodando na porta ${PORT}`);
+  purgarCacheRelatos();   // C03: tira da CDN as fotos de relatos guardadas quando o bucket era público
+});
 
