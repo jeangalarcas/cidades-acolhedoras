@@ -1,0 +1,48 @@
+name: Migração — aplicar SQL no banco (manual)
+
+# Aplica UM arquivo de docs/migracoes/ no banco do Supabase do SGA.
+# Só roda pelo botão "Run workflow" (aba Actions), por quem tem acesso de escrita
+# ao repositório. Usa o mesmo segredo do backup (SUPABASE_DB_URL).
+# As migrações do SGA são escritas para poder ser reexecutadas sem dano.
+on:
+  workflow_dispatch:
+    inputs:
+      arquivo:
+        description: 'Arquivo em docs/migracoes/ (ex.: 2026-12-16_indices_espaciais.sql)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  aplicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Conferir o arquivo pedido
+        env:
+          ARQ: ${{ inputs.arquivo }}
+        run: |
+          # só nomes simples de .sql dentro de docs/migracoes/ (sem caminho, sem ..)
+          if ! printf '%s' "$ARQ" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[A-Za-z0-9_-]+\.sql$'; then
+            echo "::error::Nome de arquivo inválido: $ARQ"; exit 1
+          fi
+          test -f "docs/migracoes/$ARQ" || { echo "::error::docs/migracoes/$ARQ não existe"; exit 1; }
+
+      - name: Instalar cliente PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          sudo sh -c 'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Aplicar
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          ARQ: ${{ inputs.arquivo }}
+        run: |
+          test -n "$SUPABASE_DB_URL" || { echo "::error::Segredo SUPABASE_DB_URL não definido"; exit 1; }
+          /usr/lib/postgresql/17/bin/psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f "docs/migracoes/$ARQ"
