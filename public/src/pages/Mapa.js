@@ -12,6 +12,7 @@ const MapaPage = {
         </div>
         <div class="page-actions">
           <button class="btn btn-outline" onclick="MapUtils.initMainMap()">↺ Recentrar</button>
+          <button class="btn btn-outline" onclick="CamadasMapa.exportarPNG()" title="Baixa a vista atual do mapa como imagem PNG">🖼 Exportar PNG</button>
           <button class="btn btn-outline" onclick="FerramentasMapa.imprimir()" title="Imprimir ou salvar em PDF o mapa como está na tela">🖨 Imprimir mapa</button>
         </div>
       </div>
@@ -40,6 +41,7 @@ const MapaPage = {
         <button id="wg-dist" class="layer-btn" onclick="MedirMapa.distancia()" title="Cliques adicionam pontos; duplo clique encerra">📏 Medir distância</button>
         <button id="wg-area" class="layer-btn" onclick="MedirMapa.area()" title="Cliques desenham o polígono; duplo clique fecha">⬛ Medir área</button>
         <button class="layer-btn" onclick="MedirMapa.limpar()">✕</button>
+        <button id="wg-camadas" class="layer-btn" onclick="CamadasMapa.abrir()" title="Lista das camadas, ordem, estilo, rótulos, exportação (GeoJSON, KML, Shapefile, DXF, XLSX), mapa base e comparador">🗂 Camadas e estilos</button>
         <button class="layer-btn" onclick="FerramentasMapa.abrirImportacao()" title="Abre um GeoJSON ou um Shapefile compactado (.zip com .shp, .dbf e .prj) para ver no mapa; fica só nesta sessão">📂 Importar camada</button>
       </div>
 
