@@ -7,6 +7,7 @@
 const router = require('express').Router();
 const fetch  = require('node-fetch');
 const db     = require('../db');
+const { urlPrevisao } = require('../openMeteo');
 
 const ESTACOES_ANA = [
   {cod:'87480000',nome:'Rio Gravataí - Canoas',lat:-29.923,lng:-51.187},
@@ -61,10 +62,10 @@ async function fetchCota(codEstacao){
 
 async function fetchPrevisao(lat,lng){
   try {
-    const url=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}`+
+    const url=urlPrevisao(`latitude=${lat}&longitude=${lng}`+
       `&hourly=precipitation,precipitation_probability,temperature_2m,windspeed_10m,wind_gusts_10m,relative_humidity_2m,cape,soil_moisture_0_to_1cm`+
       `&daily=precipitation_sum,precipitation_hours,precipitation_probability_max,windspeed_10m_max,temperature_2m_max,temperature_2m_min`+
-      `&forecast_days=3&timezone=America/Sao_Paulo`;
+      `&forecast_days=3&timezone=America/Sao_Paulo`);
     const r=await fetch(url,{timeout:10000});
     if(!r.ok) throw new Error('HTTP '+r.status);
     const data=await r.json();
@@ -118,6 +119,15 @@ router.get('/:cod_ibge/cota', async(req,res)=>{
     const cota=await fetchCota(est.cod);
     res.json({...cota,nome:est.nome,cod_estacao:est.cod,dist_km:est.dist_km});
   } catch(e){ res.status(500).json({erro:e.message}); }
+});
+
+// Previsão por coordenada, pelo servidor: com OPEN_METEO_API_KEY usa o plano comercial
+// sem expor a chave no navegador (o painel usa esta rota quando SGA.config.previsaoViaApi = true)
+router.get('/previsao', async(req,res)=>{
+  const lat=parseFloat(req.query.lat), lng=parseFloat(req.query.lng);
+  if(!Number.isFinite(lat)||!Number.isFinite(lng)||lat<-34.5||lat>6||lng<-74.5||lng>-33)
+    return res.status(400).json({erro:'lat/lng inválidos'});
+  res.json(await fetchPrevisao(+lat.toFixed(4), +lng.toFixed(4)));
 });
 
 router.get('/:cod_ibge/previsao', async(req,res)=>{

@@ -18,7 +18,9 @@
  *   SUPABASE_SERVICE_KEY  (service_role — Settings → API; NUNCA no front)
  * DEPENDÊNCIA: multer  →  npm install multer
  * LGPD: coleta mínima (nome/telefone), consentimento obrigatório, dados
- * pessoais nunca expostos sem chave; fotos em bucket público (exibição).
+ * pessoais nunca expostos sem chave; fotos entregues ao gestor por URL
+ * assinada de validade curta (server/fotosAssinadas.js) — o bucket "relatos"
+ * deve ficar privado (docs/migracoes/2026-12-16_relatos_bucket_privado.sql).
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -97,6 +99,7 @@ const chaveOk = (req) =>
    quem consultou) ou, na transição, a chave de operação antiga. */
 const { usuarioDaRequisicao } = require('../auth');
 const acessos = require('./acessos');
+const { assinarFotos } = require('../fotosAssinadas');
 async function gestorOk(req) {
   const u = await usuarioDaRequisicao(req);
   if (u) { req.usuario = u; return true; }
@@ -169,6 +172,7 @@ router.post('/relato', upload.array('fotos', 3), async (req, res) => {
       if (!r.ok) throw new Error('upload foto ' + (i + 1) + ': HTTP ' + r.status);
       const m = metas[i] || {};
       fotos.push({
+        caminho,                                   // a URL de exibição é assinada na consulta do gestor
         url: base + '/storage/v1/object/public/relatos/' + caminho,
         lat: m.lat != null ? +m.lat : null,
         lng: m.lng != null ? +m.lng : null,
@@ -233,6 +237,7 @@ router.get('/relatos', async (req, res) => {
         ORDER BY r.criado_em DESC LIMIT $3`, [ibge, status, limite]);
     if (req.usuario) acessos.registrar(req.usuario, 'relatos_consulta',
       'ibge=' + (ibge || 'todos') + ' status=' + (status || 'todos') + ' n=' + rows.length, req);
+    await assinarFotos(rows);
     res.json({ total: rows.length, relatos: rows });
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });

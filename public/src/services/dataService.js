@@ -47,7 +47,10 @@ const DataService = {
     const key=`prev_${lat.toFixed(4)}_${lng.toFixed(4)}`;
     if(this._cache[key]&&Date.now()-this._cache[key].ts<this._CACHE_TTL) return this._cache[key].data;
     try {
-      const url=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}`+
+      const viaApi=typeof SGA!=='undefined'&&SGA.config&&SGA.config.previsaoViaApi;
+      const url=viaApi
+        ? `${this._API}/api/municipio/previsao?lat=${lat.toFixed(4)}&lng=${lng.toFixed(4)}`
+        : `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}`+
         `&hourly=precipitation,precipitation_probability,temperature_2m,windspeed_10m,wind_gusts_10m,relative_humidity_2m,cape,soil_moisture_0_to_1cm`+
         `&daily=precipitation_sum,precipitation_hours,precipitation_probability_max,windspeed_10m_max,temperature_2m_max,temperature_2m_min`+
         `&forecast_days=3&timezone=America%2FSao_Paulo`;

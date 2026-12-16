@@ -13,6 +13,12 @@ const SGA = {
     mapZoom:     7,
     municipioAtivo: null,
     baciaAtiva:     null,
+    // Previsão Open-Meteo pela API do SGA (true) ou direto do navegador (false).
+    // Ao contratar o plano comercial: OPEN_METEO_API_KEY no Render e true aqui.
+    previsaoViaApi: false,
+    // Servidor de rotas (OSRM). O público de demonstração não serve para produção:
+    // troque pelo endereço de um OSRM próprio quando houver.
+    osrmUrl: 'https://router.project-osrm.org',
     alertThresholds: {
       cota:          3.5,
       chuva:         80,

@@ -52,4 +52,7 @@ const Router = {
   },
 };
 
+// "const Router" não cria window.Router; as telas checam window.Router antes de navegar
+// (botões "Ver no mapa" de Relatos, Centro de Controle, Restinga e Análise Espacial).
+window.Router = Router;
 window.go = function(id) { Router.go(id); };

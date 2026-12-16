@@ -136,7 +136,7 @@ const AlertasPage = {
         <!-- ESCALONAMENTO POR CANAL -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title">📣 Canais por Nível de Alerta</div>
+            <div class="card-title">📣 Canais por Nível de Alerta — política de envio</div>
           </div>
           <div class="card-body">
             <div class="data-table" style="font-size:11px">
@@ -153,20 +153,25 @@ const AlertasPage = {
                   <tr>
                     <td><span class="pill pill-amber">Atenção</span></td>
                     <td class="mono">0.40</td>
-                    <td>✅</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
+                    <td>✅</td><td class="ch-plan">planejado</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
                   </tr>
                   <tr>
                     <td><span class="pill pill-red">Alto</span></td>
                     <td class="mono">0.65</td>
-                    <td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>—</td><td>—</td><td>—</td>
+                    <td>✅</td><td class="ch-plan">planejado</td><td class="ch-plan">planejado</td><td class="ch-plan">planejado</td><td>—</td><td>—</td><td>—</td>
                   </tr>
                   <tr>
                     <td><span class="pill pill-red" style="background:#fde">Crítico</span></td>
                     <td class="mono">0.85</td>
-                    <td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td>
+                    <td>✅</td><td class="ch-plan">planejado</td><td class="ch-plan">planejado</td><td class="ch-plan">planejado</td><td class="ch-plan">planejado</td><td class="ch-plan">planejado</td><td class="ch-plan">planejado</td>
                   </tr>
                 </tbody>
               </table>
+              <style>.ch-plan{color:var(--text-3);font-size:10px;font-style:italic}</style>
+              <div style="font-size:11px;color:var(--text-3);margin-top:8px">
+                ✅ = em operação. Hoje só a notificação no celular (App) está implantada; os demais canais são a
+                política planejada e dependem de contrato ou equipamento (detalhes em Canais de Emissão).
+              </div>
             </div>
           </div>
         </div>

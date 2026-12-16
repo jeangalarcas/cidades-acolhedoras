@@ -79,9 +79,10 @@ const MunicipioPage = {
     body.innerHTML=`
       <div class="metric-grid cols-5" style="margin-bottom:14px">
         <div class="mc" style="border-top:3px solid ${corScore}">
-          <div class="mc-label">Score Risco IA</div>
+          <div class="mc-label" title="Heurística de pesos fixos sobre chuva prevista, umidade do solo, CAPE e cota — não é modelo de IA">Índice de risco agora</div>
           <div class="mc-value" style="color:${corScore}">${sc.toFixed(2)}</div>
           <div class="mc-sub">${ri.str}</div>
+          <div class="mc-origem">heurístico · condições de agora</div>
         </div>
         <div class="mc ${al.length>0?'error':'ok'}">
           <div class="mc-label">Alertas</div>
@@ -187,14 +188,14 @@ const MunicipioPage = {
             ['Microrregiao',m.microrregiao||'--',''],
             ['Bacia hidrografica',m.bacia_hidrografica||'--',''],
             ['Populacao',(m.populacao||0).toLocaleString('pt-BR')+' hab.',''],
-            ['Risco base',m.risco?.nivel_str||'--',`color:${m.risco?.cor||'inherit'}`],
-            ['Score base',(m.risco?.score_ia||0).toFixed(3),''],
+            ['Risco base (protótipo)',m.risco?.nivel_str||'--',`color:${m.risco?.cor||'inherit'}`],
+            ['Valor base (protótipo, sintético)',(m.risco?.score_ia||0).toFixed(3),''],
           ].map(([l,v,s])=>`<div style="display:flex;justify-content:space-between;padding:6px 14px;border-bottom:1px solid var(--border);font-size:12px">
             <span style="color:var(--text-2)">${l}</span>
             <span style="font-weight:700;${s}">${v}</span>
           </div>`).join('')}
           <div style="padding:10px 14px">
-            <div style="font-size:9px;color:var(--text-3);margin-bottom:4px">Score de risco atual</div>
+            <div style="font-size:9px;color:var(--text-3);margin-bottom:4px">Índice de risco agora (heurístico)</div>
             <div style="background:var(--border);border-radius:4px;height:8px;overflow:hidden">
               <div style="height:8px;border-radius:4px;background:${corScore};width:${sc*100}%;transition:width .5s"></div>
             </div>

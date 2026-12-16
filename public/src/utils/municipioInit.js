@@ -152,7 +152,8 @@ const MunicipioInit = {
         resgates_24h:      data.resgates_24h,
       };
 
-      SGA.social = { cadunico, suas, samu };
+      // data e origem vão junto: a tela mostra de quando é cada número
+      SGA.social = { cadunico, suas, samu, atualizado_em: data.atualizado_em || null, fonte: data.fonte || null };
       console.log('[MunicipioInit] Dados sociais carregados para ' + codIBGE);
 
       // Se a página de Geodados já estiver aberta, re-renderiza para refletir os dados.

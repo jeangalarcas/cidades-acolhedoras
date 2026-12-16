@@ -323,7 +323,7 @@ async function renderDetalhe(m) {
         '<div class="mg-title">Risco Climatico</div>' +
         '<div class="metric-row"><span class="mr-label">Tipo</span><span class="mr-value" style="color:' + m.risco.cor + '">' + m.risco.tipo + '</span></div>' +
         '<div class="metric-row"><span class="mr-label">Nivel</span><span class="mr-value" style="color:' + m.risco.cor + '">' + m.risco.nivel_str + ' (' + m.risco.nivel + '/5)</span></div>' +
-        '<div class="metric-row"><span class="mr-label">Score de risco</span><span class="mr-value">' + m.risco.score_ia + '</span></div>' +
+        '<div class="metric-row"><span class="mr-label" title="Valor sintético de protótipo — não é dado oficial">Valor base (protótipo)</span><span class="mr-value">' + m.risco.score_ia + '</span></div>' +
         '<div class="risco-bar"><div class="risco-fill" style="width:' + (m.risco.score_ia*100) + '%;background:' + m.risco.cor + '"></div></div>' +
       '</div>' +
       '<div class="metric-group"><div class="mg-title">Integracoes</div>' + intRows + '</div>' +
@@ -342,7 +342,7 @@ async function renderDetalhe(m) {
       iconSize: [18,18]
     });
     L.marker([m.lat, m.lng], {icon: icon})
-      .bindPopup('<b>' + m.nome + '</b><br>Risco: ' + m.risco.nivel_str)
+      .bindPopup('<b>' + m.nome + '</b><br>Risco base (protótipo): ' + m.risco.nivel_str)
       .addTo(mapaDetalhe).openPopup();
     L.circle([m.lat, m.lng], { radius:8000, color:m.risco.cor, fillColor:m.risco.cor, fillOpacity:0.15, weight:1.5 }).addTo(mapaDetalhe);
   }, 100);
