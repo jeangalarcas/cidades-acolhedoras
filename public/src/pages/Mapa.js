@@ -21,7 +21,7 @@ const MapaPage = {
         <button id="lb-risco"  class="layer-btn on"      onclick="toggleLayer('risco')">🔴 Zonas de risco</button>
         <button id="lb-hidrov" class="layer-btn on-blue"  onclick="toggleLayer('hidrov')">📏 Réguas ANA</button>
         <button id="lb-pluvio" class="layer-btn on-amber" onclick="toggleLayer('pluvio')">🌧 Pluviômetros</button>
-        <button id="lb-cprm"   class="layer-btn"         onclick="toggleLayer('cprm')">🟣 CPRM Suscet.</button>
+        <button id="lb-cprm"   class="layer-btn"         onclick="toggleLayer('cprm')" title="Setorização de Risco Geológico — serviço oficial do SGB/CPRM; clique num setor para ver os dados">🟣 Setores de risco (SGB)</button>
         <button id="lb-abrigo" class="layer-btn"         onclick="toggleLayer('abrigo')">🏠 Abrigos</button>
         <button id="lb-rota"   class="layer-btn"         onclick="toggleLayer('rota')">🟢 Rotas de fuga</button>
         <button id="lb-bacias" class="layer-btn"         onclick="BaciasCamada.toggle()">🌊 Bacias</button>
@@ -53,7 +53,7 @@ const MapaPage = {
       <div class="map-wrap" style="flex:1;display:flex;flex-direction:column;margin:0;border-radius:0">
         <div id="leaflet-map" style="flex:1"></div>
         <div class="map-legend">
-          <div class="map-legend-title">LEGENDA — RISCO</div>
+          <div class="map-legend-title" title="Classificação de protótipo com valores sintéticos — não é dado oficial">RISCO BASE (PROTÓTIPO)</div>
           ${[
             ['#7B0000','Crítico (5)'],
             ['#B83A2E','Alto (4)'],

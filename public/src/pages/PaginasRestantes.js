@@ -189,7 +189,7 @@ const IntegracoesPage = {
     { nome:'CadSUAS',             tipo:'Social',      tag:'ds-ibge', status:'g', desc:'CRAS · CREAS · unidades de acolhimento (rede socioassistencial)' },
     { nome:'IBGE',                tipo:'Territorial', tag:'ds-ibge', status:'g', desc:'Malha municipal e centroides oficiais dos 497 municípios' },
     { nome:'OpenStreetMap',       tipo:'Cartografia', tag:'ds-osm',  status:'g', desc:'Mapa base do sistema (tiles OSM)' },
-    { nome:'CPRM GeoSGB',         tipo:'Geologia',    tag:'ds-cprm', status:'g', desc:'Setorização de risco geológico (camada do mapa)' },
+    { nome:'CPRM GeoSGB',         tipo:'Geologia',    tag:'ds-cprm', status:'g', desc:'Setorização de Risco Geológico — serviço oficial ArcGIS do SGB (camada "Setores de risco" do mapa)' },
   ],
 
   render() {
@@ -294,6 +294,11 @@ const GeodadosPage = {
 
     const fmt = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR'));
     const val = (v) => (v == null ? '—' : v);
+    // Estes números são CADASTRADOS na tabela de municípios do SGA (não há integração
+    // automática com CadÚnico, SUAS ou SAMU): a tela diz isso e mostra a data.
+    const dt = social.atualizado_em ? new Date(social.atualizado_em) : null;
+    const quando = dt && !isNaN(dt) ? dt.toLocaleDateString('pt-BR') : 'data não registrada';
+    const aviso = `<div style="font-size:10px;color:var(--text-3);margin-top:8px">Valor cadastrado no SGA · atualizado em ${quando} · não é integração em tempo real</div>`;
 
     return `
     <div class="page" id="p-geodados">
@@ -313,6 +318,7 @@ const GeodadosPage = {
               <div class="metric-row"><span class="mr-label">Bolsa Família</span><span class="mr-value">${fmt(cadunico.bolsa_familia)}</span></div>
               <div class="metric-row"><span class="mr-label">PCDs e Idosos</span><span class="mr-value" style="color:var(--amber)">${fmt(cadunico.pcds_idosos)}</span></div>
               <div class="metric-row"><span class="mr-label">Crianças</span><span class="mr-value">${fmt(cadunico.criancas)}</span></div>
+              ${aviso}
             </div>
           </div>
           <!-- SUAS -->
@@ -324,6 +330,7 @@ const GeodadosPage = {
               <div class="metric-row"><span class="mr-label">Acolhimento</span><span class="mr-value">${val(suas.acolhimento)}</span></div>
               <div class="metric-row"><span class="mr-label">Vagas totais</span><span class="mr-value">${fmt(suas.vagas)}</span></div>
               <div class="metric-row"><span class="mr-label">Profissionais SUAS</span><span class="mr-value">${fmt(suas.assistentes)}</span></div>
+              ${aviso}
             </div>
           </div>
           <!-- SAMU -->
@@ -332,9 +339,10 @@ const GeodadosPage = {
             <div class="card-body">
               <div class="metric-row"><span class="mr-label">Viaturas SAMU</span><span class="mr-value">${val(samu.viaturas)}</span></div>
               <div class="metric-row"><span class="mr-label">Equipes Bombeiros</span><span class="mr-value">${val(samu.equipes_bombeiros)}</span></div>
-              <div class="metric-row"><span class="mr-label">Ocorrências 24h</span><span class="mr-value" style="color:var(--amber)">${val(samu.ocorrencias)}</span></div>
+              <div class="metric-row"><span class="mr-label">Ocorrências (cadastrado)</span><span class="mr-value" style="color:var(--amber)">${val(samu.ocorrencias)}</span></div>
               <div class="metric-row"><span class="mr-label">TMR médio</span><span class="mr-value">${val(samu.tmr_min)}min</span></div>
-              <div class="metric-row"><span class="mr-label">Resgates 24h</span><span class="mr-value">${val(samu.resgates_24h)}</span></div>
+              <div class="metric-row"><span class="mr-label">Resgates (cadastrado)</span><span class="mr-value">${val(samu.resgates_24h)}</span></div>
+              ${aviso}
             </div>
           </div>
         </div>
@@ -389,8 +397,8 @@ const IAPage = {
                 fonte e horário — a conta inteira é auditável nesta tela.</p>
               <p style="margin:0 0 8px"><b style="color:var(--text-1)">O que NÃO é:</b> não há rede neural nem modelo
                 estatístico treinado. Os rótulos "LSTM", "acurácia" e "F1" de versões anteriores eram aspiracionais
-                e foram removidos. A coluna "Score IA" da tabela de municípios usa valores sintéticos de protótipo
-                e não deve orientar decisão operacional.</p>
+                e foram removidos. O "risco base (protótipo)" dos municípios (classes Crítico, Alto…) usa valores sintéticos
+                e não deve orientar decisão operacional; o "Índice de risco agora" do painel é outra heurística, com dados de agora.</p>
               <p style="margin:0 0 8px"><b style="color:var(--text-1)">Fontes:</b> previsão Open-Meteo (ECMWF+GFS) por
                 coordenada da sede; chuva observada CEMADEN/PED; cota e tendência ANA HidroWeb na estação telemétrica
                 mais próxima; limiares oficiais SGB/SACE quando publicados.</p>

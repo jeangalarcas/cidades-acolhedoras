@@ -111,8 +111,8 @@ const MapUtils = {
       })
       .bindTooltip(
         '<b>'+mu.nome+'</b><br>'
-        +'Risco: '+(mu.risco ? mu.risco.nivel_str : 'N/D')+'<br>'
-        +'Score IA: '+(mu.risco ? mu.risco.score_ia.toFixed(3) : 'N/D')+'<br>'
+        +'Risco base (protótipo): '+(mu.risco ? mu.risco.nivel_str : 'N/D')+'<br>'
+        +'Valor base (sintético): '+(mu.risco ? mu.risco.score_ia.toFixed(3) : 'N/D')+'<br>'
         +'Pop: '+mu.populacao.toLocaleString('pt-BR')+'<br>'
         +'Bacia: '+(mu.bacia_hidrografica||'N/D'),
         {sticky:true}
@@ -159,16 +159,11 @@ const MapUtils = {
       })
       .catch(function(e){ console.warn('[mapa] estacoes-geojson:', e.message); });
 
-    // CPRM — suscetibilidade (municípios com risco >= 4)
-    lg.cprm = L.layerGroup();
-    todos.filter(function(mu){ return mu.risco && mu.risco.nivel >= 4; }).forEach(function(mu) {
-      L.circle([mu.lat, mu.lng], {
-        radius: 8000,
-        color:'#7F55CC', fillColor:'#7F55CC', fillOpacity:.18, weight:1.5, dashArray:'6 4'
-      })
-      .bindTooltip('CPRM — Suscetibilidade alta · '+mu.nome, {sticky:true})
-      .addTo(lg.cprm);
-    });
+    // SGB/CPRM — Setorização de Risco Geológico (serviço OFICIAL do SGB, ArcGIS,
+    // camada 0). Polígonos dos setores de risco alto e muito alto mapeados em
+    // campo; clique num setor mostra os atributos oficiais.
+    lg.cprm = L.layerGroup([MapUtils._camadaSetoresSGB()]);
+    m.on('click', MapUtils._consultarSetorSGB);
 
     // ABRIGOS — pontos reais (base estadual OSM, mesma da página "Abrigos & Rotas"),
     // filtrados pelo município ativo. Construção dinâmica em _construirAbrigos().
@@ -307,7 +302,8 @@ const MapUtils = {
     await Promise.all(destinos.map(async function(l) {
       var pop = '<b>🟢 Rota de fuga → ' + l.nome + '</b><br>' + 'Tipo: ' + l.tipo + '<br>';
       try {
-        var url = 'https://router.project-osrm.org/route/v1/driving/' +
+        var osrm = (SGA.config && SGA.config.osrmUrl) || 'https://router.project-osrm.org';
+        var url = osrm.replace(/\/$/, '') + '/route/v1/driving/' +
                   m.lng + ',' + m.lat + ';' + l.lng + ',' + l.lat +
                   '?overview=full&geometries=geojson&alternatives=false';
         var r = await fetch(url, { signal: AbortSignal.timeout(10000) });
@@ -335,6 +331,57 @@ const MapUtils = {
           .addTo(lg.rota);
       }
     }));
+  },
+
+  // ── Setorização de Risco Geológico — SGB/CPRM (serviço oficial) ──────────
+  SGB_RISCO: 'https://geoportal.sgb.gov.br/server/rest/services/gestaoterritorial/risco/MapServer',
+
+  /* Tiles 256×256 pedidos ao /export do ArcGIS do SGB (Web Mercator) */
+  _camadaSetoresSGB() {
+    var base = MapUtils.SGB_RISCO;
+    var Camada = L.TileLayer.extend({
+      getTileUrl: function(c) {
+        var t = this.getTileSize();
+        var nw = this._map.unproject(c.scaleBy(t), c.z);
+        var se = this._map.unproject(c.scaleBy(t).add(t), c.z);
+        var a = L.CRS.EPSG3857.project(nw), b = L.CRS.EPSG3857.project(se);
+        return base + '/export?bbox=' + [a.x, b.y, b.x, a.y].join(',') +
+          '&bboxSR=3857&imageSR=3857&size=' + t.x + ',' + t.y +
+          '&format=png32&transparent=true&layers=show:0&dpi=96&f=image';
+      },
+    });
+    return new Camada('', { opacity: 0.75, maxZoom: 19, zIndex: 450,
+      attribution: 'Setorização de Risco Geológico · <a href="https://geosgb.sgb.gov.br" target="_blank" rel="noopener">SGB/CPRM</a>' });
+  },
+
+  /* Clique no mapa com a camada ligada: consulta o setor oficial no ponto */
+  _consultarSetorSGB(ev) {
+    if (!SGA.ui.mapLayers || !SGA.ui.mapLayers.cprm) return;
+    if (window.MedirMapa && MedirMapa._modo) return;       // não atrapalha a medição
+    var mapa = SGA.maps.main;
+    var url = MapUtils.SGB_RISCO + '/0/query?geometry=' + ev.latlng.lng + ',' + ev.latlng.lat +
+      '&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects' +
+      '&outFields=municipio,num_setor,data_setor,local,tipolo_g1,tipolo_g2,grau_risco,grau_vulne,num_edif,num_domi,num_pess,sug_interv' +
+      '&returnGeometry=false&f=json';
+    fetch(url, { signal: AbortSignal.timeout(15000) })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var f = j && j.features && j.features[0];
+        if (!f) return;                                    // fora de setor: não abre nada
+        var a = f.attributes, esc = function(v){ return v == null ? '—' : String(v).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+        var tip = [a.tipolo_g1, a.tipolo_g2].filter(Boolean).map(esc).join(' · ');
+        L.popup({ maxWidth: 320 }).setLatLng(ev.latlng).setContent(
+          '<b>Setor ' + esc(a.num_setor) + '</b><br>' + esc(a.municipio) +
+          '<br>Local: ' + esc(a.local) +
+          '<br>Tipologia: ' + (tip || '—') +
+          '<br>Grau de risco: <b>' + esc(a.grau_risco) + '</b> · vulnerabilidade: ' + esc(a.grau_vulne) +
+          '<br>Edificações: ' + esc(a.num_edif) + ' · domicílios: ' + esc(a.num_domi) + ' · pessoas: ' + esc(a.num_pess) +
+          '<br>Data da setorização: ' + esc(a.data_setor) +
+          (a.sug_interv ? '<br><span style="opacity:.8">Sugestão de intervenção: ' + esc(a.sug_interv) + '</span>' : '') +
+          '<br><span style="opacity:.65">Fonte: Serviço Geológico do Brasil (SGB/CPRM), Setorização de Risco Geológico</span>'
+        ).openOn(mapa);
+      })
+      .catch(function(e){ console.warn('[mapa] setor SGB:', e.message); });
   },
 
   toggleLayer(id) {
@@ -368,7 +415,7 @@ const MapUtils = {
       fillOpacity: 0.20 + score * 0.40,
       weight: 1.5,
     })
-    .bindTooltip('<b>'+mu.nome+'</b><br>Risco: '+(mu.risco?mu.risco.nivel_str:'N/D'), {sticky:true})
+    .bindTooltip('<b>'+mu.nome+'</b><br>Risco base (protótipo): '+(mu.risco?mu.risco.nivel_str:'N/D'), {sticky:true})
     .addTo(target);
   },
 

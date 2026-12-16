@@ -46,7 +46,7 @@ const App = {
         if (m) {
           if (window.Auth) Auth.registrar('municipio', m.nome || munId);
           MunicipioPage.iniciar(m);
-          App._atualizarTopbar(m.nome, m.risco ? m.risco.nivel_str : '');
+          App._atualizarTopbar(m.nome, m.risco ? 'risco base ' + m.risco.nivel_str + ' (protótipo)' : '');
         }
       }, 800);
     } else if (bacId) {

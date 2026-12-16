@@ -15,6 +15,7 @@
 const router  = require('express').Router();
 const fetch   = require('node-fetch');
 const db      = require('../db');
+const { urlPrevisao } = require('../openMeteo');
 
 // ── DADOS FIXOS CANOAS ─────────────────────────────────────────────
 const CANOAS_DATA = require('./canoas_data.json');
@@ -103,10 +104,10 @@ async function fetchCEMADEN(codMunicipio = '4304606') {
 async function fetchPrevisao() {
   try {
     const { lat, lng } = CANOAS_DATA.municipio;
-    const url = `https://api.open-meteo.com/v1/forecast?` +
+    const url = urlPrevisao(
       `latitude=${lat}&longitude=${lng}` +
       `&hourly=precipitation,precipitation_probability,windspeed_10m,temperature_2m` +
-      `&forecast_days=2&timezone=America/Sao_Paulo`;
+      `&forecast_days=2&timezone=America/Sao_Paulo`);
     const r = await fetch(url, { timeout: 10000 });
     const data = await r.json();
     const horas = data.hourly.time.slice(0, 24).map((t, i) => ({

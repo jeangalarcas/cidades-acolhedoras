@@ -20,6 +20,12 @@
  * cartográfico de visualização; medições oficiais devem usar a fonte primária.
  * Todas as camadas iniciam DESLIGADAS; labels conforme zoom.
  */
+/* Valores do Censo por bairro: o IBGE publica "." quando não há dado ou há sigilo
+ * (ex.: Ilha das Graças/Canoas, Industrial/Esteio). Esses valores não são zero:
+ * ficam como "sem dado" e fora dos totais, para não virar NaN. */
+const _numIBGE = v => { if (v == null || v === '') return null; const n = Number(String(v).trim()); return Number.isFinite(n) ? n : null; };
+const _fmtIBGE = (v, semDado) => { const n = _numIBGE(v); return n == null ? (semDado || '—') : n.toLocaleString('pt-BR'); };
+
 const GeoOficial = {
   _defs: {
     uf:      { arq: 'uf_rs.geojson',           rotulo: 'Limite RS' },
@@ -96,11 +102,11 @@ const GeoOficial = {
         onEachFeature: (f, l) => {
           const p = f.properties;
           l.bindPopup('<b>' + p.NM_BAIRRO + '</b> · ' + p.NM_MUN +
-            '<br>População: <b>' + (p.pessoas != null ? (+p.pessoas).toLocaleString('pt-BR') : '—') + '</b> pessoas' +
-            '<br>Domicílios: <b>' + (p.domicilios != null ? (+p.domicilios).toLocaleString('pt-BR') : '—') + '</b>' +
-            ' (' + (p.dom_ocupados != null ? (+p.dom_ocupados).toLocaleString('pt-BR') : '—') + ' ocupados)' +
-            '<br>Área: ' + (+p.area_km2).toFixed(2) + ' km² · Densidade: ' +
-            (p.dens_hab_km2 != null ? (+p.dens_hab_km2).toLocaleString('pt-BR') : '—') + ' hab/km²' +
+            '<br>População: <b>' + _fmtIBGE(p.pessoas, 'sem dado (IBGE)') + '</b>' + (_numIBGE(p.pessoas) != null ? ' pessoas' : '') +
+            '<br>Domicílios: <b>' + _fmtIBGE(p.domicilios, 'sem dado (IBGE)') + '</b>' +
+            ' (' + _fmtIBGE(p.dom_ocupados) + ' ocupados)' +
+            '<br>Área: ' + (_numIBGE(p.area_km2) != null ? _numIBGE(p.area_km2).toFixed(2) : '—') + ' km² · Densidade: ' +
+            _fmtIBGE(p.dens_hab_km2) + ' hab/km²' +
             '<br><span style="opacity:.65">Censo 2022 (IBGE) · Agregados por bairros</span>');
         },
       });
@@ -335,12 +341,12 @@ const AnaliseEspacialPage = {
     tbody.innerHTML = props.map(p => `
       <tr>
         <td><b>${p.NM_BAIRRO}</b></td><td style="font-size:11px">${p.NM_MUN}</td>
-        <td class="mono">${p.pessoas != null ? (+p.pessoas).toLocaleString('pt-BR') : '—'}</td>
-        <td class="mono">${p.domicilios != null ? (+p.domicilios).toLocaleString('pt-BR') : '—'}</td>
-        <td class="mono">${p.dom_ocupados != null ? (+p.dom_ocupados).toLocaleString('pt-BR') : '—'}</td>
-        <td class="mono">${p.media_moradores != null ? p.media_moradores : '—'}</td>
-        <td class="mono">${(+p.area_km2).toFixed(2)}</td>
-        <td class="mono">${p.dens_hab_km2 != null ? (+p.dens_hab_km2).toLocaleString('pt-BR') : '—'}</td>
+        <td class="mono">${_fmtIBGE(p.pessoas, 'sem dado')}</td>
+        <td class="mono">${_fmtIBGE(p.domicilios, 'sem dado')}</td>
+        <td class="mono">${_fmtIBGE(p.dom_ocupados)}</td>
+        <td class="mono">${_numIBGE(p.media_moradores) != null ? p.media_moradores : '—'}</td>
+        <td class="mono">${_numIBGE(p.area_km2) != null ? _numIBGE(p.area_km2).toFixed(2) : '—'}</td>
+        <td class="mono">${_fmtIBGE(p.dens_hab_km2)}</td>
         <td><button class="btn btn-outline" style="font-size:10px;padding:2px 8px"
           onclick="AnaliseEspacialPage.verNoMapa('${p.CD_BAIRRO}')">🗺</button></td>
       </tr>`).join('');
@@ -397,6 +403,7 @@ const AnaliseEspacialPage = {
       if (st) st.textContent = 'Intersectando com ' + bairros.length + ' bairros…';
       await new Promise(r => setTimeout(r, 30));
       const linhas = [];
+      const semDado = [];
       let totP = 0, totD = 0;
       for (const f of bairros) {
         const p = f.properties;
@@ -405,12 +412,16 @@ const AnaliseEspacialPage = {
           const inter = turf.intersect(turf.featureCollection([f, uni]));
           if (inter) fra = turf.area(inter) / turf.area(f);
         } catch (_) { /* geometria degenerada após simplificação */ }
-        const eP = Math.round((p.pessoas || 0) * fra), eD = Math.round((p.domicilios || 0) * fra);
-        totP += eP; totD += eD;
-        linhas.push({ nome: p.NM_BAIRRO, pessoas: p.pessoas || 0, domicilios: p.domicilios || 0,
+        const pes = _numIBGE(p.pessoas), dom = _numIBGE(p.domicilios);
+        const eP = pes == null ? null : Math.round(pes * fra);
+        const eD = dom == null ? null : Math.round(dom * fra);
+        if (eP != null) totP += eP;
+        if (eD != null) totD += eD;
+        if ((pes == null || dom == null) && fra > 0) semDado.push(p.NM_BAIRRO);
+        linhas.push({ nome: p.NM_BAIRRO, pessoas: pes, domicilios: dom,
                       fra: +(fra * 100).toFixed(1), eP, eD });
       }
-      linhas.sort((a, b) => b.eP - a.eP);
+      linhas.sort((a, b) => (b.eP == null ? -1 : b.eP) - (a.eP == null ? -1 : a.eP));
       const nomeMun = bairros[0].properties.NM_MUN;
       if (st) st.textContent = '';
       out.innerHTML = `
@@ -426,15 +437,16 @@ const AnaliseEspacialPage = {
                 <tr>
                   <td><b>${l.nome}</b></td>
                   <td class="mono" style="color:${l.fra > 50 ? 'var(--red)' : l.fra > 20 ? 'var(--amber)' : 'var(--text-2)'}">${l.fra}%</td>
-                  <td class="mono">~${l.eP.toLocaleString('pt-BR')}</td>
-                  <td class="mono">~${l.eD.toLocaleString('pt-BR')}</td>
-                  <td class="mono" style="color:var(--text-3)">${(+l.pessoas).toLocaleString('pt-BR')}</td>
+                  <td class="mono">${l.eP == null ? 'sem dado' : '~' + l.eP.toLocaleString('pt-BR')}</td>
+                  <td class="mono">${l.eD == null ? 'sem dado' : '~' + l.eD.toLocaleString('pt-BR')}</td>
+                  <td class="mono" style="color:var(--text-3)">${l.pessoas == null ? 'sem dado' : l.pessoas.toLocaleString('pt-BR')}</td>
                 </tr>`).join('')}
               </tbody>
             </table>
           </div>
           <div class="card-body" style="font-size:11px;color:var(--text-3);border-top:1px solid var(--border)">
             Estimativa proporcional à área (dasimetria simples) sobre Censo 2022 + BC250 simplificada${falhas ? ' · ' + falhas + ' feições de hidrografia ignoradas por erro de geometria' : ''}.
+            ${semDado.length ? '<br><b>Sem dado do IBGE</b> (fora do total): ' + semDado.join(', ') + ' — o Censo 2022 publica "." para esses bairros.<br>' : ''}
             Não substitui mancha de inundação modelada — a faixa é distância euclidiana da hidrografia, não cota atingida.
           </div>
         </div>`;

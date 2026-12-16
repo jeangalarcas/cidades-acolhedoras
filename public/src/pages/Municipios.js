@@ -15,7 +15,7 @@ const MunicipiosPage = {
       <div class="page-header">
         <div>
           <div class="page-title">Municípios — Rio Grande do Sul</div>
-          <div class="page-sub">497 municípios monitoráveis · Clique para ativar no SGA</div>
+          <div class="page-sub">497 municípios monitoráveis · Clique para ativar no SGA · classes de risco de protótipo (valores sintéticos), não são dado oficial</div>
         </div>
         <div class="page-actions">
           <a href="escalador.html" class="btn btn-primary">🗺 Abrir Escalador</a>
@@ -94,7 +94,7 @@ const MunicipiosPage = {
                 <th>Mesorregião</th>
                 <th>Bacia</th>
                 <th>Pop.</th>
-                <th>Risco</th>
+                <th title="Classe de protótipo com valores sintéticos — não é dado oficial">Risco base (protótipo)</th>
                 <th title="Valor sintético de protótipo — o índice real e auditável está na página Análise Preditiva">Score (protótipo)</th>
                 <th>Ação</th>
               </tr>
@@ -138,7 +138,7 @@ const MunicipiosPage = {
     const sub = document.querySelector('#p-municipios .page-sub');
     if (sub) sub.textContent = b
       ? `Bacia ${b.nome} (${b.codigo}) · ${this._todos.length} municípios membros · Clique para ativar no SGA`
-      : '497 municípios monitoráveis · Clique para ativar no SGA';
+      : '497 municípios monitoráveis · Clique para ativar no SGA · classes de risco de protótipo (valores sintéticos), não são dado oficial';
     const fb = document.getElementById('mun-fbacia');
     if (fb) { fb.style.display = b ? 'none' : ''; if (b) fb.value = ''; }
 

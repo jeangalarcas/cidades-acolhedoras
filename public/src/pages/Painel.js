@@ -112,9 +112,10 @@ const PainelPage = {
       <!-- MÉTRICAS -->
       <div class="metric-grid cols-5" style="margin-bottom:14px">
         <div class="mc" style="border-top:3px solid ${corScore}">
-          <div class="mc-label">Score Risco IA</div>
+          <div class="mc-label" title="Heurística de pesos fixos sobre chuva prevista, umidade do solo, CAPE e cota — não é modelo de IA">Índice de risco agora</div>
           <div class="mc-value" style="color:${corScore}">${sc.toFixed(2)}</div>
           <div class="mc-sub">${ri.str}</div>
+          <div class="mc-origem">heurístico · condições de agora</div>
         </div>
         <div class="mc ${al.length>0?'error':'ok'}">
           <div class="mc-label">Alertas Ativos</div>
