@@ -12,7 +12,7 @@
  *   • mapa base: opacidade, brilho, contraste e saturação; comparador (cortina)
  *     entre dois mapas base
  *   • exportação da vista atual em PNG
- *   • encaixe (snap) da medição nos vértices das camadas ligadas
+ *   • encaixe (snap) da medição nos vértices e nas arestas das camadas ligadas
  * Tudo roda no navegador. Os estilos das camadas oficiais ficam guardados neste
  * navegador (localStorage); nada é gravado no banco.
  */
@@ -100,6 +100,8 @@ const CamadasMapa = {
       .cm-rot{background:rgba(255,255,255,.85);border:0;border-radius:3px;padding:0 3px;font-size:10px;color:#1b2a22;white-space:nowrap;
         transform:translate(-50%,-50%);display:inline-block;pointer-events:none}
       .cm-div{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:#fff;box-shadow:0 0 4px rgba(0,0,0,.6);z-index:650;cursor:ew-resize;touch-action:none}
+      .cm-div.cm-h{left:0;right:0;top:auto;bottom:auto;width:auto;height:4px;margin:-2px 0 0;cursor:ns-resize}
+      .cm-div.cm-h:after{content:'▲ ▼'}
       .cm-div:after{content:'◀ ▶';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;color:#222;
         border-radius:12px;padding:2px 6px;font-size:10px;white-space:nowrap;box-shadow:0 0 4px rgba(0,0,0,.5)}
       #cm-legenda{position:absolute;left:calc(100% + 6px);bottom:-1px;background:inherit;border:inherit;border-radius:inherit;
@@ -320,7 +322,7 @@ const CamadasMapa = {
       (ordem.length ? ordem.map(linha).join('') : '<div class="cm-nota">Nenhuma camada.</div>') +
       '<div class="cm-nota">Camadas importadas entram aqui (botão “📂 Importar camada”).</div>' +
       '<h4>Medição</h4><label><input type="checkbox" ' + (this.encaixeLigado ? 'checked' : '') +
-      ' onchange="CamadasMapa.encaixeLigado=this.checked"> 🧲 Encaixar nos vértices das camadas ligadas</label>' +
+      ' onchange="CamadasMapa.encaixeLigado=this.checked"> 🧲 Encaixar nos vértices e nas arestas das camadas ligadas</label>' +
       '<h4>Mapa base</h4><div class="cm-caixa">' +
       reg('opacidade', 'Opacidade', 0.1, 1, 0.05, 1) + reg('brilho', 'Brilho', 0.4, 1.6, 0.05, 1) +
       reg('contraste', 'Contraste', 0.4, 1.8, 0.05, 1) + reg('saturacao', 'Saturação', 0, 2, 0.05, 1) +
@@ -329,7 +331,10 @@ const CamadasMapa = {
       Object.keys(bm).map(n => '<option value="' + E(n) + '"' + (this._cmpNome === n ? ' selected' : '') + '>' + E(n) + '</option>').join('') + '</select></label>' +
       '<label>Opacidade da comparação <input type="range" min="0.1" max="1" step="0.05" value="' + (this._cmpOpac || 1) +
       '" oninput="CamadasMapa.opacidadeComparacao(this.value)" style="width:110px"></label>' +
-      '<div class="cm-nota">Arraste a barra branca no mapa: à direita dela aparece o mapa escolhido.</div></div>' +
+      '<label>Cortina <select onchange="CamadasMapa.orientarComparacao(this.value)"><option value="v"' + (this._cmpOrient !== 'h' ? ' selected' : '') + '>Vertical (ajusta a largura)</option>' +
+      '<option value="h"' + (this._cmpOrient === 'h' ? ' selected' : '') + '>Horizontal (ajusta a altura)</option></select></label>' +
+      '<label style="justify-content:flex-start"><input type="checkbox" ' + (this._cmpOculta ? 'checked' : '') + ' onchange="CamadasMapa.ocultarComparacao(this.checked)"> Ocultar a comparação por enquanto</label>' +
+      '<div class="cm-nota">Arraste a barra branca no mapa: depois dela (à direita ou abaixo) aparece o mapa escolhido.</div></div>' +
       '<button class="cm-b" onclick="CamadasMapa.exportarPNG()">🖼 Exportar a vista em PNG</button>';
     if (soSeMudou && this._htmlAnt === html) return;
     // não redesenha enquanto a pessoa digita ou arrasta um controle do painel
@@ -534,27 +539,38 @@ const CamadasMapa = {
     if (this._cmpCamada) { m.removeLayer(this._cmpCamada); this._cmpCamada = null; }
     if (this._cmpDiv) { this._cmpDiv.remove(); this._cmpDiv = null; }
     this._cmpNome = nome || null;
-    if (!nome || !bm[nome]) return;
+    if (!nome || !bm[nome]) { this._cmpOculta = false; return; }
     if (!m.getPane('cmComparar')) { const pn = m.createPane('cmComparar'); pn.style.zIndex = 250; pn.style.pointerEvents = 'none'; }
     const o = bm[nome];
     this._cmpCamada = L.tileLayer(o._url, Object.assign({}, o.options, { pane: 'cmComparar', opacity: +(this._cmpOpac || 1) })).addTo(m);
     if (this._cmpFrac == null) this._cmpFrac = 0.5;
     const d = this._cmpDiv = document.createElement('div');
-    d.className = 'cm-div'; d.title = 'Arraste para comparar os mapas base';
+    const hz = this._cmpOrient === 'h';
+    d.className = 'cm-div' + (hz ? ' cm-h' : ''); d.title = 'Arraste para comparar os mapas base';
     m.getContainer().appendChild(d);
     L.DomEvent.disableClickPropagation(d);
-    const mover = ev => { const r = m.getContainer().getBoundingClientRect(); this._cmpFrac = Math.max(0.02, Math.min(0.98, (ev.clientX - r.left) / r.width)); this._recortar(); };
+    const mover = ev => { const r = m.getContainer().getBoundingClientRect();
+      this._cmpFrac = Math.max(0.02, Math.min(0.98, hz ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width)); this._recortar(); };
     d.addEventListener('pointerdown', ev => { d.setPointerCapture(ev.pointerId); m.dragging.disable();
       const fim = () => { d.removeEventListener('pointermove', mover); d.removeEventListener('pointerup', fim); m.dragging.enable(); };
       d.addEventListener('pointermove', mover); d.addEventListener('pointerup', fim); });
+    this.ocultarComparacao(!!this._cmpOculta);
     this._recortar();
+  },
+  orientarComparacao(v) { this._cmpOrient = v === 'h' ? 'h' : 'v'; if (this._cmpNome) this.comparar(this._cmpNome); },
+  ocultarComparacao(sim) {      // esconde sem sair do modo: a escolha e a posição da barra ficam guardadas
+    this._cmpOculta = !!sim;
+    const pn = this._map.getPane('cmComparar');
+    if (pn) pn.style.display = sim ? 'none' : '';
+    if (this._cmpDiv) this._cmpDiv.style.display = sim ? 'none' : '';
   },
   opacidadeComparacao(v) { this._cmpOpac = +v; if (this._cmpCamada) this._cmpCamada.setOpacity(+v); },
   _recortar() {
     if (!this._cmpCamada || !this._cmpDiv) return;
-    const m = this._map, t = m.getSize(), x = t.x * this._cmpFrac;
-    this._cmpDiv.style.left = x + 'px';
-    const nw = m.containerPointToLayerPoint([x, 0]), se = m.containerPointToLayerPoint([t.x, t.y]);
+    const m = this._map, t = m.getSize(), hz = this._cmpOrient === 'h';
+    const x = hz ? 0 : t.x * this._cmpFrac, y = hz ? t.y * this._cmpFrac : 0;
+    this._cmpDiv.style.left = hz ? '' : x + 'px'; this._cmpDiv.style.top = hz ? y + 'px' : '';
+    const nw = m.containerPointToLayerPoint([x, y]), se = m.containerPointToLayerPoint([t.x, t.y]);
     m.getPane('cmComparar').style.clip = 'rect(' + nw.y + 'px,' + se.x + 'px,' + se.y + 'px,' + nw.x + 'px)';
   },
 
@@ -603,7 +619,8 @@ const CamadasMapa = {
       const sp = getComputedStyle(pn);
       if (!visivel(sp)) continue;
       cx.save(); cx.globalAlpha = +sp.opacity || 1;
-      if (pn.classList.contains('leaflet-cmComparar-pane') && this._cmpCamada) { const x = W * this._cmpFrac; cx.beginPath(); cx.rect(x, 0, W - x, H); cx.clip(); }
+      if (pn.classList.contains('leaflet-cmComparar-pane') && this._cmpCamada) { const hz = this._cmpOrient === 'h', x = hz ? 0 : W * this._cmpFrac, y = hz ? H * this._cmpFrac : 0;
+        cx.beginPath(); cx.rect(x, y, W - x, H - y); cx.clip(); }
       // imagens dos mapas base e das camadas em imagem
       for (const cam of pn.querySelectorAll('.leaflet-layer')) {
         const sc = getComputedStyle(cam);
@@ -631,7 +648,8 @@ const CamadasMapa = {
       pn.querySelectorAll('div.leaflet-marker-icon, .leaflet-tooltip').forEach(e => caixa(e, 0));
       cx.restore();
     }
-    if (this._cmpCamada) { cx.fillStyle = '#ffffff'; cx.fillRect(W * this._cmpFrac - 1.5, 0, 3, H); }
+    if (this._cmpCamada && !this._cmpOculta) { cx.fillStyle = '#ffffff';
+      if (this._cmpOrient === 'h') cx.fillRect(0, H * this._cmpFrac - 1.5, W, 3); else cx.fillRect(W * this._cmpFrac - 1.5, 0, 3, H); }
     cx.restore();
 
     // faixa com título, data, escala e créditos dos mapas base
@@ -658,7 +676,7 @@ const CamadasMapa = {
     } catch (e) { av('Não foi possível gerar o PNG: ' + e.message); console.warn('[png]', e); }
   },
 
-  /* ── encaixe (snap) nos vértices das camadas ligadas ─────────────────── */
+  /* ── encaixe (snap) nos vértices e nas arestas das camadas ligadas ───── */
   encaixar(latlng) {
     if (!this.encaixeLigado) return latlng;
     const m = this._map, p0 = m.latLngToContainerPoint(latlng), tol = this.TOL_PX;
@@ -666,14 +684,30 @@ const CamadasMapa = {
     let melhor = null, dMin = tol;
     const testa = ll => { if (Math.abs(ll.lat - latlng.lat) > dLat || Math.abs(ll.lng - latlng.lng) > dLng) return;
       const d = m.latLngToContainerPoint(ll).distanceTo(p0); if (d <= dMin) { dMin = d; melhor = ll; } };
-    const anda = a => { if (!a) return; if (Array.isArray(a)) a.forEach(anda); else if (a.lat != null) testa(a); };
+    const aneis = [];      // sequências de vértices das feições próximas, para o encaixe em arestas
+    const colhe = (a, fechado) => { if (!Array.isArray(a) || !a.length) return;
+      if (a[0] && a[0].lat != null) { aneis.push({ pts: a, fechado }); a.forEach(testa); } else a.forEach(x => colhe(x, fechado)); };
     this.lista().filter(c => c.ativa).forEach(c => c.camada.eachLayer(l => {
       if (l.getLatLng) return testa(l.getLatLng());
       if (!l.getBounds || !l.getLatLngs) return;
       const b = l.getBounds();
       if (latlng.lat < b.getSouth() - dLat || latlng.lat > b.getNorth() + dLat || latlng.lng < b.getWest() - dLng || latlng.lng > b.getEast() + dLng) return;
-      anda(l.getLatLngs());
+      colhe(l.getLatLngs(), l instanceof L.Polygon);
     }));
+    if (!melhor) {         // sem vértice por perto: ponto mais próximo sobre uma aresta
+      let pMin = null;
+      aneis.forEach(an => { const n = an.pts.length, fim = an.fechado ? n : n - 1;
+        for (let i = 0; i < fim; i++) {
+          const A = an.pts[i], B = an.pts[(i + 1) % n];
+          if (Math.max(A.lat, B.lat) < latlng.lat - dLat || Math.min(A.lat, B.lat) > latlng.lat + dLat ||
+              Math.max(A.lng, B.lng) < latlng.lng - dLng || Math.min(A.lng, B.lng) > latlng.lng + dLng) continue;
+          const a = m.latLngToContainerPoint(A), b = m.latLngToContainerPoint(B), vx = b.x - a.x, vy = b.y - a.y, c2 = vx * vx + vy * vy;
+          if (!c2) continue;
+          const t = Math.max(0, Math.min(1, ((p0.x - a.x) * vx + (p0.y - a.y) * vy) / c2)), q = L.point(a.x + t * vx, a.y + t * vy), d = q.distanceTo(p0);
+          if (d <= dMin) { dMin = d; pMin = q; }
+        } });
+      if (pMin) melhor = m.containerPointToLatLng(pMin);
+    }
     if (!melhor) return latlng;
     const marca = L.circleMarker(melhor, { radius: 7, color: '#E8A23A', weight: 2, fillOpacity: 0, interactive: false }).addTo(m);
     setTimeout(() => m.removeLayer(marca), 700);
