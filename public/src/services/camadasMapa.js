@@ -125,6 +125,10 @@ const CamadasMapa = {
       out.push({ id: c._cmId, tipo: 'importada', nome: c.nome, camada: c.camada, imp: c,
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom[c._cmId] });
     });
+    if (window.CadastroMapa) CadastroMapa.camadasParaPainel().forEach(c => {     // cadastro imobiliário do município
+      out.push({ id: 'cad:' + c.chave, chave: c.chave, tipo: 'cadastro', nome: c.nome, camada: c.camada,
+        ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['cad:' + c.chave] });
+    });
     out.forEach(c => { if (!this._ordem.includes(c.id)) this._ordem.push(c.id); });
     return out;
   },
@@ -132,7 +136,7 @@ const CamadasMapa = {
 
   _feicoes(c) {
     if (c.tipo === 'oficial') { const d = GeoOficial._dados[c.chave]; return d ? d.features : []; }
-    return c.camada ? c.camada.toGeoJSON().features : [];
+    return c.camada ? c.camada.toGeoJSON(10).features : [];     // 10 casas: o padrão do Leaflet (6) arredonda perto de 10 cm
   },
   _geom(c) {
     const f = this._feicoes(c)[0], t = f && f.geometry ? f.geometry.type : '';
@@ -196,7 +200,7 @@ const CamadasMapa = {
     this._aplicarZoom(); this._rotular(); this._legenda(); this._desenhar();
   },
   _guardar() {     // só as camadas oficiais têm identidade estável entre sessões
-    const o = {}; Object.keys(this._est).forEach(k => { if (k.startsWith('of:')) o[k] = this._est[k]; });
+    const o = {}; Object.keys(this._est).forEach(k => { if (k.startsWith('of:') || k.startsWith('cad:')) o[k] = this._est[k]; });
     try { localStorage.setItem('sga_estilos_camadas', JSON.stringify(o)); } catch (e) {}
   },
 
@@ -204,6 +208,7 @@ const CamadasMapa = {
   alternar(id) {
     const c = this._por(id); if (!c) return;
     if (c.tipo === 'oficial') return GeoOficial.toggle(c.chave);
+    if (c.tipo === 'cadastro') { CadastroMapa.toggle(c.chave); this._agendar(); return; }
     delete this._ocultaZoom[id];
     if (this._map.hasLayer(c.camada)) this._map.removeLayer(c.camada); else { c.camada.addTo(this._map); this._reordenar(); }
     this._agendar();
@@ -373,6 +378,7 @@ const CamadasMapa = {
       '<label style="justify-content:flex-start"><input type="checkbox" id="cm-vis" ' + (c.tipo === 'oficial' ? 'checked' : '') + '> Só as feições da área visível</label>' +
       (campos.length ? 'Atributos:<div class="cm-attrs">' + campos.map(k => '<label><input type="checkbox" class="cm-at" value="' + E(k) + '" checked> ' + E(k) + '</label>').join('') + '</div>' : '') +
       '<div class="cm-nota">KML sai sempre em WGS 84. No Shapefile, os nomes dos campos têm até 10 caracteres.</div>' +
+      (c.tipo === 'cadastro' ? '<div class="cm-nota">No cadastro, a exportação leva as feições carregadas na área do mapa.</div>' : '') +
       '<button class="cm-b" onclick="CamadasMapa.exportar(' + a + ')">⬇ Baixar</button> <span id="cm-exp-msg" class="cm-nota"></span></div>';
   },
 

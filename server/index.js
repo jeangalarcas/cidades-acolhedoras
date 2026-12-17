@@ -5,7 +5,10 @@ const cors    = require('cors');
 const app = express();
 app.disable('x-powered-by');
 app.use(cors());
-app.use(express.json());
+// A importação do cadastro recebe corpo grande: lá o corpo só é lido depois de conferir o perfil (routes/cadastro.js)
+const jsonPadrao = express.json();
+app.use((req, res, next) =>
+  (req.method === 'POST' && /^\/api\/cadastro\/\d+\/importar\/?$/.test(req.path)) ? next() : jsonPadrao(req, res, next));
 
 app.use('/api/municipio',  require('./routes/municipio'));
 app.use('/api/ana', require('./routes/ana'));
@@ -20,6 +23,7 @@ app.use('/api/cidadao', require('./routes/cidadao'));
 app.use('/api/cameras', require('./routes/cameras'));
 app.use('/api/acessos', require('./routes/acessos'));
 app.use('/api/push', require('./routes/push'));
+app.use('/api/cadastro', require('./routes/cadastro'));
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 

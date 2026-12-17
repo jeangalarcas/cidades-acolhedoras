@@ -45,6 +45,17 @@ const MapaPage = {
         <button class="layer-btn" onclick="FerramentasMapa.abrirImportacao()" title="Abre um GeoJSON ou um Shapefile compactado (.zip com .shp, .dbf e .prj) para ver no mapa; fica só nesta sessão">📂 Importar camada</button>
       </div>
 
+      <!-- CADASTRO IMOBILIÁRIO (só aparece quando o município tem cadastro carregado · exige login) -->
+      <div class="map-toolbar" id="cad-toolbar" style="border-top:none;display:none">
+        <span style="font-size:11px;font-weight:700;color:var(--text-2);margin-right:4px" title="Lotes, quadras e eixos de logradouro do cadastro do município. Clique num lote para ver a ficha e gerar o memorial descritivo.">Cadastro:</span>
+        <button id="cad-quadras"     class="layer-btn" onclick="CadastroMapa.toggle('quadras')" title="Quadras do cadastro (a partir do zoom 14)">▦ Quadras</button>
+        <button id="cad-lotes"       class="layer-btn" onclick="CadastroMapa.toggle('lotes')" title="Lotes do cadastro (a partir do zoom 16). Clique num lote para abrir a ficha.">▱ Lotes</button>
+        <button id="cad-logradouros" class="layer-btn" onclick="CadastroMapa.toggle('logradouros')" title="Eixos de logradouro do cadastro (a partir do zoom 14)">🛣 Eixos de logradouro</button>
+        <input id="cad-q" type="search" placeholder="Inscrição, lote, quadra ou logradouro" aria-label="Buscar no cadastro" onkeydown="if(event.key==='Enter')CadastroMapa.buscar()">
+        <button class="layer-btn" onclick="CadastroMapa.buscar()" title="Busca por inscrição imobiliária, código do lote, número da quadra ou nome do logradouro">🔎 Buscar</button>
+        <span id="cad-status" style="font-size:11px;color:var(--text-2)"></span>
+      </div>
+
       <!-- CAMADAS DE CHEIA (BHO/ANA · SGB · IPH-UFRGS · simulação HAND · sob demanda) -->
       <div class="map-toolbar" style="border-top:none">
         <span style="font-size:11px;font-weight:700;color:var(--text-2);margin-right:4px" title="Fontes: BHO 2017 (ANA) · Manchas SGB/CPRM e IPH-UFRGS · Simulação HAND (ANADEM 30m) · CNEFE 2022 (IBGE)">CHEIAS:</span>
