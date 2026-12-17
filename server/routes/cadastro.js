@@ -405,6 +405,207 @@ router.post('/:ibge/importar', exigirAdmin, express.json({ limit: '8mb' }), asyn
   } finally { if (cli) cli.release(); }
 });
 
+/* ══ EDIÇÃO DO CADASTRO COM HISTÓRICO (F113–F115) ═════════════════════════
+ * Toda gravação exige perfil admin e motivo, e registra em cad_historico o estado antes e depois.
+ * Tabela: docs/migracoes/2026-12-17_cadastro_historico.sql — sem ela, nada é gravado (503). */
+const crypto = require('node:crypto');
+const GEOM_ENTRADA = (p, extrai) =>
+  `extensions.ST_Multi(extensions.ST_CollectionExtract(extensions.ST_MakeValid(extensions.ST_SetSRID(extensions.ST_Force2D(extensions.ST_GeomFromGeoJSON(${p})), 4674)), ${extrai}))`;
+const estadoSQL = (def, alias) =>
+  `jsonb_build_object(${def.campos.map(k => `'${k}', ${alias}.${k}`).join(', ')}, 'atributos', ${alias}.atributos, 'origem', ${alias}.origem, 'geom', extensions.ST_AsGeoJSON(${alias}.geom, 12)::jsonb)`;
+
+function motivoDe(req, res) {
+  const m = String((req.body && req.body.motivo) || '').trim().slice(0, 500);
+  if (m.length < 5) { res.status(400).json({ erro: 'informe o motivo da alteração (pelo menos 5 caracteres)' }); return null; }
+  return m;
+}
+function geometriaOk(g, def) {
+  if (!g || typeof g.type !== 'string' || !Array.isArray(g.coordinates)) return false;
+  if (!(def.extrai === 3 ? /^(Multi)?Polygon$/ : /^(Multi)?LineString$/).test(g.type)) return false;
+  const pts = g.coordinates.flat(g.type === 'LineString' ? 0 : g.type === 'MultiPolygon' ? 2 : 1);
+  return pts.length >= 2 && pts.length <= 20000 && pts.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) &&
+    p[0] >= -180 && p[0] <= 180 && p[1] >= -90 && p[1] <= 90);
+}
+function camposDe(def, props) {
+  const out = {}; props = props || {};
+  def.campos.forEach(k => { const v = props[k]; out[k] = v == null || String(v).trim() === '' ? null : String(v).trim().slice(0, 300); });
+  return out;
+}
+/** roda fn(q) numa transação; devolve o que fn devolver */
+async function transacao(fn) {
+  const cli = db.connect ? await db.connect() : null;
+  const q = (sql, params) => (cli || db).query(sql, params);
+  try { await q('BEGIN'); const r = await fn(q); await q('COMMIT'); return r; }
+  catch (e) { try { await q('ROLLBACK'); } catch (_) {} throw e; }
+  finally { if (cli) cli.release(); }
+}
+function falhaEdicao(res, e) {
+  if (e && e.status) return res.status(e.status).json({ erro: e.message });
+  if (e && e.code === '42P01' && /"cad_historico"/.test(e.message || ''))
+    return res.status(503).json({ erro: 'o histórico do cadastro ainda não foi instalado neste ambiente; nada foi gravado' });
+  if (e && (e.code === 'XX000' || e.code === '22023')) return res.status(422).json({ erro: 'geometria inválida' });
+  falha(res, e);
+}
+const erroHttp = (status, message) => Object.assign(new Error(message), { status });
+const registrar = (q, ibge, camada, id, operacao, motivo, u, grupo, antes, depois) => q(
+  `INSERT INTO cad_historico (cod_ibge, camada, feicao_id, operacao, motivo, usuario_id, usuario_email, grupo, antes, depois)
+   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)`,
+  [ibge, camada, id, operacao, motivo, u && u.id, u && u.email, grupo, antes == null ? null : JSON.stringify(antes), depois == null ? null : JSON.stringify(depois)]);
+
+/* POST /:ibge/feicoes — inclui feições; "substitui" retira, na mesma ação, as feições de origem (unificação, desmembramento).
+ * Corpo: { camada, motivo, feicoes: [{ geometry (graus), properties }], substitui: [ids] } */
+router.post('/:ibge/feicoes', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const c = req.body || {}, def = CAMADAS[c.camada];
+  if (!def) return res.status(400).json({ erro: 'camada inválida (lotes, quadras ou logradouros)' });
+  const motivo = motivoDe(req, res); if (motivo == null) return;
+  if (!Array.isArray(c.feicoes) || !c.feicoes.length || c.feicoes.length > 200) return res.status(400).json({ erro: 'envie de 1 a 200 feições' });
+  if (c.feicoes.some(f => !f || !geometriaOk(f.geometry, def))) return res.status(400).json({ erro: 'geometria inválida ou de tipo diferente do da camada (use graus)' });
+  const sub = Array.isArray(c.substitui) ? [...new Set(c.substitui.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 200) : [];
+  try {
+    const r = await transacao(async q => {
+      await q('SELECT 1 FROM cad_historico LIMIT 1');                       // sem histórico, não grava
+      const grupo = crypto.randomUUID(), criadas = [], retiradas = [];
+      for (const f of c.feicoes) {
+        const campos = camposDe(def, f.properties);
+        const extras = {}; Object.keys(f.properties || {}).forEach(k => { if (!def.campos.includes(k) && !/^(cad_id|cad_origem|origem)$/.test(k)) extras[k] = f.properties[k]; });
+        const ins = await q(
+          `INSERT INTO ${def.tabela} AS t (cod_ibge, ${def.campos.join(', ')}, atributos, origem, geom)
+           SELECT $1, ${def.campos.map((k, i) => '$' + (i + 5)).join(', ')}, $2::jsonb, $3, g.geom
+             FROM (SELECT ${GEOM_ENTRADA('$4', def.extrai)} AS geom) g WHERE NOT extensions.ST_IsEmpty(g.geom)
+           RETURNING t.id, ${estadoSQL(def, 't')} AS estado`,
+          [ibge, JSON.stringify(extras), 'Edição no SGA', JSON.stringify(f.geometry), ...def.campos.map(k => campos[k])]);
+        if (!ins.rows[0]) throw erroHttp(422, 'uma das geometrias ficou vazia depois da validação; nada foi gravado');
+        await registrar(q, ibge, c.camada, ins.rows[0].id, 'inclusao', motivo, req.usuario, grupo, null, ins.rows[0].estado);
+        criadas.push(Number(ins.rows[0].id));
+      }
+      for (const id of sub) {
+        const d = await q(`DELETE FROM ${def.tabela} AS t WHERE t.cod_ibge = $1 AND t.id = $2 RETURNING ${estadoSQL(def, 't')} AS estado`, [ibge, id]);
+        if (!d.rows[0]) throw erroHttp(409, 'a feição de origem ' + id + ' não existe mais no cadastro; nada foi gravado');
+        await registrar(q, ibge, c.camada, id, 'exclusao', motivo, req.usuario, grupo, d.rows[0].estado, null);
+        retiradas.push(id);
+      }
+      return { camada: c.camada, criadas, retiradas, grupo };
+    });
+    _resumo.delete(ibge);
+    res.json(r);
+  } catch (e) { falhaEdicao(res, e); }
+});
+
+/* PUT /:ibge/feicao/:camada/:id — altera dados e/ou geometria. Corpo: { motivo, properties?, geometry? } */
+router.put('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const def = CAMADAS[req.params.camada], id = parseInt(req.params.id, 10), c = req.body || {};
+  if (!def || !(id > 0)) return res.status(400).json({ erro: 'camada ou feição inválida' });
+  const motivo = motivoDe(req, res); if (motivo == null) return;
+  if (c.geometry != null && !geometriaOk(c.geometry, def)) return res.status(400).json({ erro: 'geometria inválida ou de tipo diferente do da camada (use graus)' });
+  if (c.geometry == null && !c.properties) return res.status(400).json({ erro: 'nada para alterar' });
+  try {
+    const r = await transacao(async q => {
+      await q('SELECT 1 FROM cad_historico LIMIT 1');
+      const a = await q(`SELECT ${estadoSQL(def, 't')} AS estado FROM ${def.tabela} t WHERE t.cod_ibge = $1 AND t.id = $2 FOR UPDATE`, [ibge, id]);
+      if (!a.rows[0]) throw erroHttp(404, 'feição não encontrada');
+      const antes = a.rows[0].estado, campos = c.properties ? camposDe(def, Object.assign({}, antes, c.properties)) : null;
+      const sets = ['atualizado_em = now()'], params = [ibge, id];
+      if (campos) def.campos.forEach(k => { params.push(campos[k]); sets.push(k + ' = $' + params.length); });
+      if (c.geometry != null) { params.push(JSON.stringify(c.geometry)); sets.push('geom = ' + GEOM_ENTRADA('$' + params.length, def.extrai)); }
+      const u = await q(`UPDATE ${def.tabela} AS t SET ${sets.join(', ')} WHERE t.cod_ibge = $1 AND t.id = $2
+                         RETURNING ${estadoSQL(def, 't')} AS estado, extensions.ST_IsEmpty(t.geom) AS vazia`, params);
+      if (u.rows[0].vazia) throw erroHttp(422, 'a geometria ficou vazia depois da validação; nada foi gravado');
+      await registrar(q, ibge, req.params.camada, id, 'alteracao', motivo, req.usuario, null, antes, u.rows[0].estado);
+      return { id, camada: req.params.camada };
+    });
+    _resumo.delete(ibge);
+    res.json(r);
+  } catch (e) { falhaEdicao(res, e); }
+});
+
+/* DELETE /:ibge/feicao/:camada/:id — exclui (o estado fica no histórico e pode ser restaurado). Corpo: { motivo } */
+router.delete('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const def = CAMADAS[req.params.camada], id = parseInt(req.params.id, 10);
+  if (!def || !(id > 0)) return res.status(400).json({ erro: 'camada ou feição inválida' });
+  const motivo = motivoDe(req, res); if (motivo == null) return;
+  try {
+    await transacao(async q => {
+      await q('SELECT 1 FROM cad_historico LIMIT 1');
+      const d = await q(`DELETE FROM ${def.tabela} AS t WHERE t.cod_ibge = $1 AND t.id = $2 RETURNING ${estadoSQL(def, 't')} AS estado`, [ibge, id]);
+      if (!d.rows[0]) throw erroHttp(404, 'feição não encontrada');
+      await registrar(q, ibge, req.params.camada, id, 'exclusao', motivo, req.usuario, null, d.rows[0].estado, null);
+    });
+    _resumo.delete(ibge);
+    res.json({ id, camada: req.params.camada, excluida: true });
+  } catch (e) { falhaEdicao(res, e); }
+});
+
+/* GET /:ibge/historico?camada=&id=&limite= — alterações (sem as geometrias); login */
+router.get('/:ibge/historico', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const camada = CAMADAS[req.query.camada] ? req.query.camada : null, id = parseInt(req.query.id, 10) || null;
+  const limite = Math.min(200, Math.max(1, parseInt(req.query.limite, 10) || 50));
+  try {
+    const { rows } = await db.query(
+      `SELECT h.id, h.camada, h.feicao_id, h.operacao, h.motivo, h.usuario_email, h.feito_em, h.grupo,
+              coalesce(h.depois, h.antes) - 'geom' - 'atributos' AS dados
+         FROM cad_historico h
+        WHERE h.cod_ibge = $1 AND ($2::text IS NULL OR h.camada = $2) AND ($3::bigint IS NULL OR h.feicao_id = $3)
+        ORDER BY h.feito_em DESC, h.id DESC LIMIT $4`, [ibge, camada, id, limite]);
+    res.json({ instalado: true, itens: rows.map(r => Object.assign(r, { id: Number(r.id), feicao_id: Number(r.feicao_id) })) });
+  } catch (e) {
+    if (e && e.code === '42P01' && /"cad_historico"/.test(e.message || '')) return res.json({ instalado: false, itens: [] });
+    falha(res, e);
+  }
+});
+
+/* GET /:ibge/historico/:hid — uma alteração com o antes e o depois (dados e geometria); login */
+router.get('/:ibge/historico/:hid', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const hid = parseInt(req.params.hid, 10); if (!(hid > 0)) return res.status(400).json({ erro: 'registro inválido' });
+  try {
+    const { rows } = await db.query(
+      `SELECT id, camada, feicao_id, operacao, motivo, usuario_email, feito_em, grupo, antes, depois FROM cad_historico WHERE cod_ibge = $1 AND id = $2`, [ibge, hid]);
+    if (!rows[0]) return res.status(404).json({ erro: 'registro não encontrado' });
+    res.json(Object.assign(rows[0], { id: Number(rows[0].id), feicao_id: Number(rows[0].feicao_id) }));
+  } catch (e) { falhaEdicao(res, e); }
+});
+
+/* POST /:ibge/historico/:hid/restaurar — volta a feição ao estado de ANTES daquela alteração. Corpo: { motivo }
+ *   alteração → regrava os dados e a geometria anteriores;  exclusão → recria a feição com o mesmo id;
+ *   inclusão  → retira a feição incluída.  A restauração também fica no histórico. */
+router.post('/:ibge/historico/:hid/restaurar', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const hid = parseInt(req.params.hid, 10); if (!(hid > 0)) return res.status(400).json({ erro: 'registro inválido' });
+  const motivo = motivoDe(req, res); if (motivo == null) return;
+  try {
+    const r = await transacao(async q => {
+      const h = await q(`SELECT camada, feicao_id, operacao, antes FROM cad_historico WHERE cod_ibge = $1 AND id = $2`, [ibge, hid]);
+      if (!h.rows[0]) throw erroHttp(404, 'registro não encontrado');
+      const { camada, operacao, antes } = h.rows[0], id = Number(h.rows[0].feicao_id), def = CAMADAS[camada];
+      const at = await q(`SELECT ${estadoSQL(def, 't')} AS estado FROM ${def.tabela} t WHERE t.cod_ibge = $1 AND t.id = $2 FOR UPDATE`, [ibge, id]);
+      const atual = at.rows[0] ? at.rows[0].estado : null;
+      let depois = null;
+      if (!antes) {                                                    // desfazer uma inclusão
+        if (!atual) throw erroHttp(409, 'a feição incluída já não existe no cadastro');
+        await q(`DELETE FROM ${def.tabela} WHERE cod_ibge = $1 AND id = $2`, [ibge, id]);
+      } else {
+        const campos = camposDe(def, antes), vals = def.campos.map(k => campos[k]);
+        const base = [ibge, id, JSON.stringify(antes.atributos || {}), antes.origem || null, JSON.stringify(antes.geom)];
+        const g = 'extensions.ST_SetSRID(extensions.ST_GeomFromGeoJSON($5), 4674)';
+        const u = atual
+          ? await q(`UPDATE ${def.tabela} AS t SET ${def.campos.map((k, i) => k + ' = $' + (i + 6)).join(', ')}, atributos = $3::jsonb, origem = $4, geom = ${g}, atualizado_em = now()
+                      WHERE t.cod_ibge = $1 AND t.id = $2 RETURNING ${estadoSQL(def, 't')} AS estado`, [...base, ...vals])
+          : await q(`INSERT INTO ${def.tabela} AS t (id, cod_ibge, ${def.campos.join(', ')}, atributos, origem, geom) OVERRIDING SYSTEM VALUE
+                     VALUES ($2, $1, ${def.campos.map((k, i) => '$' + (i + 6)).join(', ')}, $3::jsonb, $4, ${g}) RETURNING ${estadoSQL(def, 't')} AS estado`, [...base, ...vals]);
+        depois = u.rows[0].estado;
+      }
+      await registrar(q, ibge, camada, id, 'restauracao', motivo + ' (restaura o estado anterior ao registro nº ' + hid + ', ' + operacao + ')', req.usuario, null, atual, depois);
+      return { id, camada, restaurada: true, existe: !!depois };
+    });
+    _resumo.delete(ibge);
+    res.json(r);
+  } catch (e) { falhaEdicao(res, e); }
+});
+
 module.exports = router;
 module.exports._resumo = _resumo;
 module.exports.CAMADAS = CAMADAS;

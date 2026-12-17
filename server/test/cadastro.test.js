@@ -113,13 +113,14 @@ test('redação do memorial: começa em P1, fecha em P1 e declara datum, fuso e 
 
 /* ── rotas ──────────────────────────────────────────────────────────────── */
 const consultas = [];
-let semTabela = false;
+let semTabela = false, semHistorico = false;
 const dbPath = path.join(__dirname, '..', 'db.js');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
   query: async (sql, params) => {
     const s = sql.replace(/\s+/g, ' ').trim();
     consultas.push({ sql: s, params });
     if (semTabela) { const e = new Error('relation "cad_lotes" does not exist'); e.code = '42P01'; throw e; }
+    if (semHistorico && /cad_historico/.test(s)) { const e = new Error('relation "cad_historico" does not exist'); e.code = '42P01'; throw e; }
     if (/^INSERT INTO cad_/.test(s)) return { rows: [], rowCount: JSON.parse(params[2]).length };
     if (/^DELETE FROM cad_/.test(s)) return { rows: [], rowCount: 3 };
     if (/count\(\*\)::int AS n/.test(s)) return { rows: [{ n: 42 }] };
@@ -219,4 +220,34 @@ test('importar: recusa camada, sistema de coordenadas e volume fora do combinado
   assert.strictEqual((await chamar('POST', B + '/importar', { token: 'tok-admin', corpo: { camada: 'lotes', feicoes: [] } })).status, 400);
   const muitas = Array.from({ length: 5001 }, () => f[0]);
   assert.strictEqual((await chamar('POST', B + '/importar', { token: 'tok-admin', corpo: { camada: 'lotes', feicoes: muitas } })).status, 413);
+});
+
+test('edição do cadastro: só admin, motivo obrigatório e nada gravado sem a tabela de histórico', async () => {
+  const pol = { type: 'Polygon', coordinates: [[[-51.33, -29.24], [-51.3299, -29.24], [-51.3299, -29.2399], [-51.33, -29.24]]] };
+  const novo = { camada: 'lotes', motivo: 'Inclusão de teste', feicoes: [{ geometry: pol, properties: { cod_lote: 'T1' } }] };
+  consultas.length = 0;
+  assert.strictEqual((await chamar('POST', B + '/feicoes', { corpo: novo })).status, 401);
+  assert.strictEqual((await chamar('POST', B + '/feicoes', { token: 'tok-comum', corpo: novo })).status, 403);
+  assert.strictEqual((await chamar('PUT', B + '/feicao/lotes/1', { token: 'tok-comum', corpo: { motivo: 'Correção de teste', properties: { cod_lote: 'X' } } })).status, 403);
+  assert.strictEqual((await chamar('DELETE', B + '/feicao/lotes/1', { token: 'tok-comum', corpo: { motivo: 'Exclusão de teste' } })).status, 403);
+  assert.strictEqual((await chamar('POST', B + '/historico/1/restaurar', { token: 'tok-comum', corpo: { motivo: 'Restauração de teste' } })).status, 403);
+  assert.strictEqual(consultas.length, 0, 'nada vai ao banco sem o perfil admin');
+  for (const motivo of [undefined, '', 'abc ']) {
+    assert.strictEqual((await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: Object.assign({}, novo, { motivo }) })).status, 400, 'motivo: ' + motivo);
+    assert.strictEqual((await chamar('PUT', B + '/feicao/lotes/1', { token: 'tok-admin', corpo: { motivo, properties: { cod_lote: 'X' } } })).status, 400);
+    assert.strictEqual((await chamar('DELETE', B + '/feicao/lotes/1', { token: 'tok-admin', corpo: { motivo } })).status, 400);
+  }
+  assert.strictEqual((await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: Object.assign({}, novo, { camada: 'logradouros' }) })).status, 400, 'polígono não entra em camada de linha');
+  assert.strictEqual((await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: Object.assign({}, novo, { feicoes: [{ geometry: { type: 'Polygon', coordinates: [[[500, 0], [1, 0], [1, 1], [500, 0]]] } }] }) })).status, 400);
+  assert.strictEqual(consultas.length, 0, 'pedido inválido não chega ao banco');
+  semHistorico = true;
+  const r = await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: novo });
+  assert.strictEqual(r.status, 503); assert.match(r.corpo.erro, /nada foi gravado/);
+  assert.ok(!consultas.some(c => /^INSERT INTO cad_lotes/.test(c.sql)), 'sem histórico, não insere');
+  assert.ok(consultas.some(c => c.sql === 'ROLLBACK'));
+  assert.strictEqual((await chamar('DELETE', B + '/feicao/lotes/1', { token: 'tok-admin', corpo: { motivo: 'Exclusão de teste' } })).status, 503);
+  const h = await chamar('GET', B + '/historico', { token: 'tok-comum' });
+  assert.strictEqual(h.status, 200); assert.strictEqual(h.corpo.instalado, false);
+  assert.strictEqual((await chamar('GET', B + '/historico')).status, 401, 'histórico exige login');
+  semHistorico = false;
 });

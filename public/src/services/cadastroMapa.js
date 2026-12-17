@@ -244,10 +244,16 @@ const CadastroMapa = {
         '<div class="cdt-acoes">' +
           '<button class="cdt-b cdt-pri" id="cdt-mem">📐 Memorial descritivo</button>' +
           '<button class="cdt-b" id="cdt-zoom">🔍 Aproximar</button>' +
-        '</div>';
+          '<button class="cdt-b" id="cdt-hist" title="Alterações registradas deste lote">🕘 Histórico</button>' +
+        '</div><div id="cdt-adm"></div>';
       p.querySelector('.cdt-x').onclick = () => this.fecharFicha();
       p.querySelector('#cdt-zoom').onclick = () => m.fitBounds(this._sel.getBounds(), { maxZoom: 20, padding: [60, 60] });
       p.querySelector('#cdt-mem').onclick = () => this.abrirMemorial(f.id);
+      p.querySelector('#cdt-hist').onclick = () => this.abrirHistorico({ camada: 'lotes', id: f.id, titulo: 'Lote ' + (f.cod_lote || f.id) });
+      this._admin().then(adm => { const a = document.getElementById('cdt-adm'); if (!a || !adm || !this._ficha || this._ficha.id !== f.id) return;
+        a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="cdt-corr">✎ Corrigir dados</button><button class="cdt-b" id="cdt-exc">🗑 Excluir do cadastro</button></div><div id="cdt-form"></div>';
+        a.querySelector('#cdt-corr').onclick = () => this._formFicha('corrigir');
+        a.querySelector('#cdt-exc').onclick = () => this._formFicha('excluir'); });
     } catch (e) { p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><div class="cdt-aviso">' + this.esc(e.message) + '</div>'; p.querySelector('.cdt-x').onclick = () => this.fecharFicha(); }
   },
   fecharFicha() {
@@ -495,6 +501,104 @@ const CadastroMapa = {
     if (window.Auth && Auth.registrar) Auth.registrar('exportacao', d.lote ? 'vértices lote ' + d.lote.id : 'vértices de polígono desenhado');
   },
 
+  /* ── edição do cadastro: correção, exclusão, histórico e restauração ── */
+  _admin() { return (window.Auth && Auth.eu) ? Promise.resolve(Auth.eu()).then(e => !!(e && e.admin)).catch(() => false) : Promise.resolve(false); },
+  async _enviar(metodo, caminho, corpo) {
+    const r = await fetch(this._API + '/api/cadastro/' + this._ibge + caminho, { method: metodo, headers: Object.assign({ 'Content-Type': 'application/json' }, this._cab()), body: corpo ? JSON.stringify(corpo) : undefined });
+    let j = null; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador altera o cadastro.' : (j && j.erro) || ('erro ' + r.status));
+    return j;
+  },
+  /** recarrega as camadas do cadastro ligadas (depois de uma gravação) */
+  recarregar() { Object.keys(this._c).forEach(k => { this._c[k].caixa = null; }); this._atualizar(); },
+  _formFicha(modo) {
+    const f = this._ficha, c = document.getElementById('cdt-form'); if (!f || !c) return;
+    if (c.dataset.modo === modo) { c.innerHTML = ''; c.dataset.modo = ''; return; }
+    c.dataset.modo = modo;
+    c.innerHTML = '<div class="cdt-caixa">' +
+      (modo === 'corrigir' ? '<label>Inscrição imobiliária <input id="cdf-insc" type="text" maxlength="40" value="' + this.esc(f.inscricao || '') + '"></label>' +
+                              '<label>Código do lote <input id="cdf-cod" type="text" maxlength="40" value="' + this.esc(f.cod_lote || '') + '"></label>'
+                            : '<div class="cdt-aviso">O lote sai do cadastro. O registro fica no histórico e pode ser restaurado.</div>') +
+      '<label>Motivo (obrigatório) <input id="cdf-mot" type="text" maxlength="300" placeholder="ex.: correção conforme matrícula nº …"></label>' +
+      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="cdf-ok">' + (modo === 'corrigir' ? 'Gravar correção' : 'Excluir do cadastro') + '</button></div><div id="cdf-msg" class="cdt-nota"></div></div>';
+    c.querySelector('#cdf-ok').onclick = async () => {
+      const motivo = c.querySelector('#cdf-mot').value.trim(), msg = c.querySelector('#cdf-msg');
+      if (motivo.length < 5) { msg.textContent = 'Informe o motivo (pelo menos 5 caracteres).'; return; }
+      try {
+        if (modo === 'corrigir') {
+          await this._enviar('PUT', '/feicao/lotes/' + f.id, { motivo, properties: { inscricao: c.querySelector('#cdf-insc').value, cod_lote: c.querySelector('#cdf-cod').value } });
+          this.recarregar(); await this.abrirLote(f.id);
+        } else {
+          if (!window.confirm('Excluir do cadastro o lote ' + (f.cod_lote || f.id) + '?')) return;
+          await this._enviar('DELETE', '/feicao/lotes/' + f.id, { motivo });
+          this.fecharFicha(); this.recarregar(); this._status('Lote excluído do cadastro. Para desfazer, use o Histórico.');
+        }
+      } catch (e) { msg.textContent = e.message; }
+    };
+  },
+
+  /** filtro: { camada, id, titulo } ou nada (últimas alterações do município) */
+  async abrirHistorico(filtro) {
+    filtro = filtro || {}; this._histFiltro = filtro;
+    if (!this._logado()) { this._status('Entre com seu usuário para ver o histórico.', true); return; }
+    let d = document.getElementById('cad-hist');
+    if (!d) { d = document.createElement('div'); d.id = 'cad-hist'; d.className = 'cdt-modal'; document.body.appendChild(d); }
+    d.innerHTML = '<div class="cdt-jan"><div class="cdt-barra"><b>Histórico do cadastro' + (filtro.titulo ? ' — ' + this.esc(filtro.titulo) : ' — últimas alterações do município') + '</b><span style="flex:1"></span>' +
+      '<button class="cdt-b" id="cdh-fechar">Fechar</button></div><div class="cdt-folha" id="cdh-folha"><div class="cdt-nota">Carregando…</div></div></div>';
+    d.querySelector('#cdh-fechar').onclick = () => d.remove();
+    const folha = d.querySelector('#cdh-folha'), E = x => this.esc(x);
+    try {
+      const [r, adm] = await Promise.all([this._get('/historico?limite=100' + (filtro.camada ? '&camada=' + filtro.camada : '') + (filtro.id ? '&id=' + filtro.id : '')), this._admin()]);
+      if (!r.instalado) { folha.innerHTML = '<div class="cdt-aviso">O histórico do cadastro ainda não foi instalado no banco.</div>'; return; }
+      const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro' };
+      folha.innerHTML = '<style>' + this._cssDoc() + '</style><div class="doc">' + (r.itens.length ? '<table class="v"><thead><tr><th>Nº</th><th>Data</th><th>Operação</th><th>Feição</th><th>Usuário</th><th>Motivo</th><th></th></tr></thead><tbody>' +
+        r.itens.map(h => '<tr><td>' + h.id + '</td><td class="g">' + E(new Date(h.feito_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td>' + E(nomeOp[h.operacao] || h.operacao) + '</td>' +
+          '<td>' + E(nomeCam[h.camada] || h.camada) + ' ' + E((h.dados && (h.dados.cod_lote || h.dados.nome)) || '') + ' <span style="color:#777">(id ' + h.feicao_id + ')</span></td><td>' + E(h.usuario_email || '') + '</td><td>' + E(h.motivo) + '</td>' +
+          '<td class="g"><button class="cdt-b" data-ver="' + h.id + '">Antes e depois</button>' + (adm ? ' <button class="cdt-b" data-rest="' + h.id + '" title="Volta a feição ao estado anterior a esta alteração">Restaurar</button>' : '') + '</td></tr>').join('') +
+        '</tbody></table>' : '<p>Nenhuma alteração registrada.</p>') + '<div id="cdh-det"></div></div>';
+      folha.querySelectorAll('[data-ver]').forEach(b => { b.onclick = () => this._verHistorico(+b.dataset.ver); });
+      folha.querySelectorAll('[data-rest]').forEach(b => { b.onclick = () => this._restaurar(+b.dataset.rest); });
+    } catch (e) { folha.innerHTML = '<div class="cdt-aviso">' + E(e.message) + '</div>'; }
+  },
+  async _verHistorico(hid) {
+    const det = document.getElementById('cdh-det'); if (!det) return;
+    det.innerHTML = '<div class="cdt-nota">Carregando…</div>';
+    try {
+      const h = await this._get('/historico/' + hid), E = x => this.esc(x);
+      const chaves = [...new Set(Object.keys(h.antes || {}).concat(Object.keys(h.depois || {})))].filter(k => k !== 'geom' && k !== 'atributos');
+      const val = (o, k) => (o ? (o[k] == null || o[k] === '' ? '—' : E(o[k])) : '<i>não existia</i>');
+      const mudouGeom = JSON.stringify((h.antes || {}).geom || null) !== JSON.stringify((h.depois || {}).geom || null);
+      det.innerHTML = '<h2>Registro nº ' + h.id + ': antes e depois</h2><table class="id"><tr><th>Campo</th><th>Antes</th><th>Depois</th></tr>' +
+        chaves.map(k => '<tr' + (JSON.stringify((h.antes || {})[k]) !== JSON.stringify((h.depois || {})[k]) ? ' style="background:#fff8d6"' : '') + '><th>' + E(k) + '</th><td>' + val(h.antes, k) + '</td><td>' + val(h.depois, k) + '</td></tr>').join('') +
+        '<tr' + (mudouGeom ? ' style="background:#fff8d6"' : '') + '><th>geometria</th><td colspan="2">' + (mudouGeom ? 'alterada (croqui abaixo: tracejado = antes, cheio = depois)' : 'sem alteração') + '</td></tr></table>' +
+        '<div class="croqui" style="margin-top:8px">' + this._croquiAntesDepois((h.antes || {}).geom, (h.depois || {}).geom) + '</div>';
+      det.scrollIntoView({ block: 'nearest' });
+    } catch (e) { det.innerHTML = '<div class="cdt-aviso">' + this.esc(e.message) + '</div>'; }
+  },
+  async _restaurar(hid) {
+    const motivo = window.prompt('Restaurar a feição ao estado anterior ao registro nº ' + hid + '.\nMotivo (obrigatório):');
+    if (motivo == null) return;
+    if (motivo.trim().length < 5) { window.alert('Informe o motivo (pelo menos 5 caracteres).'); return; }
+    try { await this._enviar('POST', '/historico/' + hid + '/restaurar', { motivo: motivo.trim() }); this.recarregar(); this.fecharFicha(); await this.abrirHistorico(this._histFiltro); }
+    catch (e) { window.alert(e.message); }
+  },
+  /** croqui simples (em graus, ajustado pela latitude): antes tracejado, depois cheio */
+  _croquiAntesDepois(a, d) {
+    const linhas = g => !g ? [] : g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat(1) : g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    const todos = linhas(a).concat(linhas(d)).flat(1); if (!todos.length) return '';
+    const lat0 = todos[0][1], kx = Math.cos(lat0 * Math.PI / 180);
+    const xs = todos.map(p => p[0] * kx), ys = todos.map(p => p[1]);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const f = Math.max(x1 - x0, y1 - y0, 1e-6) * 0.15; x0 -= f; x1 += f; y0 -= f; y1 += f;
+    const W = 520, H = 320, esc = Math.min(W / (x1 - x0), H / (y1 - y0)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const P = p => (W / 2 + (p[0] * kx - cx) * esc).toFixed(1) + ',' + (H / 2 - (p[1] - cy) * esc).toFixed(1);
+    const fechado = g => g && /Polygon/.test(g.type);
+    const des = (g, estilo) => linhas(g).map(l => '<' + (fechado(g) ? 'polygon' : 'polyline') + ' points="' + l.map(P).join(' ') + '" ' + estilo + '/>').join('');
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '"><rect width="' + W + '" height="' + H + '" fill="#fff"/>' +
+      des(a, 'fill="none" stroke="#b23b00" stroke-width="1.6" stroke-dasharray="7 5"') + des(d, 'fill="#1f6f43" fill-opacity="0.15" stroke="#1f6f43" stroke-width="2"') +
+      '<text x="10" y="' + (H - 10) + '" font-size="10" font-family="Arial" fill="#555">tracejado: antes · cheio: depois</text></svg>';
+  },
+
   _css() {
     if (document.getElementById('cdt-css')) return;
     const st = document.createElement('style');
@@ -510,6 +614,9 @@ const CadastroMapa = {
       .cdt-tab th{text-align:left;font-weight:600;color:#555;padding:3px 8px 3px 0;vertical-align:top;white-space:nowrap}
       .cdt-tab td{padding:3px 0;color:#111;word-break:break-word}
       .cdt-cinza{color:#777}
+      .cdt-caixa{background:#f7f9f8;border:1px solid #dde5e0;border-radius:5px;padding:6px 8px;margin:6px 0;display:flex;flex-direction:column;gap:5px}
+      .cdt-caixa label{display:flex;flex-direction:column;gap:2px;color:#333}
+      .cdt-caixa input{background:#fff!important;color:#222!important;border:1px solid #bbb!important;border-radius:3px;padding:3px 5px;font-size:12px}
       .cdt-nota{color:#666;font-size:10.5px;margin:6px 0 2px}
       .cdt-aviso{background:#fff4e0;border:1px solid #f0c36d;color:#6b4300;border-radius:4px;padding:5px 7px;margin:6px 0}
       .cdt-painel details{margin:6px 0}.cdt-painel summary{cursor:pointer;color:#234}
