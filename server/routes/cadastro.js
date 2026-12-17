@@ -16,6 +16,24 @@ const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 const M = require('../cadastroMemorial');
+const crypto = require('node:crypto');
+
+/* CHAVE TEMPORÁRIA DE CARGA — autorizada por Jean em 17/12/2026 para a carga inicial de Farroupilha.
+ * Vale só para POST /importar deste município e só até a data abaixo; aqui fica apenas o SHA-256
+ * da chave (a chave em si não está no repositório). Remover este bloco depois da carga. */
+const CARGA = { sha256: 'eee68dc39cae2909a19bd97d5c7def68bdcc1c47acc4c387508216250baf1114', ate: Date.parse('2026-12-20T04:00:00Z'), ibge: 4307906 };
+function exigirAdminOuCarga(req, res, next) {
+  const t = req.headers['x-carga-token'];
+  if (typeof t === 'string' && t.length >= 32 && t.length <= 200 && Date.now() < CARGA.ate && String(req.params.ibge) === String(CARGA.ibge)) {
+    const h = crypto.createHash('sha256').update(t).digest();
+    const ref = Buffer.from(CARGA.sha256, 'hex');
+    if (h.length === ref.length && crypto.timingSafeEqual(h, ref)) {
+      req.usuario = { id: 'carga-temporaria', email: 'carga-temporaria', admin: true };
+      return next();
+    }
+  }
+  return exigirAdmin(req, res, next);
+}
 
 const CAMADAS = {
   lotes:       { tabela: 'cad_lotes',       campos: ['inscricao', 'cod_lote'],        extrai: 3, limite: 6000 },
@@ -287,7 +305,7 @@ router.get('/:ibge/lote/:id/memorial', exigirLogin, async (req, res) => {
 /* POST /:ibge/importar — perfil admin.
  * Corpo: { camada, src, origem, substituir, campos: { <coluna>: <nome no arquivo> }, feicoes: [{ geometry, properties }] }
  * O corpo grande é lido só depois de conferir o perfil (ver index.js). */
-router.post('/:ibge/importar', exigirAdmin, express.json({ limit: '8mb' }), async (req, res) => {
+router.post('/:ibge/importar', exigirAdminOuCarga, express.json({ limit: '8mb' }), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const c = req.body || {};
   const def = CAMADAS[c.camada];
@@ -357,3 +375,4 @@ router.post('/:ibge/importar', exigirAdmin, express.json({ limit: '8mb' }), asyn
 module.exports = router;
 module.exports._resumo = _resumo;
 module.exports.CAMADAS = CAMADAS;
+module.exports._CARGA = CARGA;
