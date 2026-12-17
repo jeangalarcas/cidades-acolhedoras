@@ -42,6 +42,7 @@ const MapaPage = {
         <button id="wg-area" class="layer-btn" onclick="MedirMapa.area()" title="Cliques desenham o polígono; duplo clique fecha">⬛ Medir área</button>
         <button class="layer-btn" onclick="MedirMapa.limpar()">✕</button>
         <button id="wg-camadas" class="layer-btn" onclick="CamadasMapa.abrir()" title="Lista das camadas, ordem, estilo, rótulos, exportação (GeoJSON, KML, Shapefile, DXF, XLSX), mapa base e comparador">🗂 Camadas e estilos</button>
+        <button id="wg-editar" class="layer-btn" onclick="EditorMapa.abrir()" title="Desenhar e editar pontos, linhas e polígonos: por cliques, por coordenadas ou por azimute e distância; mover, girar, espelhar, unir, dividir, buffer; memorial do polígono desenhado">✏️ Editar / desenhar</button>
         <button class="layer-btn" onclick="FerramentasMapa.abrirImportacao()" title="Abre um GeoJSON ou um Shapefile compactado (.zip com .shp, .dbf e .prj) para ver no mapa; fica só nesta sessão">📂 Importar camada</button>
       </div>
 

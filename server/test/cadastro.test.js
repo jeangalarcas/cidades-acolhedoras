@@ -172,6 +172,9 @@ test('resumo é público e diz "não disponível" quando as tabelas ainda não e
 });
 
 test('feições, busca, ficha e memorial exigem login', async () => {
+  assert.strictEqual((await chamar('POST', B + '/memorial', { corpo: { geometria: { type: 'Polygon', coordinates: [] } } })).status, 401, 'memorial de polígono');
+  assert.strictEqual((await chamar('POST', B + '/memorial', { token: 'tok-comum', corpo: { geometria: { type: 'Point', coordinates: [0, 0] } } })).status, 400);
+  assert.strictEqual((await chamar('POST', B + '/memorial', { token: 'tok-comum', corpo: { geometria: { type: 'Polygon', coordinates: [[[200, 0], [1, 0], [1, 1], [200, 0]]] } } })).status, 400, 'longitude fora da faixa');
   for (const c of ['/camada/lotes?bbox=-51.36,-29.23,-51.34,-29.21', '/busca?q=1802', '/lote/1', '/lote/1/memorial']) {
     assert.strictEqual((await chamar('GET', B + c)).status, 401, c);
     assert.strictEqual((await chamar('GET', B + c, { token: 'falso' })).status, 401, c);
