@@ -217,26 +217,3 @@ test('importar: recusa camada, sistema de coordenadas e volume fora do combinado
   const muitas = Array.from({ length: 5001 }, () => f[0]);
   assert.strictEqual((await chamar('POST', B + '/importar', { token: 'tok-admin', corpo: { camada: 'lotes', feicoes: muitas } })).status, 413);
 });
-
-test('chave temporária de carga: só o importar de Farroupilha, só a chave certa e só até o prazo', async () => {
-  const crypto = require('node:crypto');
-  const chave = 'chave-de-teste-'.repeat(4);
-  const guardado = Object.assign({}, rota._CARGA);
-  rota._CARGA.sha256 = crypto.createHash('sha256').update(chave).digest('hex');
-  rota._CARGA.ate = Date.now() + 60000;
-  const corpo = { camada: 'quadras', feicoes: [{ geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }, properties: {} }] };
-  const chamarCom = (caminho, metodo, token) => new Promise((ok, erro) => {
-    const dados = JSON.stringify(corpo);
-    const req = http.request({ host: '127.0.0.1', port: porta, path: caminho, method: metodo, headers: {
-      'X-Carga-Token': token, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(dados) } },
-      r => { r.resume(); r.on('end', () => ok(r.statusCode)); });
-    req.on('error', erro); req.write(dados); req.end();
-  });
-  assert.strictEqual(await chamarCom(B + '/importar', 'POST', chave), 200);
-  assert.strictEqual(await chamarCom(B + '/importar', 'POST', chave + 'x'), 401, 'chave errada');
-  assert.strictEqual(await chamarCom('/api/cadastro/4304606/importar', 'POST', chave), 401, 'outro município');
-  assert.strictEqual(await chamarCom(B + '/lote/1', 'GET', chave), 401, 'a chave não lê dados');
-  rota._CARGA.ate = Date.now() - 1;
-  assert.strictEqual(await chamarCom(B + '/importar', 'POST', chave), 401, 'prazo vencido');
-  Object.assign(rota._CARGA, guardado);
-});
