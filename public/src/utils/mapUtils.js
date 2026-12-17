@@ -40,6 +40,7 @@ const MapUtils = {
       if (window.FerramentasMapa) FerramentasMapa.iniciar(m);   // escala, vista, coordenadas, busca, importar
       if (window.CamadasMapa) CamadasMapa.iniciar(m);           // painel de camadas, estilos, legenda, exportação
       if (window.CadastroMapa) CadastroMapa.iniciar(m);         // cadastro imobiliário: lotes, quadras, logradouros, ficha e memorial
+      if (window.EditorMapa) EditorMapa.iniciar(m);             // edição cartográfica: camada de desenho
 
       // Carregar TODOS os 497 municípios
       var todos = await MapUtils._carregarTodosMunicipios();

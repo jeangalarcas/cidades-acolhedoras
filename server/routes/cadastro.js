@@ -201,87 +201,138 @@ router.get('/:ibge/lote/:id', exigirLogin, async (req, res) => {
   } catch (e) { falha(res, e); }
 });
 
-/* GET /:ibge/lote/:id/memorial?sentido=horario|anti&inicio=norte|sul|leste|oeste|k&colineares=1|0&prefixo=P&primeiro=1 */
+/* ── memorial descritivo (de um lote do cadastro ou de um polígono enviado) ── */
+function lerOpcoes(o) {
+  o = o || {};
+  const prefixo = String(o.prefixo == null ? 'P' : o.prefixo);
+  return {
+    sentido: o.sentido === 'anti' ? 'anti' : 'horario',
+    inicio: /^(norte|sul|leste|oeste|\d{1,3})$/.test(String(o.inicio || '')) ? String(o.inicio) : 'norte',
+    colineares: !(o.colineares === '0' || o.colineares === 0 || o.colineares === false),
+    prefixo: /^[A-Za-z]{0,4}-?$/.test(prefixo) ? prefixo : 'P',
+    primeiro: /^\d{1,4}$/.test(String(o.primeiro == null ? '' : o.primeiro)) ? parseInt(o.primeiro, 10) : 1,
+    // afastamento máximo (m) para tratar um vértice como colinear: de 1 mm a 10 cm; padrão 1 mm
+    tolColinear: Math.min(0.10, Math.max(0.001, parseFloat(o.tolerancia) || 0.001)),
+  };
+}
+
+/**
+ * alvo: { geo: <GeoJSON em EPSG:4674, texto>, lon, lat, idLote: número ou null }
+ * Devolve o corpo da resposta ou lança { status, message }.
+ */
+async function montarMemorial(ibge, alvo, opcoes) {
+  const erro = (status, message) => Object.assign(new Error(message), { status });
+  const utm = M.fusoUTM(alvo.lon, alvo.lat);
+  if (!utm) throw erro(422, 'polígono fora dos fusos UTM atendidos (SIRGAS 2000, hemisfério sul)');
+  const G = 'extensions.ST_SetSRID(extensions.ST_GeomFromGeoJSON($2), 4674)';
+  const raio = c => `LEAST(0.003, GREATEST(${c}, 2.4 * GREATEST(extensions.ST_XMax(a.g) - extensions.ST_XMin(a.g), extensions.ST_YMax(a.g) - extensions.ST_YMin(a.g))))`;
+
+  const proprio = await db.query(
+    `SELECT extensions.ST_AsGeoJSON(extensions.ST_Transform(${G}, $1::int), 4)::json AS g`, [utm.epsg, alvo.geo]);
+  const principal = M.anelPrincipal(proprio.rows[0].g);
+  if (!principal) throw erro(422, 'não há polígono válido para o memorial');
+
+  const viz = await db.query(
+    `SELECT v.id, v.inscricao, v.cod_lote,
+            extensions.ST_AsGeoJSON(extensions.ST_Transform(v.geom, $3::int), 4)::json AS g,
+            extensions.ST_Contains(a.g, extensions.ST_PointOnSurface(v.geom)) AS dentro
+       FROM cad_lotes v, (SELECT ${G} AS g) a
+      WHERE v.cod_ibge = $1 AND ($4::bigint IS NULL OR v.id <> $4::bigint)
+        AND v.geom OPERATOR(extensions.&&) extensions.ST_Expand(a.g, ${raio('0.0006')})
+      LIMIT 1500`, [ibge, alvo.geo, utm.epsg, alvo.idLote]);
+  const eix = await db.query(
+    `SELECT e.id, e.nome, extensions.ST_AsGeoJSON(extensions.ST_Transform(e.geom, $3::int), 2)::json AS g
+       FROM cad_logradouros e, (SELECT ${G} AS g) a
+      WHERE e.cod_ibge = $1
+        AND e.geom OPERATOR(extensions.&&) extensions.ST_Expand(a.g, ${raio('0.0009')})
+      LIMIT 600`, [ibge, alvo.geo, utm.epsg]);
+
+  const per = M.perimetro(principal.anel, opcoes);
+  const areaBase = Math.abs(M.areaAssinada(M.semRepeticao(principal.anel)));     // polígono como foi recebido
+  // lote que fica DENTRO do polígono descrito (ex.: os lotes de origem de uma unificação) não é confrontante
+  const todos = viz.rows.map(v => ({ id: Number(v.id), rotulo: rotuloLote(v), curto: v.cod_lote || '', geom: v.g, dentro: v.dentro }));
+  const vizinhos = todos.filter(v => !v.dentro);
+  const eixos = eix.rows.map(e => ({ id: Number(e.id), nome: e.nome, geom: e.g }));
+  const confs = M.confrontantes(per, vizinhos, eixos);
+
+  const geo = await db.query(
+    `SELECT t.i, extensions.ST_X(p.g) AS lon, extensions.ST_Y(p.g) AS lat
+       FROM unnest($1::float8[], $2::float8[]) WITH ORDINALITY AS t(e, n, i),
+            LATERAL (SELECT extensions.ST_Transform(extensions.ST_SetSRID(extensions.ST_MakePoint(t.e, t.n), $3::int), 4674) AS g) p
+      ORDER BY t.i`, [per.vertices.map(v => v.e), per.vertices.map(v => v.n), utm.epsg]);
+  per.vertices.forEach((v, i) => { v.lat = geo.rows[i].lat; v.lon = geo.rows[i].lon; });
+
+  const avisos = ['Confrontantes identificados automaticamente a partir da base cadastral carregada no sistema: conferir antes de usar em documento oficial.'];
+  if (!todos.length && !eixos.length) avisos.push('Não há lotes nem eixos de logradouro do cadastro perto deste polígono: os confrontantes precisam ser informados à parte.');
+  if (principal.partes > 1) avisos.push('O polígono tem ' + principal.partes + ' partes; o memorial descreve a maior delas.');
+  if (principal.furos > 0) avisos.push('O polígono tem área interna excluída (furo), que não é descrita neste memorial.');
+  const semBase = confs.filter(c => c.semBase).length;
+  if (semBase) avisos.push(semBase + (semBase === 1 ? ' lado ficou' : ' lados ficaram') + ' sem confrontante identificado na base.');
+  if (per.removidosColineares) avisos.push(per.removidosColineares + (per.removidosColineares === 1 ? ' vértice colinear foi eliminado' : ' vértices colineares foram eliminados') + ' da descrição (tolerância de ' + M.num(opcoes.tolColinear * 100, 1) + ' cm).');
+  if (Math.abs(per.area - areaBase) >= 0.005)
+    avisos.push('Sem os vértices colineares, a área descrita difere ' + M.num(Math.abs(per.area - areaBase), 2) + ' m² da área do polígono de origem (' + M.num(areaBase, 2) + ' m²).');
+
+  const usados = new Set(); confs.forEach(c => c.itens.forEach(i => { if (i.tipo === 'lote') usados.add(i.id); }));
+  return {
+    municipio: await municipioDe(ibge),
+    src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S', meridianoCentral: utm.meridianoCentral },
+    opcoes,
+    area_m2: per.area, perimetro_m: per.perimetro, area_base_m2: areaBase,
+    vertices: per.vertices,
+    lados: per.lados.map((s, i) => Object.assign({}, s, { confrontantes: confs[i].itens, confrontanteTxt: M.textoConfrontante(confs[i]) })),
+    texto: M.texto(per, confs, utm),
+    avisos,
+    croqui: {
+      vizinhos: todos.map(v => ({ id: v.id, curto: v.curto, confronta: usados.has(v.id), geom: v.geom })),
+      eixos: eixos.map(e => ({ nome: e.nome, geom: e.geom })),
+    },
+    geradoEm: new Date().toISOString(),
+  };
+}
+
+/* GET /:ibge/lote/:id/memorial?sentido=horario|anti&inicio=norte|sul|leste|oeste|k&colineares=1|0&tolerancia=&prefixo=P&primeiro=1 */
 router.get('/:ibge/lote/:id/memorial', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const id = parseInt(req.params.id, 10);
   if (!(id > 0)) return res.status(400).json({ erro: 'lote inválido' });
-  const opcoes = {
-    sentido: req.query.sentido === 'anti' ? 'anti' : 'horario',
-    inicio: /^(norte|sul|leste|oeste|\d{1,3})$/.test(String(req.query.inicio || '')) ? String(req.query.inicio) : 'norte',
-    colineares: req.query.colineares !== '0',
-    prefixo: /^[A-Za-z]{0,4}-?$/.test(String(req.query.prefixo == null ? 'P' : req.query.prefixo)) ? String(req.query.prefixo == null ? 'P' : req.query.prefixo) : 'P',
-    primeiro: /^\d{1,4}$/.test(String(req.query.primeiro || '')) ? parseInt(req.query.primeiro, 10) : 1,
-    // afastamento máximo (m) para tratar um vértice como colinear: de 1 mm a 10 cm; padrão 1 mm
-    tolColinear: Math.min(0.10, Math.max(0.001, parseFloat(req.query.tolerancia) || 0.001)),
-  };
   try {
     const l = await carregarLote(ibge, id);
     if (!l) return res.status(404).json({ erro: 'lote não encontrado' });
-    const utm = M.fusoUTM(l.lon, l.lat);
-    if (!utm) return res.status(422).json({ erro: 'lote fora dos fusos UTM atendidos (SIRGAS 2000, hemisfério sul)' });
+    const g = await db.query(`SELECT extensions.ST_AsGeoJSON(geom, 12) AS g FROM cad_lotes WHERE cod_ibge = $1 AND id = $2`, [ibge, id]);
+    const corpo = await montarMemorial(ibge, { geo: g.rows[0].g, lon: l.lon, lat: l.lat, idLote: id }, lerOpcoes(req.query));
+    corpo.lote = { id: Number(l.id), inscricao: l.inscricao, cod_lote: l.cod_lote, quadra: await quadraDoLote(ibge, id) };
+    res.json(corpo);
+  } catch (e) { if (e && e.status) return res.status(e.status).json({ erro: e.message }); falha(res, e); }
+});
 
-    const alvo = await db.query(
-      `SELECT extensions.ST_AsGeoJSON(extensions.ST_Transform(geom, $3::int), 4)::json AS g
-         FROM cad_lotes WHERE cod_ibge = $1 AND id = $2`, [ibge, id, utm.epsg]);
-    const principal = M.anelPrincipal(alvo.rows[0].g);
-    if (!principal) return res.status(422).json({ erro: 'o lote não tem polígono válido para o memorial' });
-
-    const viz = await db.query(
-      `SELECT v.id, v.inscricao, v.cod_lote, extensions.ST_AsGeoJSON(extensions.ST_Transform(v.geom, $3::int), 4)::json AS g
-         FROM cad_lotes v, cad_lotes a
-        WHERE a.cod_ibge = $1 AND a.id = $2 AND v.cod_ibge = $1 AND v.id <> a.id
-          AND v.geom OPERATOR(extensions.&&) extensions.ST_Expand(a.geom, LEAST(0.003, GREATEST(0.0006,
-                2.4 * GREATEST(extensions.ST_XMax(a.geom) - extensions.ST_XMin(a.geom), extensions.ST_YMax(a.geom) - extensions.ST_YMin(a.geom)))))
-        LIMIT 1500`, [ibge, id, utm.epsg]);
-    const eix = await db.query(
-      `SELECT e.id, e.nome, extensions.ST_AsGeoJSON(extensions.ST_Transform(e.geom, $3::int), 2)::json AS g
-         FROM cad_logradouros e, cad_lotes a
-        WHERE a.cod_ibge = $1 AND a.id = $2 AND e.cod_ibge = $1
-          AND e.geom OPERATOR(extensions.&&) extensions.ST_Expand(a.geom, LEAST(0.003, GREATEST(0.0009,
-                2.4 * GREATEST(extensions.ST_XMax(a.geom) - extensions.ST_XMin(a.geom), extensions.ST_YMax(a.geom) - extensions.ST_YMin(a.geom)))))
-        LIMIT 600`, [ibge, id, utm.epsg]);
-
-    const per = M.perimetro(principal.anel, opcoes);
-    const areaBase = Math.abs(M.areaAssinada(M.semRepeticao(principal.anel)));     // polígono como está na base
-    const vizinhos = viz.rows.map(v => ({ id: Number(v.id), rotulo: rotuloLote(v), curto: v.cod_lote || '', geom: v.g }));
-    const eixos = eix.rows.map(e => ({ id: Number(e.id), nome: e.nome, geom: e.g }));
-    const confs = M.confrontantes(per, vizinhos, eixos);
-
-    const geo = await db.query(
-      `SELECT t.i, extensions.ST_X(p.g) AS lon, extensions.ST_Y(p.g) AS lat
-         FROM unnest($1::float8[], $2::float8[]) WITH ORDINALITY AS t(e, n, i),
-              LATERAL (SELECT extensions.ST_Transform(extensions.ST_SetSRID(extensions.ST_MakePoint(t.e, t.n), $3::int), 4674) AS g) p
-        ORDER BY t.i`, [per.vertices.map(v => v.e), per.vertices.map(v => v.n), utm.epsg]);
-    per.vertices.forEach((v, i) => { v.lat = geo.rows[i].lat; v.lon = geo.rows[i].lon; });
-
-    const avisos = ['Confrontantes identificados automaticamente a partir da base cadastral carregada no sistema: conferir antes de usar em documento oficial.'];
-    if (principal.partes > 1) avisos.push('O lote tem ' + principal.partes + ' partes na base; o memorial descreve a maior delas.');
-    if (principal.furos > 0) avisos.push('O polígono do lote tem área interna excluída (furo), que não é descrita neste memorial.');
-    const semBase = confs.filter(c => c.semBase).length;
-    if (semBase) avisos.push(semBase + (semBase === 1 ? ' lado ficou' : ' lados ficaram') + ' sem confrontante identificado na base.');
-    if (per.removidosColineares) avisos.push(per.removidosColineares + (per.removidosColineares === 1 ? ' vértice colinear foi eliminado' : ' vértices colineares foram eliminados') + ' da descrição (tolerância de ' + M.num(opcoes.tolColinear * 100, 1) + ' cm).');
-    if (Math.abs(per.area - areaBase) >= 0.005)
-      avisos.push('Sem os vértices colineares, a área descrita difere ' + M.num(Math.abs(per.area - areaBase), 2) + ' m² da área do polígono na base (' + M.num(areaBase, 2) + ' m²).');
-
-    const usados = new Set(); confs.forEach(c => c.itens.forEach(i => { if (i.tipo === 'lote') usados.add(i.id); }));
-    res.json({
-      lote: { id: Number(l.id), inscricao: l.inscricao, cod_lote: l.cod_lote, quadra: await quadraDoLote(ibge, id) },
-      municipio: await municipioDe(ibge),
-      src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S', meridianoCentral: utm.meridianoCentral },
-      opcoes,
-      area_m2: per.area, perimetro_m: per.perimetro, area_base_m2: areaBase,
-      vertices: per.vertices,
-      lados: per.lados.map((s, i) => Object.assign({}, s, { confrontantes: confs[i].itens, confrontanteTxt: M.textoConfrontante(confs[i]) })),
-      texto: M.texto(per, confs, utm),
-      avisos,
-      croqui: {
-        vizinhos: vizinhos.map(v => ({ id: v.id, curto: v.curto, confronta: usados.has(v.id), geom: v.geom })),
-        eixos: eixos.map(e => ({ nome: e.nome, geom: e.geom })),
-      },
-      geradoEm: new Date().toISOString(),
-    });
-  } catch (e) { falha(res, e); }
+/* POST /:ibge/memorial — memorial de um polígono enviado (gleba, lote desenhado, unificação, parte de um desmembramento).
+ * Corpo: { geometria: <Polygon|MultiPolygon em graus, SIRGAS 2000/WGS 84>, nome, opcoes: { ...as mesmas do GET } } */
+router.post('/:ibge/memorial', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const c = req.body || {}, g = c.geometria;
+  if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon') || !Array.isArray(g.coordinates))
+    return res.status(400).json({ erro: 'envie um polígono (Polygon ou MultiPolygon) em graus' });
+  const pts = g.coordinates.flat(g.type === 'Polygon' ? 1 : 2);
+  if (pts.length < 4 || pts.length > 5000 || pts.some(p => !Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) ||
+      p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90))
+    return res.status(400).json({ erro: 'polígono inválido: use longitude e latitude em graus, com 3 a 5.000 vértices' });
+  const limpa = { type: g.type, coordinates: g.type === 'Polygon' ? g.coordinates.map(r => r.map(p => [p[0], p[1]]))
+                                                                  : g.coordinates.map(pl => pl.map(r => r.map(p => [p[0], p[1]]))) };
+  try {
+    const geo = JSON.stringify(limpa);
+    const v = await db.query(
+      `SELECT extensions.ST_IsValid(a.g) AS valido, extensions.ST_X(extensions.ST_PointOnSurface(a.g)) AS lon, extensions.ST_Y(extensions.ST_PointOnSurface(a.g)) AS lat
+         FROM (SELECT extensions.ST_SetSRID(extensions.ST_GeomFromGeoJSON($1), 4674) AS g) a`, [geo]);
+    if (!v.rows[0] || !v.rows[0].valido) return res.status(422).json({ erro: 'o polígono se cruza ou está aberto; corrija o desenho antes de gerar o memorial' });
+    const corpo = await montarMemorial(ibge, { geo, lon: v.rows[0].lon, lat: v.rows[0].lat, idLote: null }, lerOpcoes(c.opcoes));
+    corpo.lote = null;
+    corpo.imovel = { nome: String(c.nome || '').trim().slice(0, 120) || 'Polígono desenhado' };
+    res.json(corpo);
+  } catch (e) {
+    if (e && e.status) return res.status(e.status).json({ erro: e.message });
+    if (e && (e.code === 'XX000' || e.code === '22023')) return res.status(422).json({ erro: 'geometria inválida' });
+    falha(res, e);
+  }
 });
 
 /* POST /:ibge/importar — perfil admin.

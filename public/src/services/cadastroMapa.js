@@ -259,7 +259,10 @@ const CadastroMapa = {
   /* ── memorial descritivo ────────────────────────────────────────────── */
   _opMem: { sentido: 'horario', inicio: 'norte', colineares: '1', tolerancia: '0.001', prefixo: 'P', primeiro: '1', quadro: 'medio', resp: '', registro: '' },
 
-  async abrirMemorial(id) {
+  /** alvo: id de um lote do cadastro, ou { geometria, nome } de um polígono desenhado */
+  async abrirMemorial(alvo) {
+    const id = alvo; this._memAlvo = alvo;
+    if (!this._ibge) await this.verificar();
     let d = document.getElementById('cad-mem');
     if (!d) {
       d = document.createElement('div'); d.id = 'cad-mem'; d.className = 'cdt-modal';
@@ -320,7 +323,14 @@ const CadastroMapa = {
     try {
       const qs = 'sentido=' + o.sentido + '&inicio=' + encodeURIComponent(o.inicio) + '&colineares=' + o.colineares + '&tolerancia=' + o.tolerancia +
                  '&prefixo=' + encodeURIComponent(o.prefixo) + '&primeiro=' + o.primeiro;
-      this._mem = await this._get('/lote/' + id + '/memorial?' + qs);
+      if (id && typeof id === 'object') {
+        if (!this._logado()) throw new Error('Entre com seu usuário para gerar o memorial.');
+        const r = await fetch(this._API + '/api/cadastro/' + this._ibge + '/memorial', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, this._cab()),
+          body: JSON.stringify({ geometria: id.geometria, nome: id.nome, opcoes: { sentido: o.sentido, inicio: o.inicio, colineares: o.colineares, tolerancia: o.tolerancia, prefixo: o.prefixo, primeiro: o.primeiro } }) });
+        let j = null; try { j = await r.json(); } catch (_) {}
+        if (!r.ok) throw new Error(r.status === 401 ? 'Sessão encerrada: entre de novo para gerar o memorial.' : (j && j.erro) || ('erro ' + r.status));
+        this._mem = j;
+      } else this._mem = await this._get('/lote/' + id + '/memorial?' + qs);
       const nNorte = this._mem.vertices.length;
       this._opcoesInicio(nNorte);
       this._desenharMemorial();
@@ -331,7 +341,7 @@ const CadastroMapa = {
   _documento() {
     const d = this._mem, o = this._opMem, E = x => this.esc(x), N = (v, c) => this.num(v, c);
     const mun = d.municipio && d.municipio.nome ? d.municipio.nome + (d.municipio.uf ? '/' + d.municipio.uf : '') : 'código IBGE ' + d.municipio.cod_ibge;
-    const imovel = 'Lote ' + (d.lote.cod_lote || 'sem código') + (d.lote.quadra ? ', Quadra ' + d.lote.quadra.nome : '');
+    const imovel = d.lote ? 'Lote ' + (d.lote.cod_lote || 'sem código') + (d.lote.quadra ? ', Quadra ' + d.lote.quadra.nome : '') : ((d.imovel && d.imovel.nome) || 'Polígono desenhado');
     const mc = Math.abs(d.src.meridianoCentral) + '° ' + (d.src.meridianoCentral < 0 ? 'W' : 'E');
     const quando = new Date(d.geradoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
     let tab = '';
@@ -346,7 +356,7 @@ const CadastroMapa = {
       '<h1>MEMORIAL DESCRITIVO</h1>' +
       '<table class="id">' +
         '<tr><th>Imóvel</th><td>' + E(imovel) + '</td><th>Município</th><td>' + E(mun) + '</td></tr>' +
-        '<tr><th>Inscrição imobiliária</th><td>' + (d.lote.inscricao ? E(d.lote.inscricao) : 'não informada na base') + '</td><th>Sistema de referência</th><td>SIRGAS 2000 · UTM fuso ' + E(d.src.fuso) + ' · MC ' + mc + ' (EPSG:' + d.src.epsg + ')</td></tr>' +
+        '<tr><th>Inscrição imobiliária</th><td>' + (!d.lote ? 'não se aplica (polígono desenhado)' : d.lote.inscricao ? E(d.lote.inscricao) : 'não informada na base') + '</td><th>Sistema de referência</th><td>SIRGAS 2000 · UTM fuso ' + E(d.src.fuso) + ' · MC ' + mc + ' (EPSG:' + d.src.epsg + ')</td></tr>' +
         '<tr><th>Área</th><td>' + N(d.area_m2, 2) + ' m²</td><th>Perímetro</th><td>' + N(d.perimetro_m, 2) + ' m</td></tr>' +
       '</table>' +
       '<h2>Descrição do perímetro</h2><p class="txt">' + E(d.texto) + '</p>' +
@@ -451,14 +461,15 @@ const CadastroMapa = {
     const f = document.createElement('iframe'); f.id = 'cad-print';
     f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
     document.body.appendChild(f);
-    const titulo = 'Memorial descritivo - lote ' + (this._mem.lote.cod_lote || this._mem.lote.id) + (this._mem.lote.quadra ? ' - quadra ' + this._mem.lote.quadra.nome : '');
+    const lt = this._mem.lote;
+    const titulo = 'Memorial descritivo - ' + (lt ? 'lote ' + (lt.cod_lote || lt.id) + (lt.quadra ? ' - quadra ' + lt.quadra.nome : '') : ((this._mem.imovel && this._mem.imovel.nome) || 'polígono'));
     const doc = f.contentWindow.document;
     doc.open();
     doc.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + this.esc(titulo) + '</title><style>@page{size:A4;margin:16mm 14mm}body{margin:0}' +
       this._cssDoc() + '</style></head><body>' + this._documento() + '</body></html>');
     doc.close();
     setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { window.print(); } }, 250);
-    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'memorial lote ' + this._mem.lote.id);
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', lt ? 'memorial lote ' + lt.id : 'memorial de polígono desenhado');
   },
   async _copiar() {
     if (!this._mem) return;
@@ -478,10 +489,10 @@ const CadastroMapa = {
     const blob = new Blob(['\ufeff' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'memorial_lote_' + (d.lote.inscricao || d.lote.id) + '_vertices.csv';
+    a.download = 'memorial_' + (d.lote ? 'lote_' + (d.lote.inscricao || d.lote.id) : 'poligono') + '_vertices.csv';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'vértices lote ' + d.lote.id);
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', d.lote ? 'vértices lote ' + d.lote.id : 'vértices de polígono desenhado');
   },
 
   _css() {

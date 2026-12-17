@@ -129,6 +129,9 @@ const CamadasMapa = {
       out.push({ id: 'cad:' + c.chave, chave: c.chave, tipo: 'cadastro', nome: c.nome, camada: c.camada,
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['cad:' + c.chave] });
     });
+    if (window.EditorMapa && EditorMapa._fg && (EditorMapa._fg.getLayers().length || m.hasLayer(EditorMapa._fg)))     // camada de desenho (edição)
+      out.push({ id: 'ed:desenho', tipo: 'desenho', nome: 'Desenho (edição)', camada: EditorMapa._fg,
+        ativa: m.hasLayer(EditorMapa._fg), fora: !!this._ocultaZoom['ed:desenho'] });
     out.forEach(c => { if (!this._ordem.includes(c.id)) this._ordem.push(c.id); });
     return out;
   },
@@ -200,7 +203,7 @@ const CamadasMapa = {
     this._aplicarZoom(); this._rotular(); this._legenda(); this._desenhar();
   },
   _guardar() {     // só as camadas oficiais têm identidade estável entre sessões
-    const o = {}; Object.keys(this._est).forEach(k => { if (k.startsWith('of:') || k.startsWith('cad:')) o[k] = this._est[k]; });
+    const o = {}; Object.keys(this._est).forEach(k => { if (k.startsWith('of:') || k.startsWith('cad:') || k.startsWith('ed:')) o[k] = this._est[k]; });
     try { localStorage.setItem('sga_estilos_camadas', JSON.stringify(o)); } catch (e) {}
   },
 
