@@ -54,6 +54,7 @@ const MapaPage = {
         <button id="cad-logradouros" class="layer-btn" onclick="CadastroMapa.toggle('logradouros')" title="Eixos de logradouro do cadastro (a partir do zoom 14)">🛣 Eixos de logradouro</button>
         <input id="cad-q" type="search" placeholder="Inscrição, lote, quadra ou logradouro" aria-label="Buscar no cadastro" onkeydown="if(event.key==='Enter')CadastroMapa.buscar()">
         <button class="layer-btn" onclick="CadastroMapa.buscar()" title="Busca por inscrição imobiliária, código do lote, número da quadra ou nome do logradouro">🔎 Buscar</button>
+        <button class="layer-btn" onclick="CadastroMapa.abrirHistorico()" title="Alterações do cadastro: quem, quando, motivo, antes e depois; o administrador pode restaurar">🕘 Histórico</button>
         <span id="cad-status" style="font-size:11px;color:var(--text-2)"></span>
       </div>
 

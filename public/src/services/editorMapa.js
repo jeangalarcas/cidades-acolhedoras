@@ -107,7 +107,9 @@ const EditorMapa = {
     const rol = p.scrollTop;
     // o que o usuário digitou e a caixa de coordenadas sobrevivem ao redesenho do painel
     this._vals = this._vals || {};
-    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    const chaveSel = [...this._sel].sort().join(',');                 // seleção mudou: inscrição e lote digitados não valem para a nova
+    if (chaveSel !== this._chaveSel) { this._chaveSel = chaveSel; ['edg-insc', 'edg-cod'].forEach(i => { delete this._vals[i]; const e = document.getElementById(i); if (e) e.removeAttribute('id'); }); }
+    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
     const V = (i, pad) => this.esc(i in this._vals ? this._vals[i] : pad);
     const cx = document.getElementById('edm-coord'), caixa = cx && cx.firstChild ? cx.removeChild(cx.firstChild) : null;
     const n = this._fg.getLayers().length, sel = this._selecionadas();
@@ -164,6 +166,7 @@ const EditorMapa = {
       '<h4>Saídas</h4><div class="edm-linha">' +
         B('📐 Memorial do polígono', 'memorial()', 'Memorial descritivo do polígono selecionado, com confrontantes do cadastro', ' edm-pri', nPol === 1 && sel.length === 1) +
         B('↶ Desfazer', 'desfazer()', '', '', this._pos > 0) + B('↷ Refazer', 'refazer()', '', '', this._pos < this._hist.length - 1) + '</div>' +
+      this._htmlGravar(sel, um) +
       '<div class="edm-nota" id="edm-med"></div>' +
       '<div class="edm-nota">Para exportar o desenho (GeoJSON, KML, Shapefile, DXF), use “Camadas e estilos”. O desenho fica guardado neste navegador.</div>' +
       '<div id="edm-status" class="edm-status"></div>';
@@ -319,7 +322,8 @@ const EditorMapa = {
     const sel = this._selecionadas(); if (!sel.length) return;
     const u = await this._utm((sel[0].getBounds ? sel[0].getBounds().getCenter() : sel[0].getLatLng()).lng);
     const d = 20 * this._mPorPx();                                  // 20 pixels de afastamento, para a cópia aparecer
-    const novas = sel.map(l => { const f = l.toGeoJSON(10); return { type: 'Feature', properties: Object.assign({}, (l.feature && l.feature.properties) || {}), geometry: this._mapear(f.geometry, c => { const p = u.ida(c); return u.volta([p[0] + d, p[1] - d]); }) }; });
+    const semVinculo = o => { const x = Object.assign({}, o); delete x.cad_id; delete x.cad_origem; return x; };
+    const novas = sel.map(l => { const f = l.toGeoJSON(10); return { type: 'Feature', properties: semVinculo((l.feature && l.feature.properties) || {}), geometry: this._mapear(f.geometry, c => { const p = u.ida(c); return u.volta([p[0] + d, p[1] - d]); }) }; });
     this._sel.clear(); this._incluir(novas, true); this._status('Cópia criada e selecionada.');
   },
   _mPorPx() { const m = this._map, c = m.getCenter(), p = m.latLngToContainerPoint(c); return m.distance(c, m.containerPointToLatLng([p.x + 1, p.y])); },
@@ -406,8 +410,9 @@ const EditorMapa = {
     } catch (e) { return this._status('A operação falhou: ' + e.message, true); }
     if (!r || !r.geometry) return this._status(op === 'intersecao' ? 'Os polígonos não têm área em comum.' : 'A operação não gerou polígono.', true);
     const nome = { unir: 'união', subtrair: 'subtração', intersecao: 'interseção', envoltorio: 'envoltório' }[op];
+    const origem = op === 'envoltorio' ? [] : this._origens(sel.filter(l => this._tipo(l) === 'poligono'));
     if (op !== 'envoltorio') sel.filter(l => this._tipo(l) === 'poligono').forEach(l => { this._sel.delete(L.stamp(l)); this._fg.removeLayer(l); });
-    this._sel.clear(); this._incluir([{ type: 'Feature', properties: { origem: nome }, geometry: r.geometry }], true);
+    this._sel.clear(); this._incluir([{ type: 'Feature', properties: Object.assign({ origem: nome }, origem.length ? { cad_origem: origem } : {}), geometry: r.geometry }], true);
     this._status('Resultado da ' + nome + ' criado' + (op === 'envoltorio' ? '.' : '; os polígonos de origem saíram do desenho (Desfazer recupera).'));
   },
   async limparColineares() {
@@ -461,6 +466,7 @@ const EditorMapa = {
     if (p1.length < 4 || p2.length < 4 || a1 < 1e-4 || a2 < 1e-4 || Math.abs(a1 + a2 - a0) > Math.max(0.01, a0 * 1e-6))
       return this._status('Não foi possível dividir com esta linha (confira se ela atravessa o polígono de um lado ao outro).', true);
     const props = Object.assign({}, (lp.feature && lp.feature.properties) || {});
+    const origem = this._origens([lp]); delete props.cad_id; if (origem.length) props.cad_origem = origem;
     const nome = props.nome || '';
     this._encerrarModo(true);
     [lp, ll].forEach(l => { this._sel.delete(L.stamp(l)); this._fg.removeLayer(l); });
@@ -474,7 +480,7 @@ const EditorMapa = {
     const f = window.CadastroMapa && CadastroMapa._ficha; if (!f || !f.geometria) return this._status('Abra a ficha de um lote do cadastro primeiro.', true);
     const nome = 'Lote ' + (f.cod_lote || 's/ código') + (f.quadra ? ', Quadra ' + f.quadra.nome : '');
     const g = f.geometria, partes = g.type === 'MultiPolygon' && g.coordinates.length === 1 ? { type: 'Polygon', coordinates: g.coordinates[0] } : g;
-    this._incluir([{ type: 'Feature', properties: { nome, inscricao: f.inscricao || '', cod_lote: f.cod_lote || '' }, geometry: partes }], true);
+    this._incluir([{ type: 'Feature', properties: { nome, inscricao: f.inscricao || '', cod_lote: f.cod_lote || '', cad_id: f.id }, geometry: partes }], true);
     this._status(nome + ' copiado para o desenho (o cadastro não é alterado).');
   },
   trazerImportada() {
@@ -493,6 +499,59 @@ const EditorMapa = {
     const f = sel[0].toGeoJSON(10);
     const nome = (sel[0].feature && sel[0].feature.properties && sel[0].feature.properties.nome) || 'Polígono desenhado';
     CadastroMapa.abrirMemorial({ geometria: f.geometry, nome });
+  },
+
+  /* ── gravar no cadastro (perfil admin; fica no histórico, com motivo) ── */
+  _origens(layers) {                // ids dos lotes do cadastro de onde vieram as feições
+    const s = new Set();
+    layers.forEach(l => { const p = (l.feature && l.feature.properties) || {}; if (p.cad_id) s.add(+p.cad_id); (p.cad_origem || []).forEach(i => s.add(+i)); });
+    return [...s].filter(n => n > 0);
+  },
+  _htmlGravar(sel, um) {
+    if (!(window.CadastroMapa && CadastroMapa._logado())) return '';
+    const V = (i, pad) => this.esc(this._vals && i in this._vals ? this._vals[i] : pad), cam = (this._vals && this._vals['edg-cam']) || 'lotes';
+    const p1 = um && um.feature && um.feature.properties || {};
+    const atualiza = !!(um && p1.cad_id && cam === 'lotes'), origem = atualiza ? [] : this._origens(sel);
+    const op = (v, t) => '<option value="' + v + '"' + (cam === v ? ' selected' : '') + '>' + t + '</option>';
+    return '<h4>Gravar no cadastro (administrador)</h4><div class="edm-caixa">' +
+      '<div class="edm-linha"><label>Camada <select id="edg-cam" onchange="EditorMapa._desenhar()">' + op('lotes', 'Lotes') + op('quadras', 'Quadras') + op('logradouros', 'Eixos de logradouro') + '</select></label></div>' +
+      (cam === 'lotes' && um ? '<div class="edm-linha"><label>Inscrição <input type="text" id="edg-insc" style="width:120px" maxlength="40" value="' + V('edg-insc', p1.inscricao || '') + '"></label>' +
+        '<label>Lote <input type="text" id="edg-cod" style="width:60px" maxlength="40" value="' + V('edg-cod', p1.cod_lote || '') + '"></label></div>' : '') +
+      '<div class="edm-linha"><label>Motivo <input type="text" id="edg-mot" style="width:230px" maxlength="300" placeholder="obrigatório" value="' + V('edg-mot', '') + '"></label></div>' +
+      (origem.length ? '<div class="edm-linha"><label><input type="checkbox" id="edg-sub" checked> retirar do cadastro ' + (origem.length === 1 ? 'o lote de origem' : 'os ' + origem.length + ' lotes de origem') + ' (id ' + origem.join(', ') + ')</label></div>' : '') +
+      '<div class="edm-nota">' + (atualiza ? 'A seleção é o lote id ' + p1.cad_id + ' do cadastro: a gravação <b>atualiza</b> a geometria e os dados dele.' :
+        sel.length ? 'A gravação <b>inclui</b> ' + sel.length + (sel.length === 1 ? ' feição nova' : ' feições novas') + ' na camada escolhida.' : 'Selecione as feições que vão para o cadastro.') + ' Tudo fica no histórico e pode ser restaurado.</div>' +
+      '<div class="edm-linha"><button class="edm-b edm-pri" onclick="EditorMapa.gravarCadastro()"' + (sel.length ? '' : ' disabled') + '>💾 Gravar no cadastro</button></div></div>';
+  },
+  async gravarCadastro() {
+    const sel = this._selecionadas(); if (!sel.length || !window.CadastroMapa) return;
+    const v = id => String((document.getElementById(id) || {}).value || '').trim();
+    const cam = v('edg-cam') || 'lotes', motivo = v('edg-mot');
+    if (motivo.length < 5) return this._status('Informe o motivo da alteração (pelo menos 5 caracteres).', true);
+    const tipoOk = l => (cam === 'logradouros' ? this._tipo(l) === 'linha' : this._tipo(l) === 'poligono');
+    if (!sel.every(tipoOk)) return this._status(cam === 'logradouros' ? 'Para eixos de logradouro, selecione só linhas.' : 'Para lotes e quadras, selecione só polígonos.', true);
+    if (sel.length > 200) return this._status('Grave no máximo 200 feições por vez.', true);
+    const um = sel.length === 1 ? sel[0] : null, p1 = (um && um.feature && um.feature.properties) || {};
+    const props = l => { const p = Object.assign({}, (l.feature && l.feature.properties) || {}); if (um && cam === 'lotes') { p.inscricao = v('edg-insc'); p.cod_lote = v('edg-cod'); } return p; };
+    this._encerrarModo(true);
+    try {
+      if (um && p1.cad_id && cam === 'lotes') {
+        if (!window.confirm('Atualizar no cadastro o lote id ' + p1.cad_id + ' com a geometria e os dados do desenho?')) return;
+        await CadastroMapa._enviar('PUT', '/feicao/lotes/' + p1.cad_id, { motivo, geometry: um.toGeoJSON(10).geometry, properties: { inscricao: v('edg-insc'), cod_lote: v('edg-cod') } });
+        this._status('Lote id ' + p1.cad_id + ' atualizado no cadastro.');
+      } else {
+        const sub = (document.getElementById('edg-sub') || {}).checked ? this._origens(sel) : [];
+        if (!window.confirm('Incluir ' + sel.length + (sel.length === 1 ? ' feição' : ' feições') + ' no cadastro' + (sub.length ? ' e retirar ' + sub.length + (sub.length === 1 ? ' lote de origem' : ' lotes de origem') : '') + '?')) return;
+        const r = await CadastroMapa._enviar('POST', '/feicoes', { camada: cam, motivo, substitui: sub, feicoes: sel.map(l => ({ geometry: l.toGeoJSON(10).geometry, properties: props(l) })) });
+        sel.forEach((l, i) => { l.feature = l.feature || { type: 'Feature', properties: {} }; const p = l.feature.properties = props(l); delete p.cad_origem; if (cam === 'lotes') p.cad_id = r.criadas[i]; else delete p.cad_id; });
+        this._status(r.criadas.length + (r.criadas.length === 1 ? ' feição incluída' : ' feições incluídas') + ' no cadastro' + (r.retiradas.length ? '; ' + r.retiradas.length + ' de origem retirada(s)' : '') + '.');
+      }
+      if (this._vals) delete this._vals['edg-mot'];
+      const m = document.getElementById('edg-mot'); if (m) m.value = '';
+      this._registrar(); CadastroMapa.recarregar();
+      if (CadastroMapa._resumo && !CadastroMapa._resumo.disponivel) { CadastroMapa._ibge = null; CadastroMapa.verificar(); }
+      this._desenhar();
+    } catch (e) { this._status(e.message, true); }
   },
 
   /* ── criar por coordenadas ou por azimute e distância ───────────────── */
