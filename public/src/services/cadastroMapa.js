@@ -1,0 +1,521 @@
+/**
+ * SGA — Cadastro imobiliário no mapa (fase 3).
+ *
+ * Para o município aberto, quando ele tem cadastro carregado no banco:
+ *   • camadas Quadras, Lotes e Eixos de logradouro, trazidas da API só para a área
+ *     que está na tela (os lotes aparecem a partir do zoom 16);
+ *   • busca por inscrição imobiliária, código do lote, quadra ou nome de logradouro;
+ *   • ficha do lote (clique no lote): inscrição, quadra, área, perímetro, logradouros;
+ *   • memorial descritivo do lote: vértices em UTM (SIRGAS 2000), azimutes, distâncias,
+ *     confrontantes e croqui, com opções de ponto inicial, sentido, numeração e
+ *     eliminação de colineares; imprime/salva em PDF e baixa os vértices em CSV.
+ *
+ * Os dados exigem login (API /api/cadastro). As camadas entram no painel
+ * "Camadas e estilos" (estilo, rótulos, ordem, exportação) com o prefixo "cad:".
+ */
+const CadastroMapa = {
+  _API: (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com',
+  _map: null, _ibge: null, _resumo: null, _c: {}, _sel: null, _ficha: null, _mem: null, _t: null, _relogio: null,
+
+  _defs: {
+    quadras:     { rotulo: 'Quadras',             nome: 'Quadras (cadastro)',             zmin: 14, estilo: { color: '#8d4a00', weight: 2, fillColor: '#ffb74d', fillOpacity: 0.04 } },
+    lotes:       { rotulo: 'Lotes',               nome: 'Lotes (cadastro)',               zmin: 16, estilo: { color: '#ad1457', weight: 1, fillColor: '#f48fb1', fillOpacity: 0.12 } },
+    logradouros: { rotulo: 'Eixos de logradouro', nome: 'Eixos de logradouro (cadastro)', zmin: 14, estilo: { color: '#37474f', weight: 2, dashArray: '8 6' } },
+  },
+
+  esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
+  num(v, casas) {
+    const s = Number(v).toFixed(casas == null ? 2 : casas).split('.');
+    s[0] = s[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return s.join(',');
+  },
+  gmsGeo(graus, eixo) {             // 29°14'01,4520" S
+    const a = Math.abs(graus); let g = Math.floor(a), m = Math.floor((a - g) * 60);
+    let s = ((a - g) * 60 - m) * 60;
+    if (s >= 59.99995) { s = 0; m++; } if (m >= 60) { m = 0; g++; }
+    return g + '°' + String(m).padStart(2, '0') + "'" + s.toFixed(4).replace('.', ',').padStart(7, '0') + '" ' +
+           (eixo === 'lat' ? (graus < 0 ? 'S' : 'N') : (graus < 0 ? 'W' : 'E'));
+  },
+  _cab() { return (window.Auth && Auth.headers) ? Auth.headers() : {}; },
+  _logado() { return !!(window.Auth && Auth.token && Auth.token()); },
+
+  async _get(caminho) {
+    const r = await fetch(this._API + '/api/cadastro/' + this._ibge + caminho, { headers: this._cab() });
+    if (r.status === 401) { const e = new Error('Entre com seu usuário para consultar o cadastro.'); e.status = 401; throw e; }
+    let j = null; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) { const e = new Error((j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e; }
+    return j;
+  },
+
+  /* ── início e município ─────────────────────────────────────────────── */
+  iniciar(m) {
+    if (!m || this._map === m) return;
+    this._map = m; this._c = {}; this._sel = null; this._ibge = null; this._resumo = null;
+    this._css();
+    m.on('moveend', () => { clearTimeout(this._t); this._t = setTimeout(() => this._atualizar(), 250); });
+    clearInterval(this._relogio);
+    this._relogio = setInterval(() => this.verificar(), 4000);     // o município pode ser trocado sem recarregar a página
+    this.verificar();
+  },
+
+  async verificar() {
+    const ibge = window.SGA && SGA.config && SGA.config.codIBGE;
+    const barra = document.getElementById('cad-toolbar');
+    if (!ibge || !/^\d{7}$/.test(String(ibge))) { if (barra) barra.style.display = 'none'; return; }
+    if (String(ibge) === String(this._ibge)) { if (barra && this._resumo) barra.style.display = this._resumo.disponivel ? '' : 'none'; return; }
+    this._desligarTudo();
+    this._ibge = String(ibge); this._resumo = null;
+    try {
+      const r = await fetch(this._API + '/api/cadastro/' + this._ibge + '/resumo');
+      const j = r.ok ? await r.json() : { disponivel: false };
+      if (String(ibge) !== this._ibge) return;                     // trocou de novo enquanto esperava
+      this._resumo = j;
+    } catch (e) { this._resumo = { disponivel: false }; this._ibge = null; }   // sem rede: tenta de novo na próxima volta
+    const b = document.getElementById('cad-toolbar');
+    if (b) {
+      b.style.display = this._resumo && this._resumo.disponivel ? '' : 'none';
+      const r = this._resumo || {};
+      b.title = r.disponivel ? ('Cadastro carregado: ' + this.num(r.lotes, 0) + ' lotes, ' + this.num(r.quadras, 0) + ' quadras e ' +
+                                this.num(r.logradouros, 0) + ' trechos de logradouro') : '';
+    }
+  },
+
+  _desligarTudo() {
+    const m = this._map; if (!m) return;
+    Object.keys(this._c).forEach(k => { const c = this._c[k]; if (c.ctrl) c.ctrl.abort(); if (m.hasLayer(c.camada)) m.removeLayer(c.camada); this._botao(k, false); });
+    this._c = {};
+    if (this._sel) { m.removeLayer(this._sel); this._sel = null; }
+    this.fecharFicha(); this._status('');
+    const res = document.getElementById('cad-res'); if (res) res.remove();
+  },
+
+  /* ── camadas ────────────────────────────────────────────────────────── */
+  _camada(k) {
+    if (this._c[k]) return this._c[k];
+    const def = this._defs[k], self = this;
+    const camada = L.geoJSON(null, {
+      style: () => Object.assign({}, def.estilo),
+      onEachFeature(f, l) {
+        if (k === 'lotes') l.on('click', e => { L.DomEvent.stopPropagation(e); self.abrirLote(f.properties.id); });
+        else l.bindTooltip(() => self.esc(k === 'quadras' ? 'Quadra ' + (f.properties.nome || 's/ nº') : (f.properties.nome || 'Logradouro sem denominação')), { sticky: true });
+      },
+    });
+    return (this._c[k] = { camada, ligada: false, caixa: null, ctrl: null });
+  },
+  /** usado pelo painel "Camadas e estilos" */
+  camadasParaPainel() {
+    if (!this._map || !this._resumo || !this._resumo.disponivel) return [];
+    return Object.keys(this._defs).map(k => ({ chave: k, nome: this._defs[k].nome, camada: this._camada(k).camada }));
+  },
+  _botao(k, on) { const b = document.getElementById('cad-' + k); if (b) b.className = on ? 'layer-btn on-blue' : 'layer-btn'; },
+  _status(t, alerta) {
+    const s = document.getElementById('cad-status'); if (!s) return;
+    s.textContent = t || ''; s.style.color = alerta ? '#b23b00' : '';
+  },
+
+  toggle(k, forcar) {
+    const m = this._map; if (!m || !this._defs[k]) return;
+    if (!this._resumo || !this._resumo.disponivel) return;
+    const c = this._camada(k);
+    const ligar = forcar == null ? !c.ligada : !!forcar;
+    if (ligar && !this._logado()) { this._status('Entre com seu usuário para ver o cadastro.', true); return; }
+    c.ligada = ligar;
+    if (ligar) { if (!m.hasLayer(c.camada)) c.camada.addTo(m); }
+    else { if (c.ctrl) c.ctrl.abort(); m.removeLayer(c.camada); c.camada.clearLayers(); c.caixa = null; }
+    this._botao(k, ligar);
+    this._atualizar();
+  },
+
+  _atualizar() {
+    const m = this._map; if (!m || !this._resumo || !this._resumo.disponivel) return;
+    const z = m.getZoom(), falta = [];
+    Object.keys(this._c).forEach(k => {
+      const c = this._c[k], def = this._defs[k];
+      if (!c.ligada) return;
+      if (z < def.zmin) {
+        if (c.caixa) { c.camada.clearLayers(); c.caixa = null; }
+        falta.push(def.rotulo.toLowerCase() + ' a partir do zoom ' + def.zmin);
+        return;
+      }
+      this._carregar(k);
+    });
+    this._msgZoom = falta.length ? 'Aproxime o mapa: ' + falta.join('; ') + ' (zoom atual ' + z + ').' : '';
+    if (this._msgZoom || /^Aproxime/.test((document.getElementById('cad-status') || {}).textContent || '')) this._status(this._msgZoom);
+  },
+
+  async _carregar(k) {
+    const m = this._map, c = this._c[k], def = this._defs[k];
+    const vista = m.getBounds();
+    if (c.caixa && c.caixa.contains(vista)) return;                // a área da tela já está carregada
+    const area = vista.pad(0.25);
+    if (c.ctrl) c.ctrl.abort();
+    const ctrl = c.ctrl = new AbortController();
+    const bbox = [area.getWest(), area.getSouth(), area.getEast(), area.getNorth()].map(v => v.toFixed(6)).join(',');
+    try {
+      const r = await fetch(this._API + '/api/cadastro/' + this._ibge + '/camada/' + k + '?bbox=' + bbox, { headers: this._cab(), signal: ctrl.signal });
+      if (r.status === 401) { this._status('Sessão encerrada: entre de novo para ver o cadastro.', true); return; }
+      if (!r.ok) { this._status('Não foi possível carregar ' + def.rotulo.toLowerCase() + ' agora.', true); return; }
+      const fc = await r.json();
+      if (ctrl.signal.aborted || !c.ligada) return;
+      c.camada.clearLayers(); c.camada.addData(fc);
+      c.caixa = fc.truncado ? null : area;
+      if (window.CamadasMapa && CamadasMapa._est && CamadasMapa._est['cad:' + k]) CamadasMapa._aplicarEstilo('cad:' + k);
+      if (window.CamadasMapa && CamadasMapa._reordenar) CamadasMapa._reordenar();
+      if (this._sel) this._sel.bringToFront();
+      this._status(fc.truncado ? ('Há mais ' + def.rotulo.toLowerCase() + ' nesta área do que cabe de uma vez (' + this.num(fc.total, 0) + ' mostrados): aproxime o mapa.') : (this._msgZoom || ''), fc.truncado);
+    } catch (e) {
+      if (e.name !== 'AbortError') this._status('Não foi possível carregar ' + def.rotulo.toLowerCase() + ' agora.', true);
+    }
+  },
+
+  /* ── busca ──────────────────────────────────────────────────────────── */
+  async buscar() {
+    const campo = document.getElementById('cad-q'); if (!campo) return;
+    const q = campo.value.trim();
+    let caixa = document.getElementById('cad-res');
+    if (q.length < 2) { if (caixa) caixa.remove(); this._status('Digite pelo menos 2 caracteres para buscar.', true); return; }
+    if (!this._logado()) { this._status('Entre com seu usuário para buscar no cadastro.', true); return; }
+    if (!caixa) {
+      caixa = document.createElement('div'); caixa.id = 'cad-res'; caixa.className = 'cdt-res';
+      (document.querySelector('#p-mapa .map-wrap') || document.body).appendChild(caixa);
+    }
+    caixa.innerHTML = '<div class="cdt-nota">Buscando…</div>';
+    try {
+      const r = await this._get('/busca?q=' + encodeURIComponent(q));
+      this._status('');
+      const E = x => this.esc(x), linhas = [];
+      r.lotes.forEach(l => linhas.push('<button class="cdt-item" data-t="lote" data-id="' + l.id + '" data-lat="' + l.lat + '" data-lon="' + l.lon + '">' +
+        '<b>Lote ' + E(l.cod_lote || 's/ código') + '</b> · inscrição ' + E(l.inscricao || 'não informada') + '</button>'));
+      r.quadras.forEach(x => linhas.push('<button class="cdt-item" data-t="quadra" data-lat="' + x.lat + '" data-lon="' + x.lon + '"><b>Quadra ' + E(x.nome) + '</b>' +
+        (x.situacao ? ' · ' + E(x.situacao) : '') + '</button>'));
+      r.logradouros.forEach(x => linhas.push('<button class="cdt-item" data-t="rua" data-bbox="' + (x.bbox || []).join(',') + '"><b>' + E(x.nome) + '</b> · ' +
+        x.trechos + (x.trechos === 1 ? ' trecho' : ' trechos') + '</button>'));
+      caixa.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h4>Resultado da busca por “' + E(q) + '”</h4>' +
+        (linhas.length ? linhas.join('') : '<div class="cdt-nota">Nada encontrado no cadastro deste município.</div>');
+      caixa.querySelector('.cdt-x').onclick = () => caixa.remove();
+      caixa.querySelectorAll('.cdt-item').forEach(b => { b.onclick = () => this._irPara(b.dataset); });
+    } catch (e) { caixa.remove(); this._status(e.message, true); }
+  },
+  _irPara(d) {
+    const m = this._map;
+    if (d.t === 'lote') { this.toggle('lotes', true); m.setView([+d.lat, +d.lon], Math.max(m.getZoom(), 19)); this.abrirLote(+d.id); }
+    else if (d.t === 'quadra') { this.toggle('quadras', true); m.setView([+d.lat, +d.lon], Math.max(m.getZoom(), 18)); }
+    else if (d.t === 'rua' && d.bbox) {
+      const b = d.bbox.split(',').map(Number);
+      this.toggle('logradouros', true);
+      m.fitBounds([[b[1], b[0]], [b[3], b[2]]], { maxZoom: 18, padding: [30, 30] });
+    }
+  },
+
+  /* ── ficha do lote ──────────────────────────────────────────────────── */
+  async abrirLote(id) {
+    const m = this._map; if (!m) return;
+    let p = document.getElementById('cad-ficha');
+    if (!p) {
+      p = document.createElement('div'); p.id = 'cad-ficha'; p.className = 'cdt-painel';
+      (document.querySelector('#p-mapa .map-wrap') || document.body).appendChild(p);
+      L.DomEvent.disableClickPropagation(p); L.DomEvent.disableScrollPropagation(p);
+    }
+    p.innerHTML = '<div class="cdt-nota">Carregando a ficha do lote…</div>';
+    try {
+      const f = this._ficha = await this._get('/lote/' + id);
+      if (this._sel) m.removeLayer(this._sel);
+      this._sel = L.geoJSON(f.geometria, { style: { color: '#ffd600', weight: 4, fillColor: '#ffd600', fillOpacity: 0.18 }, interactive: false }).addTo(m);
+      const E = x => this.esc(x), N = (v, c) => this.num(v, c);
+      const linha = (rot, val) => '<tr><th>' + rot + '</th><td>' + val + '</td></tr>';
+      const extras = Object.keys(f.atributos || {}).filter(k => f.atributos[k] != null && f.atributos[k] !== '');
+      p.innerHTML =
+        '<button class="cdt-x" title="Fechar">×</button>' +
+        '<h3>Lote ' + E(f.cod_lote || 's/ código') + (f.quadra ? ' · Quadra ' + E(f.quadra.nome) : '') + '</h3>' +
+        '<table class="cdt-tab">' +
+          linha('Inscrição imobiliária', f.inscricao ? E(f.inscricao) : '<i>não informada na base</i>') +
+          linha('Quadra', f.quadra ? E(f.quadra.nome) + (f.quadra.situacao ? ' (' + E(f.quadra.situacao) + ')' : '') : '<i>não identificada</i>') +
+          linha('Área', N(f.area_m2, 2) + ' m²') +
+          linha('Perímetro', N(f.perimetro_m, 2) + ' m') +
+          linha('Logradouros', f.logradouros.length ? f.logradouros.map(r => E(r.nome) + ' <span class="cdt-cinza">(eixo a ' + N(r.distancia_m, 1) + ' m)</span>').join('<br>') : '<i>nenhum eixo a até 40 m</i>') +
+          linha('Centro (UTM ' + E(f.src.fuso) + ')', 'E ' + N(f.centro.e, 2) + ' m<br>N ' + N(f.centro.n, 2) + ' m') +
+          linha('Centro (geográfica)', this.gmsGeo(f.centro.lat, 'lat') + '<br>' + this.gmsGeo(f.centro.lon, 'lon')) +
+        '</table>' +
+        (f.partes > 1 ? '<div class="cdt-aviso">Este lote tem ' + f.partes + ' partes na base.</div>' : '') +
+        (extras.length ? '<details><summary>Outros dados do arquivo de origem (' + extras.length + ')</summary><table class="cdt-tab">' +
+          extras.map(k => linha(E(k), E(typeof f.atributos[k] === 'object' ? JSON.stringify(f.atributos[k]) : f.atributos[k]))).join('') + '</table></details>' : '') +
+        '<div class="cdt-nota">Datum ' + E(f.src.datum) + ' · área e perímetro no plano UTM (EPSG:' + f.src.epsg + ')' +
+          (f.origem ? ' · origem: ' + E(f.origem) : '') + '</div>' +
+        '<div class="cdt-acoes">' +
+          '<button class="cdt-b cdt-pri" id="cdt-mem">📐 Memorial descritivo</button>' +
+          '<button class="cdt-b" id="cdt-zoom">🔍 Aproximar</button>' +
+        '</div>';
+      p.querySelector('.cdt-x').onclick = () => this.fecharFicha();
+      p.querySelector('#cdt-zoom').onclick = () => m.fitBounds(this._sel.getBounds(), { maxZoom: 20, padding: [60, 60] });
+      p.querySelector('#cdt-mem').onclick = () => this.abrirMemorial(f.id);
+    } catch (e) { p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><div class="cdt-aviso">' + this.esc(e.message) + '</div>'; p.querySelector('.cdt-x').onclick = () => this.fecharFicha(); }
+  },
+  fecharFicha() {
+    const p = document.getElementById('cad-ficha'); if (p) p.remove();
+    if (this._sel && this._map) { this._map.removeLayer(this._sel); this._sel = null; }
+    this._ficha = null;
+  },
+
+  /* ── memorial descritivo ────────────────────────────────────────────── */
+  _opMem: { sentido: 'horario', inicio: 'norte', colineares: '1', tolerancia: '0.001', prefixo: 'P', primeiro: '1', quadro: 'medio', resp: '', registro: '' },
+
+  async abrirMemorial(id) {
+    let d = document.getElementById('cad-mem');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'cad-mem'; d.className = 'cdt-modal';
+      document.body.appendChild(d);
+    }
+    const o = this._opMem, sel = (v, a) => (String(v) === String(a) ? ' selected' : '');
+    d.innerHTML =
+      '<div class="cdt-jan"><div class="cdt-barra">' +
+        '<b>Memorial descritivo</b>' +
+        '<label>Sentido <select id="cdm-sentido"><option value="horario"' + sel(o.sentido, 'horario') + '>horário</option><option value="anti"' + sel(o.sentido, 'anti') + '>anti-horário</option></select></label>' +
+        '<label>Ponto inicial <select id="cdm-inicio"></select></label>' +
+        '<label>Numeração <input id="cdm-prefixo" type="text" maxlength="5" value="' + this.esc(o.prefixo) + '" style="width:44px" title="Prefixo dos vértices (até 4 letras e hífen)">' +
+          '<input id="cdm-primeiro" type="number" min="0" max="9999" value="' + this.esc(o.primeiro) + '" style="width:56px" title="Número do primeiro vértice"></label>' +
+        '<label title="Vértices que ficam no alinhamento entre o anterior e o seguinte"><input id="cdm-col" type="checkbox"' + (o.colineares === '1' ? ' checked' : '') + '> eliminar colineares até ' +
+          '<select id="cdm-tol"><option value="0.001"' + sel(o.tolerancia, '0.001') + '>1 mm</option><option value="0.01"' + sel(o.tolerancia, '0.01') + '>1 cm</option>' +
+          '<option value="0.02"' + sel(o.tolerancia, '0.02') + '>2 cm</option><option value="0.05"' + sel(o.tolerancia, '0.05') + '>5 cm</option><option value="0.1"' + sel(o.tolerancia, '0.1') + '>10 cm</option></select></label>' +
+        '<label>Croqui <select id="cdm-quadro"><option value="proximo"' + sel(o.quadro, 'proximo') + '>próximo</option><option value="medio"' + sel(o.quadro, 'medio') + '>médio</option><option value="amplo"' + sel(o.quadro, 'amplo') + '>amplo</option></select></label>' +
+        '<label>Responsável técnico <input id="cdm-resp" type="text" maxlength="80" value="' + this.esc(o.resp) + '" style="width:170px"></label>' +
+        '<label>Registro <input id="cdm-reg" type="text" maxlength="40" value="' + this.esc(o.registro) + '" style="width:110px" placeholder="CREA/CAU/CFT nº"></label>' +
+        '<span style="flex:1"></span>' +
+        '<button class="cdt-b cdt-pri" id="cdm-print">🖨 Imprimir / salvar em PDF</button>' +
+        '<button class="cdt-b" id="cdm-copiar">📋 Copiar a descrição</button>' +
+        '<button class="cdt-b" id="cdm-csv">⬇ Vértices (CSV)</button>' +
+        '<button class="cdt-b" id="cdm-fechar">Fechar</button>' +
+      '</div><div class="cdt-folha" id="cdm-folha"><div class="cdt-nota">Calculando…</div></div></div>';
+    const refaz = () => this._calcularMemorial(id);
+    ['cdm-sentido', 'cdm-inicio', 'cdm-col', 'cdm-tol', 'cdm-prefixo', 'cdm-primeiro'].forEach(i => { d.querySelector('#' + i).onchange = refaz; });
+    ['cdm-quadro', 'cdm-resp', 'cdm-reg'].forEach(i => { d.querySelector('#' + i).onchange = () => { this._lerOpcoes(); this._desenharMemorial(); }; });
+    d.querySelector('#cdm-fechar').onclick = () => d.remove();
+    d.querySelector('#cdm-print').onclick = () => this.imprimirMemorial();
+    d.querySelector('#cdm-copiar').onclick = () => this._copiar();
+    d.querySelector('#cdm-csv').onclick = () => this._csv();
+    this._opcoesInicio(0);
+    await this._calcularMemorial(id);
+  },
+  _opcoesInicio(n) {
+    const s = document.getElementById('cdm-inicio'); if (!s) return;
+    const o = this._opMem;
+    let h = [['norte', 'vértice mais ao norte'], ['sul', 'mais ao sul'], ['leste', 'mais a leste'], ['oeste', 'mais a oeste']]
+      .map(x => '<option value="' + x[0] + '"' + (o.inicio === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('');
+    for (let k = 2; k <= n; k++) h += '<option value="' + k + '"' + (o.inicio === String(k) ? ' selected' : '') + '>' + k + 'º vértice a partir do norte</option>';
+    s.innerHTML = h;
+    if (!s.value) { s.value = 'norte'; o.inicio = 'norte'; }
+  },
+  _lerOpcoes() {
+    const v = i => { const e = document.getElementById(i); return e ? e.value : ''; }, o = this._opMem;
+    o.sentido = v('cdm-sentido') || 'horario'; o.inicio = v('cdm-inicio') || 'norte';
+    o.colineares = document.getElementById('cdm-col') && document.getElementById('cdm-col').checked ? '1' : '0';
+    o.tolerancia = v('cdm-tol') || '0.001';
+    o.prefixo = /^[A-Za-z]{0,4}-?$/.test(v('cdm-prefixo')) ? v('cdm-prefixo') : 'P';
+    o.primeiro = /^\d{1,4}$/.test(v('cdm-primeiro')) ? v('cdm-primeiro') : '1';
+    o.quadro = v('cdm-quadro') || 'medio'; o.resp = v('cdm-resp').trim(); o.registro = v('cdm-reg').trim();
+    return o;
+  },
+  async _calcularMemorial(id) {
+    const o = this._lerOpcoes(), folha = document.getElementById('cdm-folha'); if (!folha) return;
+    folha.innerHTML = '<div class="cdt-nota">Calculando…</div>';
+    try {
+      const qs = 'sentido=' + o.sentido + '&inicio=' + encodeURIComponent(o.inicio) + '&colineares=' + o.colineares + '&tolerancia=' + o.tolerancia +
+                 '&prefixo=' + encodeURIComponent(o.prefixo) + '&primeiro=' + o.primeiro;
+      this._mem = await this._get('/lote/' + id + '/memorial?' + qs);
+      const nNorte = this._mem.vertices.length;
+      this._opcoesInicio(nNorte);
+      this._desenharMemorial();
+    } catch (e) { this._mem = null; folha.innerHTML = '<div class="cdt-aviso">' + this.esc(e.message) + '</div>'; }
+  },
+
+  /* documento do memorial (HTML usado na tela e na impressão) */
+  _documento() {
+    const d = this._mem, o = this._opMem, E = x => this.esc(x), N = (v, c) => this.num(v, c);
+    const mun = d.municipio && d.municipio.nome ? d.municipio.nome + (d.municipio.uf ? '/' + d.municipio.uf : '') : 'código IBGE ' + d.municipio.cod_ibge;
+    const imovel = 'Lote ' + (d.lote.cod_lote || 'sem código') + (d.lote.quadra ? ', Quadra ' + d.lote.quadra.nome : '');
+    const mc = Math.abs(d.src.meridianoCentral) + '° ' + (d.src.meridianoCentral < 0 ? 'W' : 'E');
+    const quando = new Date(d.geradoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    let tab = '';
+    d.vertices.forEach((v, i) => {
+      const l = d.lados[i];
+      tab += '<tr><td>' + E(v.nome) + '</td><td class="n">' + N(v.e, 3) + '</td><td class="n">' + N(v.n, 3) + '</td>' +
+        '<td class="g">' + this.gmsGeo(v.lat, 'lat') + '</td><td class="g">' + this.gmsGeo(v.lon, 'lon') + '</td>' +
+        '<td class="g">' + E(l.de) + '–' + E(l.para) + '</td><td class="g">' + E(l.azimuteTxt) + '</td><td class="g">' + E(l.rumo) + '</td><td class="n">' + N(l.distancia, 2) + '</td>' +
+        '<td>' + E(l.confrontanteTxt.charAt(0).toUpperCase() + l.confrontanteTxt.slice(1)) + '</td></tr>';
+    });
+    return '<div class="doc">' +
+      '<h1>MEMORIAL DESCRITIVO</h1>' +
+      '<table class="id">' +
+        '<tr><th>Imóvel</th><td>' + E(imovel) + '</td><th>Município</th><td>' + E(mun) + '</td></tr>' +
+        '<tr><th>Inscrição imobiliária</th><td>' + (d.lote.inscricao ? E(d.lote.inscricao) : 'não informada na base') + '</td><th>Sistema de referência</th><td>SIRGAS 2000 · UTM fuso ' + E(d.src.fuso) + ' · MC ' + mc + ' (EPSG:' + d.src.epsg + ')</td></tr>' +
+        '<tr><th>Área</th><td>' + N(d.area_m2, 2) + ' m²</td><th>Perímetro</th><td>' + N(d.perimetro_m, 2) + ' m</td></tr>' +
+      '</table>' +
+      '<h2>Descrição do perímetro</h2><p class="txt">' + E(d.texto) + '</p>' +
+      '<h2>Vértices, lados e confrontantes</h2>' +
+      '<table class="v"><thead><tr><th>Vértice</th><th>E (m)</th><th>N (m)</th><th>Latitude</th><th>Longitude</th><th>Lado</th><th>Azimute</th><th>Rumo</th><th>Distância (m)</th><th>Confrontante</th></tr></thead><tbody>' + tab + '</tbody></table>' +
+      '<h2>Croqui de localização</h2><div class="croqui">' + this._croqui(d, o.quadro) + '</div>' +
+      '<h2>Observações</h2><ul class="obs">' + d.avisos.map(a => '<li>' + E(a) + '</li>').join('') +
+        '<li>Azimutes, distâncias, área e perímetro calculados no plano de projeção UTM; o norte do croqui é o da quadrícula.</li></ul>' +
+      '<div class="ass"><div>______________________________________<br>' + (o.resp ? E(o.resp) : 'Responsável técnico') + '<br>' + (o.registro ? E(o.registro) : 'Registro profissional nº ____________') + '</div></div>' +
+      '<div class="rod">Gerado pelo SGA em ' + E(quando) + ' a partir da base cadastral carregada no sistema.</div>' +
+    '</div>';
+  },
+  _cssDoc() {
+    return '.doc{font:12px/1.5 "Segoe UI",Arial,sans-serif;color:#111}' +
+      '.doc h1{font-size:17px;text-align:center;margin:0 0 12px;letter-spacing:.5px}.doc h2{font-size:12.5px;margin:14px 0 5px;border-bottom:1px solid #999;padding-bottom:2px}' +
+      '.doc table{border-collapse:collapse;width:100%}.doc th,.doc td{border:1px solid #888;padding:3px 6px;text-align:left;vertical-align:top}' +
+      '.doc table.id th{background:#eee;width:16%;white-space:nowrap}.doc table.v{font-size:10px}.doc table.v th{background:#eee}.doc td.n,.doc td.g{white-space:nowrap}.doc td.n{text-align:right}.doc table.v th,.doc table.v td{padding:3px 4px}' +
+      '.doc .txt{text-align:justify;margin:0}.doc .croqui{text-align:center}.doc .croqui svg{max-width:100%;height:auto;border:1px solid #888}' +
+      '.doc .obs{margin:4px 0 0 18px;padding:0;font-size:11px}.doc .ass{margin-top:44px;text-align:center}.doc .rod{margin-top:14px;font-size:9.5px;color:#555;text-align:right}' +
+      '.doc tr,.doc .croqui,.doc .ass{page-break-inside:avoid}';
+  },
+  _desenharMemorial() {
+    const folha = document.getElementById('cdm-folha'); if (!folha || !this._mem) return;
+    folha.innerHTML = '<style>' + this._cssDoc() + '</style>' + this._documento();
+  },
+
+  /* croqui em SVG, no plano UTM (norte da quadrícula para cima) */
+  _croqui(d, quadro) {
+    const E = x => this.esc(x);
+    const pts = d.vertices.map(v => [v.e, v.n]);
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const fator = quadro === 'proximo' ? 0.30 : quadro === 'amplo' ? 2.2 : 0.9;
+    const folga = Math.max(8, Math.max(x1 - x0, y1 - y0) * fator);
+    x0 -= folga; x1 += folga; y0 -= folga; y1 += folga;
+    const W = 720, H = 500;
+    const esc = Math.min(W / (x1 - x0), H / (y1 - y0));
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const X = e => (W / 2 + (e - cx) * esc), Y = n => (H / 2 - (n - cy) * esc);
+    const P = p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1);
+    const dentro = (x, y, m) => x > m && x < W - m && y > m && y < H - m;
+    const centro = an => { let sx = 0, sy = 0; an.forEach(p => { sx += p[0]; sy += p[1]; }); return [sx / an.length, sy / an.length]; };
+    const aneis = g => (g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []).map(p => p[0]).filter(Boolean);
+    const linhas = g => (g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []);
+    let s = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" font-family="Arial, sans-serif">' +
+      '<defs><clipPath id="cdq"><rect x="0" y="0" width="' + W + '" height="' + H + '"/></clipPath></defs><rect width="' + W + '" height="' + H + '" fill="#fff"/><g clip-path="url(#cdq)">';
+    // lotes vizinhos
+    (d.croqui.vizinhos || []).forEach(v => aneis(v.geom).forEach(an => {
+      s += '<polygon points="' + an.map(P).join(' ') + '" fill="' + (v.confronta ? '#f3f3f3' : '#fafafa') + '" stroke="#9a9a9a" stroke-width="0.8"/>';
+      const c = centro(an), tx = X(c[0]), ty = Y(c[1]);
+      if (v.curto && dentro(tx, ty, 14)) s += '<text x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" font-size="9.5" fill="#666" text-anchor="middle" dominant-baseline="middle">' + E(v.curto) + '</text>';
+    }));
+    // eixos de logradouro, com o nome uma vez por logradouro
+    const nomeados = new Set();
+    (d.croqui.eixos || []).forEach(e => linhas(e.geom).forEach(l => {
+      s += '<polyline points="' + l.map(P).join(' ') + '" fill="none" stroke="#777" stroke-width="1" stroke-dasharray="7 5"/>';
+      if (!e.nome || nomeados.has(e.nome)) return;
+      for (let i = 0; i < l.length - 1; i++) {
+        const a = l[i], b = l[i + 1], mx = X((a[0] + b[0]) / 2), my = Y((a[1] + b[1]) / 2);
+        const comp = Math.hypot(X(b[0]) - X(a[0]), Y(b[1]) - Y(a[1]));
+        if (!dentro(mx, my, 40) || comp < e.nome.length * 5.2) continue;
+        let ang = Math.atan2(Y(b[1]) - Y(a[1]), X(b[0]) - X(a[0])) * 180 / Math.PI;
+        if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+        s += '<text transform="translate(' + mx.toFixed(1) + ',' + my.toFixed(1) + ') rotate(' + ang.toFixed(1) + ')" y="-4" font-size="10" fill="#333" text-anchor="middle">' + E(e.nome) + '</text>';
+        nomeados.add(e.nome); break;
+      }
+    }));
+    // o lote
+    s += '<polygon points="' + pts.map(P).join(' ') + '" fill="#ffe9a8" fill-opacity="0.75" stroke="#111" stroke-width="2"/>';
+    const c0 = centro(pts);
+    d.lados.forEach((l, i) => {
+      const a = pts[i], b = pts[(i + 1) % pts.length], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      if (Math.hypot(X(b[0]) - X(a[0]), Y(b[1]) - Y(a[1])) < 34) return;          // lado curto demais no desenho: a medida fica só na tabela
+      let ang = Math.atan2(Y(b[1]) - Y(a[1]), X(b[0]) - X(a[0])) * 180 / Math.PI;
+      if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+      const vx = c0[0] - mx, vy = c0[1] - my, vn = Math.hypot(vx, vy) || 1;      // puxa a medida para dentro do lote
+      const tx = X(mx) + (vx / vn) * 9, ty = Y(my) - (vy / vn) * 9;
+      s += '<text transform="translate(' + tx.toFixed(1) + ',' + ty.toFixed(1) + ') rotate(' + ang.toFixed(1) + ')" font-size="9.5" fill="#111" text-anchor="middle" dominant-baseline="middle">' + this.num(l.distancia, 2) + '</text>';
+    });
+    d.vertices.forEach((v, i) => {
+      const p = pts[i], vx = p[0] - c0[0], vy = p[1] - c0[1], vn = Math.hypot(vx, vy) || 1;
+      const px = X(p[0]), py = Y(p[1]);
+      s += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="2.8" fill="#111"/>' +
+           '<text x="' + (px + (vx / vn) * 13).toFixed(1) + '" y="' + (py - (vy / vn) * 13).toFixed(1) + '" font-size="10.5" font-weight="bold" fill="#000" text-anchor="middle" dominant-baseline="middle" ' +
+           'stroke="#fff" stroke-width="2.5" paint-order="stroke">' + E(v.nome) + '</text>';
+    });
+    s += '</g>';
+    // norte da quadrícula e escala gráfica
+    s += '<g transform="translate(' + (W - 36) + ',44)"><polygon points="0,-26 8,6 0,0 -8,6" fill="#111"/><text y="20" font-size="10" text-anchor="middle" fill="#111">NQ</text></g>';
+    const alvo = 110 / esc, passos = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+    const barra = passos.reduce((m, p) => (Math.abs(p - alvo) < Math.abs(m - alvo) ? p : m), passos[0]), bw = barra * esc;
+    s += '<g transform="translate(16,' + (H - 18) + ')"><rect x="-6" y="-20" width="' + (bw + 60).toFixed(0) + '" height="30" fill="#fff" fill-opacity="0.85"/>' +
+         '<rect x="0" y="-6" width="' + (bw / 2).toFixed(1) + '" height="5" fill="#111"/><rect x="' + (bw / 2).toFixed(1) + '" y="-6" width="' + (bw / 2).toFixed(1) + '" height="5" fill="#fff" stroke="#111" stroke-width="0.8"/>' +
+         '<rect x="0" y="-6" width="' + bw.toFixed(1) + '" height="5" fill="none" stroke="#111" stroke-width="0.8"/>' +
+         '<text x="0" y="-10" font-size="9.5" fill="#111">0</text><text x="' + bw.toFixed(1) + '" y="-10" font-size="9.5" fill="#111" text-anchor="middle">' + barra + ' m</text></g>';
+    return s + '</svg>';
+  },
+
+  imprimirMemorial() {
+    if (!this._mem) return;
+    const antigo = document.getElementById('cad-print'); if (antigo) antigo.remove();
+    const f = document.createElement('iframe'); f.id = 'cad-print';
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    document.body.appendChild(f);
+    const titulo = 'Memorial descritivo - lote ' + (this._mem.lote.cod_lote || this._mem.lote.id) + (this._mem.lote.quadra ? ' - quadra ' + this._mem.lote.quadra.nome : '');
+    const doc = f.contentWindow.document;
+    doc.open();
+    doc.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + this.esc(titulo) + '</title><style>@page{size:A4;margin:16mm 14mm}body{margin:0}' +
+      this._cssDoc() + '</style></head><body>' + this._documento() + '</body></html>');
+    doc.close();
+    setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { window.print(); } }, 250);
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'memorial lote ' + this._mem.lote.id);
+  },
+  async _copiar() {
+    if (!this._mem) return;
+    const b = document.getElementById('cdm-copiar');
+    try { await navigator.clipboard.writeText(this._mem.texto); if (b) { b.textContent = '✓ Copiado'; setTimeout(() => { b.textContent = '📋 Copiar a descrição'; }, 1800); } }
+    catch (e) { window.prompt('Copie a descrição:', this._mem.texto); }
+  },
+  _csv() {
+    const d = this._mem; if (!d) return;
+    const br = (v, c) => Number(v).toFixed(c).replace('.', ',');
+    const cel = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const linhas = [['vertice', 'e_m', 'n_m', 'latitude', 'longitude', 'lado', 'azimute', 'rumo', 'distancia_m', 'confrontante'].join(';')];
+    d.vertices.forEach((v, i) => {
+      const l = d.lados[i];
+      linhas.push([cel(v.nome), br(v.e, 3), br(v.n, 3), br(v.lat, 8), br(v.lon, 8), cel(l.de + '-' + l.para), cel(l.azimuteTxt), cel(l.rumo), br(l.distancia, 2), cel(l.confrontanteTxt)].join(';'));
+    });
+    const blob = new Blob(['\ufeff' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'memorial_lote_' + (d.lote.inscricao || d.lote.id) + '_vertices.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'vértices lote ' + d.lote.id);
+  },
+
+  _css() {
+    if (document.getElementById('cdt-css')) return;
+    const st = document.createElement('style');
+    st.id = 'cdt-css';
+    st.textContent = `
+      .cdt-painel,.cdt-res{position:absolute;right:10px;top:10px;width:316px;max-height:calc(100% - 50px);overflow:auto;z-index:1100;
+        background:#fff;color:#222;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.35);font:12px/1.45 var(--font,system-ui);padding:9px 11px}
+      .cdt-res{right:auto;left:54px;width:340px}
+      .cdt-painel h3{margin:0 18px 6px 0;font-size:14px;color:#111}
+      .cdt-res h4{margin:0 18px 6px 0;font-size:11px;text-transform:uppercase;color:#555;letter-spacing:.3px}
+      .cdt-x{position:absolute;right:6px;top:4px;border:0;background:none;font-size:17px;cursor:pointer;color:#555}
+      .cdt-tab{border-collapse:collapse;width:100%}
+      .cdt-tab th{text-align:left;font-weight:600;color:#555;padding:3px 8px 3px 0;vertical-align:top;white-space:nowrap}
+      .cdt-tab td{padding:3px 0;color:#111;word-break:break-word}
+      .cdt-cinza{color:#777}
+      .cdt-nota{color:#666;font-size:10.5px;margin:6px 0 2px}
+      .cdt-aviso{background:#fff4e0;border:1px solid #f0c36d;color:#6b4300;border-radius:4px;padding:5px 7px;margin:6px 0}
+      .cdt-painel details{margin:6px 0}.cdt-painel summary{cursor:pointer;color:#234}
+      .cdt-acoes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+      .cdt-b{border:1px solid #bbb;background:#f6f6f6;color:#222;border-radius:4px;cursor:pointer;padding:4px 9px;font-size:12px}
+      .cdt-b:hover{background:#e9f2ec}.cdt-b.cdt-pri{background:#1f6f43;border-color:#1f6f43;color:#fff}.cdt-b.cdt-pri:hover{background:#185836}
+      .cdt-item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #eee;background:none;color:#222;padding:5px 2px;cursor:pointer;font-size:12px}
+      .cdt-item:hover{background:#eef6f1}
+      .cdt-modal{position:fixed;inset:0;z-index:5000;background:rgba(20,28,24,.55);display:flex;align-items:stretch;justify-content:center;padding:14px}
+      .cdt-jan{background:#e9ecea;border-radius:8px;display:flex;flex-direction:column;width:min(1180px,100%);overflow:hidden;box-shadow:0 6px 30px rgba(0,0,0,.5)}
+      .cdt-barra{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;background:#fff;color:#222;padding:8px 12px;border-bottom:1px solid #ccd;font:12px var(--font,system-ui)}
+      .cdt-barra label{display:flex;align-items:center;gap:4px;color:#333}
+      .cdt-barra input[type=text],.cdt-barra input[type=number],.cdt-barra select{background:#fff!important;color:#222!important;border:1px solid #bbb!important;border-radius:3px;padding:2px 4px;font-size:12px}
+      .cdt-folha{flex:1;overflow:auto;background:#fff;color:#111;margin:12px auto;padding:26px 30px;width:min(900px,calc(100% - 24px));box-shadow:0 1px 6px rgba(0,0,0,.25)}
+      #cad-toolbar input[type=search]{background:#fff;color:#222;border:1px solid #bbb;border-radius:4px;padding:3px 7px;font-size:12px;width:230px}
+    `;
+    document.head.appendChild(st);
+  },
+};
+window.CadastroMapa = CadastroMapa;
