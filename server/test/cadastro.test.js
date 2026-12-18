@@ -251,3 +251,25 @@ test('edição do cadastro: só admin, motivo obrigatório e nada gravado sem a 
   assert.strictEqual((await chamar('GET', B + '/historico')).status, 401, 'histórico exige login');
   semHistorico = false;
 });
+
+test('consulta de lotes: login, pelo menos um critério e entorno conferido antes de ir ao banco', async () => {
+  const U = B + '/consulta/lotes', pt = { type: 'Point', coordinates: [-51.345, -29.2125] };
+  assert.strictEqual((await chamar('POST', U, { corpo: { quadra: '223' } })).status, 401);
+  consultas.length = 0;
+  const ruins = [
+    {},                                                                     // nenhum critério
+    { entorno: { geometry: pt } },                                           // ponto sem raio
+    { entorno: { geometry: pt, raio: 6000 } },                               // raio acima do máximo
+    { entorno: { geometry: { type: 'Point', coordinates: [200, 0] }, raio: 50 } },
+    { entorno: { geometry: { type: 'GeometryCollection', geometries: [] }, raio: 50 } },
+    { quadra: '223', areaMin: -1 },
+    { logradouro: 'Rua X', alcance: 900 },
+  ];
+  for (const corpo of ruins) assert.strictEqual((await chamar('POST', U, { token: 'tok-comum', corpo })).status, 400, JSON.stringify(corpo));
+  assert.strictEqual(consultas.length, 0, 'nada foi ao banco');
+  const r = await chamar('POST', U, { token: 'tok-comum', corpo: { entorno: { geometry: pt, raio: 50 }, quadra: "22'3", areaMin: '100,5' } });
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.corpo.total, 0); assert.strictEqual(r.corpo.src.epsg, 31982);
+  const q = consultas[consultas.length - 1];
+  assert.ok(!/22'3/.test(q.sql), 'valores do usuário vão como parâmetro, não no texto da consulta');
+  assert.ok(q.params.includes("22'3") && q.params.includes(100.5) && q.params.includes(50));
+});

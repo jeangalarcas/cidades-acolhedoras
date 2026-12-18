@@ -632,6 +632,95 @@ router.post('/:ibge/historico/:hid/restaurar', exigirAdmin, async (req, res) => 
   } catch (e) { falhaEdicao(res, e); }
 });
 
+/* ── consulta de lotes: por entorno (buffer) e por filtros — base da seleção no mapa e dos relatórios ─────────
+ * POST /:ibge/consulta/lotes   (com login)
+ * Corpo: { entorno: { geometry: <GeoJSON em graus: Point, LineString, Polygon ou MultiPolygon>, raio: <m, 0 a 5000> },
+ *          quadra, logradouro, alcance (m do eixo, padrão 25), areaMin, areaMax (m²), inscricao (início),
+ *          geometria: true para devolver o contorno, limite (padrão 2000, máx. 5000) }
+ * Pelo menos um critério é obrigatório. Medidas (área, perímetro, distância) no plano UTM do fuso do município. */
+const TIPOS_ENTORNO = new Set(['Point', 'LineString', 'Polygon', 'MultiPolygon']);
+const _epsgMun = new Map();
+function posicoes(c, out, nivel) {          // junta as posições [lon, lat] de qualquer geometria; falha → null
+  if (!Array.isArray(c) || nivel > 4) return null;
+  if (typeof c[0] === 'number') { if (c.length < 2 || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) return null; out.push(c); return out; }
+  for (const x of c) if (!posicoes(x, out, nivel + 1)) return null;
+  return out;
+}
+async function epsgDoMunicipio(ibge) {
+  if (_epsgMun.has(ibge)) return _epsgMun.get(ibge);
+  const r = await db.query(
+    `SELECT extensions.ST_X(c) AS lon, extensions.ST_Y(c) AS lat
+       FROM (SELECT extensions.ST_Centroid(extensions.ST_Extent(geom)) AS c FROM cad_quadras WHERE cod_ibge = $1) t`, [ibge]);
+  const u = r.rows[0] && r.rows[0].lon != null ? M.fusoUTM(Number(r.rows[0].lon), Number(r.rows[0].lat)) : null;
+  if (u) _epsgMun.set(ibge, u);
+  return u;
+}
+router.post('/:ibge/consulta/lotes', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const c = req.body || {}, num = v => (v == null || v === '' ? null : Number(String(v).replace(',', '.')));
+  const quadra = String(c.quadra || '').trim().slice(0, 80), rua = String(c.logradouro || '').trim().slice(0, 120), insc = String(c.inscricao || '').replace(/\D/g, '').slice(0, 40);
+  const areaMin = num(c.areaMin), areaMax = num(c.areaMax), alcance = num(c.alcance) == null ? 25 : num(c.alcance);
+  const limite = Math.min(5000, Math.max(1, parseInt(c.limite, 10) || 2000));
+  let ent = null;
+  if (c.entorno != null) {
+    const g = c.entorno.geometry, raio = num(c.entorno.raio) == null ? 0 : num(c.entorno.raio);
+    const pts = g && TIPOS_ENTORNO.has(g.type) ? posicoes(g.coordinates, [], 0) : null;
+    if (!pts || !pts.length || pts.length > 5000 || pts.some(p => p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90))
+      return res.status(400).json({ erro: 'entorno inválido: informe um ponto, linha ou polígono em graus' });
+    if (!Number.isFinite(raio) || raio < 0 || raio > 5000) return res.status(400).json({ erro: 'raio do entorno deve ficar entre 0 e 5.000 m' });
+    if (g.type !== 'Polygon' && g.type !== 'MultiPolygon' && !(raio > 0)) return res.status(400).json({ erro: 'para ponto ou linha, informe o raio do entorno (m)' });
+    // "Encostar" tem tolerância de 1 cm: a geometria chega arredondada (9 casas) e, com raio zero exato, vizinhos de divisa comum ficavam de fora
+    ent = { g: JSON.stringify({ type: g.type, coordinates: g.coordinates }), raio: Math.max(raio, 0.01), lon: pts[0][0], lat: pts[0][1] };
+  }
+  if ([areaMin, areaMax].some(v => v != null && (!Number.isFinite(v) || v < 0))) return res.status(400).json({ erro: 'área mínima e máxima devem ser números em m²' });
+  if (!Number.isFinite(alcance) || alcance < 0 || alcance > 200) return res.status(400).json({ erro: 'alcance do logradouro deve ficar entre 0 e 200 m' });
+  if (!ent && !quadra && !rua && !insc && areaMin == null && areaMax == null)
+    return res.status(400).json({ erro: 'informe um entorno ou pelo menos um filtro (quadra, logradouro, inscrição ou área)' });
+  try {
+    const utm = ent ? M.fusoUTM(ent.lon, ent.lat) : await epsgDoMunicipio(ibge);
+    if (!utm) return res.status(422).json({ erro: 'área fora dos fusos UTM atendidos (SIRGAS 2000, hemisfério sul) ou município sem cadastro' });
+    const p = [ibge, utm.epsg], cond = [], n = v => { p.push(v); return '$' + p.length; };
+    let dist = 'NULL::float8';
+    if (ent) {
+      const gj = n(ent.g), r = n(ent.raio), graus = n(ent.raio / 80000 + 0.00002);     // margem em graus só para o índice; a medida é no plano
+      const alvo = `extensions.ST_SetSRID(extensions.ST_GeomFromGeoJSON(${gj}), 4674)`;
+      cond.push(`l.geom OPERATOR(extensions.&&) extensions.ST_Expand(${alvo}, ${graus}::float8)`);
+      cond.push(`extensions.ST_DWithin(u.g, extensions.ST_Transform(${alvo}, $2::int), ${r}::float8)`);
+      dist = `extensions.ST_Distance(u.g, extensions.ST_Transform(${alvo}, $2::int))`;
+    }
+    if (quadra) cond.push(`EXISTS (SELECT 1 FROM cad_quadras q WHERE q.cod_ibge = $1 AND lower(q.nome) = lower(${n(quadra)}) AND extensions.ST_Intersects(q.geom, pt.p))`);
+    if (rua) {
+      const nome = n(rua), al = n(alcance);
+      cond.push(`EXISTS (SELECT 1 FROM cad_logradouros e WHERE e.cod_ibge = $1 AND e.nome IS NOT NULL
+                   AND ${SEM_ACENTO.replace('%s', 'e.nome')} = ${SEM_ACENTO.replace('%s', nome)}
+                   AND e.geom OPERATOR(extensions.&&) extensions.ST_Expand(l.geom, 0.003)
+                   AND extensions.ST_DWithin(extensions.ST_Transform(e.geom, $2::int), u.g, ${al}::float8))`);
+    }
+    if (insc) cond.push(`l.inscricao LIKE ${n(insc + '%')}`);
+    if (areaMin != null) cond.push(`extensions.ST_Area(u.g) >= ${n(areaMin)}::float8`);
+    if (areaMax != null) cond.push(`extensions.ST_Area(u.g) <= ${n(areaMax)}::float8`);
+    const geo = c.geometria ? ', extensions.ST_AsGeoJSON(l.geom, 9)::json AS geometria' : '';
+    const { rows } = await db.query(
+      `SELECT l.id, l.inscricao, l.cod_lote, extensions.ST_Area(u.g) AS area, extensions.ST_Perimeter(u.g) AS perimetro,
+              extensions.ST_X(pt.p) AS lon, extensions.ST_Y(pt.p) AS lat, ${dist} AS dist,
+              (SELECT q.nome FROM cad_quadras q WHERE q.cod_ibge = $1 AND extensions.ST_Intersects(q.geom, pt.p) ORDER BY q.id LIMIT 1) AS quadra${geo}
+         FROM cad_lotes l
+        CROSS JOIN LATERAL (SELECT extensions.ST_Transform(l.geom, $2::int) AS g) u
+        CROSS JOIN LATERAL (SELECT extensions.ST_PointOnSurface(l.geom) AS p) pt
+        WHERE l.cod_ibge = $1 AND ${cond.join(' AND ')}
+        ORDER BY ${ent ? 'dist, ' : ''}quadra NULLS LAST, l.cod_lote NULLS LAST, l.id
+        LIMIT ${n(limite + 1)}`, p);
+    const truncado = rows.length > limite, itens = (truncado ? rows.slice(0, limite) : rows).map(r => Object.assign({
+      id: Number(r.id), inscricao: r.inscricao, cod_lote: r.cod_lote, quadra: r.quadra, area_m2: Number(r.area), perimetro_m: Number(r.perimetro),
+      lon: Number(r.lon), lat: Number(r.lat) }, ent ? { distancia_m: Number(r.dist) } : {}, c.geometria ? { geometria: r.geometria } : {}));
+    res.json({ total: itens.length, truncado, limite, area_total_m2: itens.reduce((a, i) => a + i.area_m2, 0),
+               src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S' }, itens });
+  } catch (e) {
+    if (e && (e.code === 'XX000' || e.code === '22023')) return res.status(400).json({ erro: 'entorno inválido: geometria não reconhecida' });
+    falha(res, e);
+  }
+});
+
 module.exports = router;
 module.exports._resumo = _resumo;
 module.exports.CAMADAS = CAMADAS;

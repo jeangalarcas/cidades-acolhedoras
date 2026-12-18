@@ -55,6 +55,7 @@ const MapaPage = {
         <input id="cad-q" type="search" name="busca-cadastro" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Inscrição, lote, quadra ou logradouro" aria-label="Buscar no cadastro" onkeydown="if(event.key==='Enter')CadastroMapa.buscar()">
         <button class="layer-btn" onclick="CadastroMapa.buscar()" title="Busca por inscrição imobiliária, código do lote, número da quadra ou nome do logradouro">🔎 Buscar</button>
         <button class="layer-btn" onclick="CadastroMapa.abrirHistorico()" title="Alterações do cadastro: quem, quando, motivo, antes e depois; o administrador pode restaurar">🕘 Histórico</button>
+        <button class="layer-btn" onclick="ConsultaCadastro.abrir()" title="Lotes no entorno de um ponto, de um lote ou do desenho, e por quadra, logradouro, inscrição ou área; resultado no mapa e em tabela, com exportação em XLSX, CSV, XML e PDF">📋 Consultar / relatório</button>
         <span id="cad-status" style="font-size:11px;color:var(--text-2)"></span>
       </div>
 

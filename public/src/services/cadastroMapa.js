@@ -96,7 +96,7 @@ const CadastroMapa = {
     const camada = L.geoJSON(null, {
       style: () => Object.assign({}, def.estilo),
       onEachFeature(f, l) {
-        if (k === 'lotes') l.on('click', e => { L.DomEvent.stopPropagation(e); self.abrirLote(f.properties.id); });
+        if (k === 'lotes') l.on('click', e => { if (self._captura) return; L.DomEvent.stopPropagation(e); self.abrirLote(f.properties.id); });
         else l.bindTooltip(() => self.esc(k === 'quadras' ? 'Quadra ' + (f.properties.nome || 's/ nº') : (f.properties.nome || 'Logradouro sem denominação')), { sticky: true });
       },
     });
