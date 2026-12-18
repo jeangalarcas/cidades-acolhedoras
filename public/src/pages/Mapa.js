@@ -42,7 +42,9 @@ const MapaPage = {
         <button id="wg-area" class="layer-btn" onclick="MedirMapa.area()" title="Cliques desenham o polígono; duplo clique fecha">⬛ Medir área</button>
         <button class="layer-btn" onclick="MedirMapa.limpar()">✕</button>
         <button id="wg-camadas" class="layer-btn" onclick="CamadasMapa.abrir()" title="Lista das camadas, ordem, estilo, rótulos, exportação (GeoJSON, KML, Shapefile, DXF, XLSX), mapa base e comparador">🗂 Camadas e estilos</button>
-        <button id="wg-editar" class="layer-btn" onclick="EditorMapa.abrir()" title="Desenhar e editar pontos, linhas e polígonos: por cliques, por coordenadas ou por azimute e distância; mover, girar, espelhar, unir, dividir, buffer; memorial do polígono desenhado">✏️ Editar / desenhar</button>
+        <button id="wg-tema" class="layer-btn" onclick="TematicoMapa.abrir()" title="Pinta uma camada por classes de um atributo (quantis, intervalos iguais ou valores únicos), com legenda; os temas podem ser salvos">🎨 Mapa temático</button>
+          <button id="wg-sv" class="layer-btn" onclick="CadastroMapa.streetViewNoMapa()" title="Clique no botão e depois num ponto do mapa: abre o Street View do Google naquele ponto, em outra janela">🚶 Street View</button>
+          <button id="wg-editar" class="layer-btn" onclick="EditorMapa.abrir()" title="Desenhar e editar pontos, linhas e polígonos: por cliques, por coordenadas ou por azimute e distância; mover, girar, espelhar, unir, dividir, buffer; memorial do polígono desenhado">✏️ Editar / desenhar</button>
         <button class="layer-btn" onclick="FerramentasMapa.abrirImportacao()" title="Abre um GeoJSON ou um Shapefile compactado (.zip com .shp, .dbf e .prj) para ver no mapa; fica só nesta sessão">📂 Importar camada</button>
       </div>
 
@@ -55,6 +57,7 @@ const MapaPage = {
         <input id="cad-q" type="search" name="busca-cadastro" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Inscrição, lote, quadra ou logradouro" aria-label="Buscar no cadastro" onkeydown="if(event.key==='Enter')CadastroMapa.buscar()">
         <button class="layer-btn" onclick="CadastroMapa.buscar()" title="Busca por inscrição imobiliária, código do lote, número da quadra ou nome do logradouro">🔎 Buscar</button>
         <button class="layer-btn" onclick="CadastroMapa.abrirHistorico()" title="Alterações do cadastro: quem, quando, motivo, antes e depois; o administrador pode restaurar">🕘 Histórico</button>
+        <button class="layer-btn" onclick="ConsultaCadastro.abrir()" title="Lotes no entorno de um ponto, de um lote ou do desenho, e por quadra, logradouro, inscrição ou área; resultado no mapa e em tabela, com exportação em XLSX, CSV, XML e PDF">📋 Consultar / relatório</button>
         <span id="cad-status" style="font-size:11px;color:var(--text-2)"></span>
       </div>
 
