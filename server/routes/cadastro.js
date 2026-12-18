@@ -520,16 +520,21 @@ router.put('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
   try {
     const r = await transacao(async q => {
       await q('SELECT 1 FROM cad_historico LIMIT 1');
-      const a = await q(`SELECT ${estadoSQL(def, 't')} AS estado FROM ${def.tabela} t WHERE t.cod_ibge = $1 AND t.id = $2 FOR UPDATE`, [ibge, id]);
+      const a = await q(`SELECT ${estadoSQL(def, 't')} AS estado, extensions.ST_AsGeoJSON(t.geom, 9) AS g9 FROM ${def.tabela} t WHERE t.cod_ibge = $1 AND t.id = $2 FOR UPDATE`, [ibge, id]);
       if (!a.rows[0]) throw erroHttp(404, 'feição não encontrada');
       const antes = a.rows[0].estado, campos = c.properties ? camposDe(def, Object.assign({}, antes, c.properties)) : null;
       const sets = ['atualizado_em = now()'], params = [ibge, id];
       if (campos) def.campos.forEach(k => { params.push(campos[k]); sets.push(k + ' = $' + params.length); });
       if (c.geometry != null) { params.push(JSON.stringify(c.geometry)); sets.push('geom = ' + GEOM_ENTRADA('$' + params.length, def.extrai)); }
       const u = await q(`UPDATE ${def.tabela} AS t SET ${sets.join(', ')} WHERE t.cod_ibge = $1 AND t.id = $2
-                         RETURNING ${estadoSQL(def, 't')} AS estado, extensions.ST_IsEmpty(t.geom) AS vazia`, params);
+                         RETURNING ${estadoSQL(def, 't')} AS estado, extensions.ST_IsEmpty(t.geom) AS vazia, extensions.ST_AsGeoJSON(t.geom, 9) AS g9`, params);
       if (u.rows[0].vazia) throw erroHttp(422, 'a geometria ficou vazia depois da validação; nada foi gravado');
-      await registrar(q, ibge, req.params.camada, id, 'alteracao', motivo, req.usuario, null, antes, u.rows[0].estado);
+      // Gravar os mesmos dados não é alteração: não entra no histórico (a transação é desfeita). A geometria é comparada
+      // com 9 casas (cerca de 0,1 mm), a precisão em que o sistema a entrega; diferença menor que isso não é edição.
+      const depois = u.rows[0].estado;
+      const igual = def.campos.every(k => (antes[k] == null ? null : antes[k]) === (depois[k] == null ? null : depois[k])) && a.rows[0].g9 === u.rows[0].g9;
+      if (igual) throw erroHttp(409, 'nada foi alterado: os dados informados são iguais aos que já estão no cadastro');
+      await registrar(q, ibge, req.params.camada, id, 'alteracao', motivo, req.usuario, null, antes, depois);
       return { id, camada: req.params.camada };
     });
     _resumo.delete(ibge);
