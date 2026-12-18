@@ -88,7 +88,8 @@ router.get('/:ibge/camada/:camada', exigirLogin, async (req, res) => {
       `SELECT id, ${def.campos.join(', ')}, extensions.ST_AsGeoJSON(geom, 9) AS g
          FROM ${def.tabela}
         WHERE cod_ibge = $1 AND geom OPERATOR(extensions.&&) extensions.ST_MakeEnvelope($2, $3, $4, $5, 4674)
-        LIMIT $6`, [ibge, b[0], b[1], b[2], b[3], def.limite + 1]);
+        ORDER BY geom OPERATOR(extensions.<->) extensions.ST_SetSRID(extensions.ST_MakePoint(($2::float8 + $4::float8) / 2, ($3::float8 + $5::float8) / 2), 4674)
+        LIMIT $6`, [ibge, b[0], b[1], b[2], b[3], def.limite + 1]);   // se passar do limite, ficam as mais próximas do centro da tela
     const truncado = rows.length > def.limite;
     if (truncado) rows.length = def.limite;
     const feicoes = rows.map(r => {

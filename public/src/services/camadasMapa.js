@@ -126,11 +126,11 @@ const CamadasMapa = {
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom[c._cmId] });
     });
     if (window.CadastroMapa) CadastroMapa.camadasParaPainel().forEach(c => {     // cadastro imobiliário do município
-      out.push({ id: 'cad:' + c.chave, chave: c.chave, tipo: 'cadastro', nome: c.nome, camada: c.camada,
+      out.push({ id: 'cad:' + c.chave, chave: c.chave, tipo: 'cadastro', nome: c.nome, camada: c.camada, estiloPadrao: c.estilo,
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['cad:' + c.chave] });
     });
     if (window.EditorMapa && EditorMapa._fg && (EditorMapa._fg.getLayers().length || m.hasLayer(EditorMapa._fg)))     // camada de desenho (edição)
-      out.push({ id: 'ed:desenho', tipo: 'desenho', nome: 'Desenho (edição)', camada: EditorMapa._fg,
+      out.push({ id: 'ed:desenho', tipo: 'desenho', nome: 'Desenho (edição)', camada: EditorMapa._fg, estiloPadrao: EditorMapa.BASE,
         ativa: m.hasLayer(EditorMapa._fg), fora: !!this._ocultaZoom['ed:desenho'] });
     out.forEach(c => { if (!this._ordem.includes(c.id)) this._ordem.push(c.id); });
     return out;
@@ -154,15 +154,21 @@ const CamadasMapa = {
   /* ── estilo ─────────────────────────────────────────────────────────── */
   _TRACO: { solida: null, tracejada: '8 6', pontilhada: '2 6' },
   _padrao(c) {     // estilo de fábrica da camada, lido da primeira feição desenhada
-    let o = null;
-    if (c.camada) c.camada.eachLayer(l => { if (!o && l.options) o = l.options; });
+    let o = c.estiloPadrao || null;     // camadas do sistema informam o próprio estilo; nas demais, vale o da primeira feição
+    if (!o && c.camada) c.camada.eachLayer(l => { if (!o && l.options) o = l.options; });
     o = o || {};
     return { cor: o.color || '#3388ff', espessura: o.weight != null ? o.weight : 2, traco: o.dashArray === '8 6' ? 'tracejada' : o.dashArray ? 'pontilhada' : 'solida',
       preench: o.fillColor || o.color || '#3388ff', opacPreench: o.fillOpacity != null ? o.fillOpacity : 0.2, raio: o.radius || 5 };
   },
   estilo(c) {     // o padrão é lido uma vez, antes de qualquer mudança de estilo
-    const pad = c.camada ? (c.camada._cmPadrao || (c.camada._cmPadrao = this._padrao(c))) : {};
-    return Object.assign({}, pad, this._est[c.id] || {});
+    return Object.assign({}, this._padraoDe(c), this._est[c.id] || {});
+  },
+  _padraoDe(c) {   // só guarda o padrão quando há de onde ler: camada ainda vazia não fixa o azul genérico
+    if (!c.camada) return {};
+    if (c.camada._cmPadrao) return c.camada._cmPadrao;
+    const p = this._padrao(c);
+    if (c.estiloPadrao || (c.camada.getLayers && c.camada.getLayers().length)) c.camada._cmPadrao = p;
+    return p;
   },
   _hex(cor) {      // o seletor de cor do navegador só aceita #rrggbb
     if (/^#[0-9a-f]{6}$/i.test(cor)) return cor;
@@ -173,7 +179,7 @@ const CamadasMapa = {
     const c = this._por(id), e = this._est[id];
     if (!c || !c.camada) return;
     if (!c.camada._cmOrig) c.camada._cmOrig = { style: c.camada.options.style };
-    if (!c.camada._cmPadrao) c.camada._cmPadrao = this._padrao(c);
+    this._padraoDe(c);
     if (!e || !Object.keys(e).some(k => !/^(zmin|zmax|rotulo|rotuloZoom)$/.test(k))) {
       if (c.camada.resetStyle && c.camada._cmEstilizada) { c.camada.eachLayer(l => c.camada.resetStyle(l)); c.camada._cmEstilizada = false; }
       return;
