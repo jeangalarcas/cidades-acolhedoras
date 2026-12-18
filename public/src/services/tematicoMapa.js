@@ -8,7 +8,9 @@
  * Os temas podem ser salvos, reaplicados, editados e excluídos; ficam guardados neste navegador, por município.
  */
 const TematicoMapa = {
-  _temas: {},            // id da camada → tema aplicado
+  _temas: {},            // id da camada → tema aplicado (classes, calor ou agrupamento)
+  _dens: {},             // id da camada → camada de calor/agrupamento no mapa
+  TIPOS: { classes: 'Classes (cores por atributo)', calor: 'Mapa de calor (densidade)', agrupamento: 'Agrupamento por proximidade' },
   RAMPAS: {
     'Amarelo → vermelho': ['#ffffb2', '#fecc5c', '#fd8d3c', '#f03b20', '#bd0026'],
     'Azuis':              ['#eff3ff', '#bdd7e7', '#6baed6', '#3182bd', '#08519c'],
@@ -98,10 +100,58 @@ const TematicoMapa = {
     tema.classes.forEach((k, i) => { k.qtd = cont[i]; }); tema.semClasse = sem;
     return true;
   },
-  aplicar(tema) { this._temas[tema.id] = tema; const ok = this._pintar(tema); this._legenda(); return ok; },
+  aplicar(tema) {
+    const antes = this._temas[tema.id];
+    if (antes && (antes.modo || 'classes') === 'classes' && tema.modo && tema.modo !== 'classes') this._despintar(tema.id);     // trocou de classes para densidade: a camada volta à cor normal
+    this._tirarDens(tema.id); this._temas[tema.id] = tema;
+    if (tema.modo === 'calor' || tema.modo === 'agrupamento') return this._densidade(tema).then(() => { this._legenda(); return true; });
+    const ok = this._pintar(tema); this._legenda(); return ok;
+  },
   /** chamado quando uma camada recarrega as feições (o cadastro recarrega ao arrastar o mapa) */
-  reaplicar(id) { const t = this._temas[id]; if (t) { this._pintar(t); this._legenda(); } },
+  reaplicar(id) { const t = this._temas[id]; if (!t) return; if (t.modo === 'calor') this._densidade(t).then(() => this._legenda()); else if (t.modo !== 'agrupamento') { this._pintar(t); this._legenda(); } },
+
+  /* ── calor e agrupamento: usam o ponto central de cada feição carregada ── */
+  _centros(c) {
+    const out = []; if (!c || !c.camada) return out;
+    c.camada.eachLayer(l => { let ll = null; if (l.getLatLng) ll = l.getLatLng(); else if (l.getBounds) { const b = l.getBounds(); if (b.isValid()) ll = b.getCenter(); } if (ll) out.push(ll); });
+    return out;
+  },
+  _tirarDens(id) { const d = this._dens[id]; if (!d) return; if (d.parar) d.parar(); const m = this._map(); if (m && d.camada) m.removeLayer(d.camada); delete this._dens[id]; },
+  async _densidade(tema) {
+    const m = this._map(), c = this._por(tema.id); this._tirarDens(tema.id);
+    if (!c || !c.camada) return;
+    if (tema.modo === 'calor') {
+      if (!L.heatLayer) await CamadasMapa._script('https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js', '__leafletHeat');
+      if (!L.heatLayer) throw new Error('Não foi possível carregar o componente do mapa de calor.');
+      if (this._temas[tema.id] !== tema) return;                                    // trocaram o tema enquanto o componente carregava
+      const pts = this._centros(c); tema.qtd = pts.length;
+      const h = L.heatLayer(pts.map(p => [p.lat, p.lng, 1]), { radius: tema.raio, blur: Math.round(tema.raio * 0.8), max: 10 / tema.intensidade, maxZoom: 12, minOpacity: 0.25 }).addTo(m);
+      if (h._canvas) h._canvas.style.opacity = String(tema.opacidade);
+      this._dens[tema.id] = { camada: h };
+      return;
+    }
+    const g = L.layerGroup().addTo(m);
+    const des = () => {
+      g.clearLayers(); const z = m.getZoom(), cel = tema.celula, grupos = new Map(), pts = this._centros(this._por(tema.id));
+      pts.forEach(ll => { const p = m.project(ll, z), k = Math.floor(p.x / cel) + ':' + Math.floor(p.y / cel); let o = grupos.get(k); if (!o) grupos.set(k, o = { n: 0, x: 0, y: 0 }); o.n++; o.x += p.x; o.y += p.y; });
+      grupos.forEach(o => { const ll = m.unproject([o.x / o.n, o.y / o.n], z), d = Math.round(Math.min(60, 24 + 6 * Math.log2(o.n)));
+        L.marker(ll, { keyboard: false, icon: L.divIcon({ className: 'tm-grupo', iconSize: [d, d],
+          html: '<div style="width:' + d + 'px;height:' + d + 'px;border-radius:50%;background:rgba(13,71,161,.82);border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45);color:#fff;font:700 12px/' + (d - 4) + 'px system-ui,Arial;text-align:center">' + o.n + '</div>' }) })
+          .on('click', () => m.setView(ll, Math.min(m.getMaxZoom() || 19, z + 2))).addTo(g); });
+      tema.qtd = pts.length; tema.grupos = grupos.size; this._legenda();
+    };
+    m.on('zoomend moveend', des); des();
+    this._dens[tema.id] = { camada: g, parar: () => m.off('zoomend moveend', des) };
+  },
+  _despintar(id) {
+    const c = this._por(id);
+    if (c && c.camada) {
+      if (c.camada.resetStyle) c.camada.eachLayer(l => { try { c.camada.resetStyle(l); } catch (e) {} });
+      if (CamadasMapa._est && CamadasMapa._est[id]) CamadasMapa._aplicarEstilo(id);
+    }
+  },
   remover(id) {
+    this._tirarDens(id);
     const c = this._por(id); delete this._temas[id];
     if (c && c.camada) {
       if (c.camada.resetStyle) c.camada.eachLayer(l => { try { c.camada.resetStyle(l); } catch (e) {} });
@@ -116,6 +166,11 @@ const TematicoMapa = {
     if (!d) { d = document.createElement('div'); d.id = 'tm-legenda'; (document.querySelector('#p-mapa .map-wrap') || document.body).appendChild(d);
       d.style.cssText = 'position:absolute;right:10px;bottom:66px;z-index:1050;background:rgba(255,255,255,.96);color:#222;border:1px solid #bbb;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.3);padding:7px 9px;font:11px/1.35 system-ui,Arial,sans-serif;max-width:260px;max-height:46%;overflow:auto'; }
     d.innerHTML = ids.map(id => { const t = this._temas[id];
+      if (t.modo === 'calor' || t.modo === 'agrupamento') return '<div class="tm-bloco" data-id="' + E(id) + '"><b>' + E(t.camadaNome) + '</b><br><span style="color:#555">' +
+        (t.modo === 'calor' ? 'mapa de calor · raio ' + t.raio + ' px · intensidade ' + t.intensidade + ' · opacidade ' + Math.round(t.opacidade * 100) + '%' +
+            '</span><div style="height:10px;margin:4px 0 2px;border:1px solid #777;background:linear-gradient(90deg,blue,cyan,lime,yellow,red)"></div><div style="display:flex;justify-content:space-between;color:#555"><span>menos</span><span>mais feições por área</span></div>'
+          : 'agrupamento por proximidade · grupos de até ' + t.celula + ' px</span><div style="margin-top:3px">' + (t.grupos || 0) + (t.grupos === 1 ? ' grupo' : ' grupos') + ' na tela; clique num grupo para aproximar</div>') +
+        '<div style="color:#777;margin-top:2px">' + (t.qtd || 0) + ' feições carregadas na tela (ponto central de cada uma)</div></div>';
       return '<div class="tm-bloco" data-id="' + E(id) + '"><b>' + E(t.camadaNome) + '</b><br><span style="color:#555">' + E(t.campoNome) + ' · ' + E((this.METODOS[t.metodo] || '').split(' (')[0].toLowerCase()) + '</span>' +
         t.classes.map(k => '<div style="display:flex;gap:6px;align-items:center;margin-top:2px"><span style="width:14px;height:11px;border:1px solid #555;background:' + k.cor + ';flex:none"></span><span>' + E(k.rotulo) +
           ' <span style="color:#777">(' + (k.qtd || 0) + ')</span></span></div>').join('') +
@@ -131,7 +186,7 @@ const TematicoMapa = {
   salvar(nome, tema) {
     nome = String(nome || '').trim().slice(0, 60); if (!nome) throw new Error('Dê um nome ao tema.');
     const lista = this.salvos().filter(t => t.nome !== nome), limpo = JSON.parse(JSON.stringify(tema));
-    limpo.classes.forEach(k => { delete k.qtd; }); delete limpo.semClasse;
+    (limpo.classes || []).forEach(k => { delete k.qtd; }); delete limpo.semClasse; delete limpo.qtd; delete limpo.grupos;
     lista.push(Object.assign(limpo, { nome, salvoEm: new Date().toISOString() }));
     if (!this._gravar(lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))) throw new Error('O navegador não permitiu guardar o tema.');
   },
@@ -142,7 +197,7 @@ const TematicoMapa = {
     const cs = this._camadas(), c = cs.find(x => x.id === t.id) || cs.find(x => x.nome === t.camadaNome);
     if (!c) throw new Error('A camada “' + t.camadaNome + '” não está carregada: ligue-a (e aproxime o mapa, se for do cadastro) e aplique de novo.');
     const tema = JSON.parse(JSON.stringify(t)); tema.id = c.id; tema.camadaNome = c.nome;
-    this.aplicar(tema); return tema;
+    Promise.resolve(this.aplicar(tema)).catch(() => {}); return tema;
   },
 
   /* ── painel ────────────────────────────────────────────────────────────── */
@@ -162,10 +217,17 @@ const TematicoMapa = {
     p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h4>Mapa temático por classes</h4>' +
       (cs.length ? '<div class="cdt-caixa">' +
         '<label>Camada <select id="tm-cam" ' + S + '>' + cs.map(x => op(x.id, x.nome, id)).join('') + '</select></label>' +
+        '<label>Tipo de mapa <select id="tm-tipo" ' + S + '>' + Object.keys(this.TIPOS).map(k => op(k, this.TIPOS[k], atual.modo || 'classes')).join('') + '</select></label>' +
+        '<div id="tm-g-dens" style="display:none;flex-direction:column;gap:5px">' +
+          '<label class="tm-so-calor">Raio de influência (px) <input id="tm-raio" type="number" min="8" max="80" value="' + (atual.raio || 25) + '" style="width:70px"></label>' +
+          '<label class="tm-so-calor">Intensidade (1 a 10) <input id="tm-int" type="number" min="1" max="10" value="' + (atual.intensidade || 5) + '" style="width:70px"></label>' +
+          '<label class="tm-so-calor">Opacidade (%) <input id="tm-opac" type="number" min="20" max="100" step="5" value="' + Math.round((atual.opacidade || 0.8) * 100) + '" style="width:70px"></label>' +
+          '<label class="tm-so-grupo">Tamanho do grupo (px na tela) <input id="tm-cel" type="number" min="30" max="160" step="5" value="' + (atual.celula || 70) + '" style="width:70px"></label></div>' +
+        '<div id="tm-g-classes" style="display:flex;flex-direction:column;gap:5px">' +
         '<label>Atributo <select id="tm-campo" ' + S + '>' + campos.map(x => op(x.k, x.t, atual.campo)).join('') + '</select></label>' +
         '<label>Método <select id="tm-metodo" ' + S + '>' + Object.keys(this.METODOS).map(k => op(k, this.METODOS[k], atual.metodo || 'quantis')).join('') + '</select></label>' +
         '<label>Número de classes <input id="tm-n" type="number" min="2" max="9" value="' + (atual.n || 5) + '" style="width:70px"></label>' +
-        '<label>Cores <select id="tm-rampa" ' + S + '>' + Object.keys(this.RAMPAS).map(k => op(k, k, atual.rampa)).join('') + '</select></label></div>' +
+        '<label>Cores <select id="tm-rampa" ' + S + '>' + Object.keys(this.RAMPAS).map(k => op(k, k, atual.rampa)).join('') + '</select></label></div></div>' +
         '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="tm-ok">Aplicar</button><button class="cdt-b" id="tm-tirar">Remover o tema</button></div>'
         : '<div class="cdt-nota">Ligue uma camada (do cadastro, importada ou do IBGE) e, se for do cadastro, aproxime o mapa até as feições aparecerem.</div>') +
       '<div id="tm-msg" class="cdt-nota"></div>' +
@@ -176,7 +238,19 @@ const TematicoMapa = {
     const q = s => p.querySelector(s), msg = (t, erro) => { const m = q('#tm-msg'); m.textContent = t || ''; m.style.color = erro ? '#b23b00' : ''; };
     if (cs.length) {
       q('#tm-cam').onchange = () => this._montar({ id: q('#tm-cam').value });
+      const mostra = () => { const t = q('#tm-tipo').value; q('#tm-g-classes').style.display = t === 'classes' ? 'flex' : 'none'; q('#tm-g-dens').style.display = t === 'classes' ? 'none' : 'flex';
+        p.querySelectorAll('.tm-so-calor').forEach(e => { e.style.display = t === 'calor' ? '' : 'none'; }); p.querySelectorAll('.tm-so-grupo').forEach(e => { e.style.display = t === 'agrupamento' ? '' : 'none'; }); };
+      q('#tm-tipo').onchange = mostra; mostra();
       q('#tm-ok').onclick = () => { try {
+          const tipo = q('#tm-tipo').value;
+          if (tipo !== 'classes') {
+            const c3 = this._por(q('#tm-cam').value), lim = (v, a, b, pad) => { const x = Number(v); return Number.isFinite(x) ? Math.min(b, Math.max(a, x)) : pad; };
+            const t = { id: c3.id, camadaNome: c3.nome, modo: tipo, raio: lim(q('#tm-raio').value, 8, 80, 25), intensidade: lim(q('#tm-int').value, 1, 10, 5), opacidade: lim(q('#tm-opac').value, 20, 100, 80) / 100, celula: lim(q('#tm-cel').value, 30, 160, 70),
+                        campoNome: tipo === 'calor' ? 'mapa de calor' : 'agrupamento' };
+            Promise.resolve(this.aplicar(t)).then(() => msg((tipo === 'calor' ? 'Mapa de calor' : 'Agrupamento') + ' aplicado sobre ' + (t.qtd || 0) + ' feições carregadas.')).catch(e => msg(e.message, true));
+            if (window.Auth && Auth.registrar) Auth.registrar('consulta', 'mapa temático: ' + t.camadaNome + ' — ' + t.campoNome);
+            return;
+          }
           const c2 = this._por(q('#tm-cam').value), campo = q('#tm-campo').value, nomeCampo = q('#tm-campo').selectedOptions[0].textContent;
           const t = this.classificar(c2, { campo, campoNome: nomeCampo, metodo: q('#tm-metodo').value, n: +q('#tm-n').value, rampa: q('#tm-rampa').value });
           this.aplicar(t);

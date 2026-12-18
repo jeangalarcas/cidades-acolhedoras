@@ -71,7 +71,7 @@ const ConsultaCadastro = {
     const C = this._C(), m = this._map(), alvo = document.getElementById('cq-alvo');
     alvo.textContent = 'Clique no mapa para marcar o ponto…'; m.getContainer().style.cursor = 'crosshair';
     const pegar = ll => {
-      m.off('click', noMapa); C._captura = null; m.getContainer().style.cursor = '';
+      m.off('click', noMapa); C._captura = null; m.getContainer().style.cursor = ''; setTimeout(() => m.closePopup(), 0);
       this._ponto = ll;
       if (this._marca) m.removeLayer(this._marca);
       this._marca = L.circleMarker(ll, { radius: 6, color: '#b23b00', weight: 2, fillColor: '#ffb300', fillOpacity: 1, interactive: false }).addTo(m);
