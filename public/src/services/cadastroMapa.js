@@ -263,11 +263,13 @@ const CadastroMapa = {
         '<div class="cdt-acoes">' +
           '<button class="cdt-b cdt-pri" id="cdt-mem">📐 Memorial descritivo</button>' +
           '<button class="cdt-b" id="cdt-zoom">🔍 Aproximar</button>' +
+          '<button class="cdt-b" id="cdt-sv" title="Abre o Street View do Google no ponto central do lote, em outra janela">🚶 Street View</button>' +
           '<button class="cdt-b" id="cdt-hist" title="Alterações registradas deste lote">🕘 Histórico</button>' +
         '</div><div id="cdt-adm"></div>';
       p.querySelector('.cdt-x').onclick = () => this.fecharFicha();
       p.querySelector('#cdt-zoom').onclick = () => m.fitBounds(this._sel.getBounds(), { maxZoom: 20, padding: [60, 60] });
       p.querySelector('#cdt-mem').onclick = () => this.abrirMemorial(f.id);
+      p.querySelector('#cdt-sv').onclick = () => this.streetView(f.centro.lat, f.centro.lon);
       p.querySelector('#cdt-hist').onclick = () => this.abrirHistorico({ camada: 'lotes', id: f.id, titulo: 'Lote ' + (f.cod_lote || f.id) });
       this._admin().then(adm => { const a = document.getElementById('cdt-adm'); if (!a || !adm || !this._ficha || this._ficha.id !== f.id) return;
         a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="cdt-corr">✎ Corrigir dados</button><button class="cdt-b" id="cdt-exc">🗑 Excluir do cadastro</button></div><div id="cdt-form"></div>';
@@ -311,6 +313,7 @@ const CadastroMapa = {
         '<button class="cdt-b cdt-pri" id="cdm-print">🖨 Imprimir / salvar em PDF</button>' +
         '<button class="cdt-b" id="cdm-copiar">📋 Copiar a descrição</button>' +
         '<button class="cdt-b" id="cdm-csv">⬇ Vértices (CSV)</button>' +
+        '<button class="cdt-b" id="cdm-dxf" title="Perímetro, vértices, medidas, azimutes e confrontantes em camadas separadas, em coordenadas UTM">⬇ DXF</button>' +
         '<button class="cdt-b" id="cdm-fechar">Fechar</button>' +
       '</div><div class="cdt-folha" id="cdm-folha"><div class="cdt-nota">Calculando…</div></div></div>';
     const refaz = () => this._calcularMemorial(id);
@@ -320,6 +323,7 @@ const CadastroMapa = {
     d.querySelector('#cdm-print').onclick = () => this.imprimirMemorial();
     d.querySelector('#cdm-copiar').onclick = () => this._copiar();
     d.querySelector('#cdm-csv').onclick = () => this._csv();
+    d.querySelector('#cdm-dxf').onclick = () => this._baixarDxf();
     this._opcoesInicio(0);
     await this._calcularMemorial(id);
   },
@@ -509,6 +513,73 @@ const CadastroMapa = {
     const b = document.getElementById('cdm-copiar');
     try { await navigator.clipboard.writeText(this._mem.texto); if (b) { b.textContent = '✓ Copiado'; setTimeout(() => { b.textContent = '📋 Copiar a descrição'; }, 1800); } }
     catch (e) { window.prompt('Copie a descrição:', this._mem.texto); }
+  },
+  /* ── Street View do Google a partir de um ponto ─────────────────────────
+   * Usa o endereço oficial "Maps URLs" (map_action=pano&viewpoint=lat,lon), que não exige chave e mostra o panorama
+   * mais próximo do ponto. Abre numa janela à parte: o Google não permite embutir essa página em outro site. */
+  urlStreetView(lat, lon) { return 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + Number(lat).toFixed(7) + ',' + Number(lon).toFixed(7); },
+  streetView(lat, lon) {
+    const url = this.urlStreetView(lat, lon);
+    const w = window.open(url, 'sga-streetview', 'popup=yes,width=980,height=640,noopener=no');
+    if (!w) this._status('O navegador bloqueou a janela do Street View. Libere pop-ups para este site ou abra: ' + url, true);
+    else { try { w.focus(); } catch (e) {} this._status('Street View aberto em outra janela (panorama mais próximo de ' + Number(lat).toFixed(6) + ', ' + Number(lon).toFixed(6) + ').'); }
+    if (window.Auth && Auth.registrar) Auth.registrar('consulta', 'street view ' + Number(lat).toFixed(5) + ',' + Number(lon).toFixed(5));
+    return url;
+  },
+  /** botão do mapa: o próximo clique no mapa abre o Street View naquele ponto */
+  streetViewNoMapa() {
+    const m = this._map; if (!m) return;
+    const bt = document.getElementById('wg-sv');
+    if (this._svOn) { m.off('click', this._svOn); this._svOn = null; this._captura = null; m.getContainer().style.cursor = ''; if (bt) bt.classList.remove('on'); return; }
+    m.getContainer().style.cursor = 'crosshair'; if (bt) bt.classList.add('on');
+    this._captura = true;               // clique sobre um lote não abre a ficha enquanto se escolhe o ponto
+    this._svOn = e => { m.off('click', this._svOn); this._svOn = null; this._captura = null; m.getContainer().style.cursor = ''; if (bt) bt.classList.remove('on'); this.streetView(e.latlng.lat, e.latlng.lng); };
+    m.on('click', this._svOn);
+  },
+
+  /* ── memorial em DXF ─────────────────────────────────────────────────────
+   * DXF R12 (AC1009), em metros no plano UTM do memorial. Camadas: PERIMETRO, VERTICES, VERTICES_NOME, MEDIDAS,
+   * AZIMUTES e CONFRONTANTES. Os textos dos lados acompanham a direção do lado, sem ficar de cabeça para baixo. */
+  _dxfMemorial(d) {
+    const V = d.vertices, Ld = d.lados, n = v => (Math.round(v * 1e4) / 1e4).toFixed(4);
+    const xs = V.map(v => v.e), ys = V.map(v => v.n);
+    const diag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const h = Math.min(5, Math.max(0.2, diag / 90));                      // altura do texto proporcional ao imóvel
+    const cam = [['PERIMETRO', 7], ['VERTICES', 1], ['VERTICES_NOME', 1], ['MEDIDAS', 3], ['AZIMUTES', 5], ['CONFRONTANTES', 6]];
+    const o = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$DWGCODEPAGE', '3', 'ANSI_1252', '9', '$INSUNITS', '70', '6', '0', 'ENDSEC',
+      '0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LAYER', '70', String(cam.length)];
+    cam.forEach(c => o.push('0', 'LAYER', '2', c[0], '70', '0', '62', String(c[1]), '6', 'CONTINUOUS'));
+    o.push('0', 'ENDTAB', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES');
+    const texto = (camada, x, y, t, rot, alt, centro) => { o.push('0', 'TEXT', '8', camada, '10', n(x), '20', n(y), '30', '0', '40', n(alt || h), '1', String(t), '50', n(rot || 0));
+      if (centro) o.push('72', '1', '11', n(x), '21', n(y), '31', '0'); };
+    o.push('0', 'POLYLINE', '8', 'PERIMETRO', '66', '1', '70', '1');
+    V.forEach(v => o.push('0', 'VERTEX', '8', 'PERIMETRO', '10', n(v.e), '20', n(v.n), '30', '0'));
+    o.push('0', 'SEQEND', '8', 'PERIMETRO');
+    V.forEach(v => { o.push('0', 'POINT', '8', 'VERTICES', '10', n(v.e), '20', n(v.n), '30', '0'); texto('VERTICES_NOME', v.e + h * 0.6, v.n + h * 0.6, v.nome, 0, h * 1.1); });
+    // sentido do contorno, para saber qual lado da linha fica para fora do imóvel
+    let a2 = 0; V.forEach((v, i) => { const w = V[(i + 1) % V.length]; a2 += (v.e - V[0].e) * (w.n - V[0].n) - (w.e - V[0].e) * (v.n - V[0].n); });
+    const horario = a2 < 0;
+    V.forEach((v, i) => {
+      const w = V[(i + 1) % V.length], l = Ld[i], de = w.e - v.e, dn = w.n - v.n, L = Math.hypot(de, dn) || 1;
+      const mx = (v.e + w.e) / 2, my = (v.n + w.n) / 2;
+      let nx = -dn / L, ny = de / L; if (!horario) { nx = -nx; ny = -ny; }         // normal apontando para fora
+      let rot = Math.atan2(dn, de) * 180 / Math.PI; if (rot > 90) rot -= 180; if (rot <= -90) rot += 180;
+      texto('MEDIDAS', mx - nx * h * 1.1, my - ny * h * 1.1, this.num(l.distancia, 2) + ' m', rot, h, true);            // por dentro
+      texto('AZIMUTES', mx + nx * h * 1.1, my + ny * h * 1.1, 'Az ' + l.azimuteTxt, rot, h * 0.85, true);                   // por fora
+      texto('CONFRONTANTES', mx + nx * h * 2.9, my + ny * h * 2.9, String(l.confrontanteTxt || '').replace(/\s+/g, ' ').slice(0, 120), rot, h * 0.85, true);
+    });
+    o.push('0', 'ENDSEC', '0', 'EOF');
+    return o.join('\r\n') + '\r\n';
+  },
+  _baixarDxf() {
+    const d = this._mem; if (!d) return;
+    const t = this._dxfMemorial(d), by = new Uint8Array(t.length);
+    for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); by[i] = c < 256 ? c : 63; }       // ANSI_1252 (os acentos do português cabem)
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([by], { type: 'application/dxf' }));
+    a.download = 'memorial_' + (d.lote ? 'lote_' + (d.lote.inscricao || d.lote.id) : 'poligono') + '.dxf';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'memorial em DXF' + (d.lote ? ' lote ' + d.lote.id : ''));
   },
   _csv() {
     const d = this._mem; if (!d) return;
