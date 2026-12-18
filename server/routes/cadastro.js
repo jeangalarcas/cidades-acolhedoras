@@ -552,6 +552,7 @@ router.get('/:ibge/historico', exigirLogin, async (req, res) => {
     const { rows } = await db.query(
       `SELECT h.id, h.camada, h.feicao_id, h.operacao, h.motivo, h.usuario_email, h.feito_em, h.grupo,
               coalesce(h.depois, h.antes) - 'geom' - 'atributos' AS dados,
+              (h.antes IS NOT NULL) AS tem_antes, (h.depois IS NOT NULL) AS tem_depois,
               CASE h.camada WHEN 'lotes'   THEN EXISTS (SELECT 1 FROM cad_lotes x       WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
                             WHEN 'quadras' THEN EXISTS (SELECT 1 FROM cad_quadras x     WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
                             ELSE                EXISTS (SELECT 1 FROM cad_logradouros x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id) END AS existe

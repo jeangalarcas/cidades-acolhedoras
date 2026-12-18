@@ -164,10 +164,17 @@ const CadastroMapa = {
       const r = await fetch(this._API + '/api/cadastro/' + this._ibge + '/camada/' + k + '?bbox=' + bbox, { headers: this._cab(), signal: ctrl.signal });
       if (r.status === 401) { this._status('Sessão encerrada: entre de novo para ver o cadastro.', true); return; }
       if (!r.ok) { this._status('Não foi possível carregar ' + def.rotulo.toLowerCase() + ' agora.', true); return; }
-      const fc = await r.json();
+      let fc = await r.json(), carregada = area;
       if (ctrl.signal.aborted || !c.ligada) return;
+      if (fc.truncado) {
+        // A área pedida inclui uma margem em volta da tela (para arrastar sem recarregar). Se com a margem não coube,
+        // pede só o que está na tela: em monitor largo, a tela cabe no limite e a margem é que passava dele.
+        const bboxTela = [vista.getWest(), vista.getSouth(), vista.getEast(), vista.getNorth()].map(v => v.toFixed(6)).join(',');
+        const r2 = await fetch(this._API + '/api/cadastro/' + this._ibge + '/camada/' + k + '?bbox=' + bboxTela, { headers: this._cab(), signal: ctrl.signal });
+        if (r2.ok) { const fc2 = await r2.json(); if (ctrl.signal.aborted || !c.ligada) return; if (!fc2.truncado) { fc = fc2; carregada = vista; } }
+      }
       c.camada.clearLayers(); c.camada.addData(fc);
-      c.caixa = fc.truncado ? null : area;
+      c.caixa = fc.truncado ? null : carregada;
       if (window.CamadasMapa && CamadasMapa._est && CamadasMapa._est['cad:' + k]) CamadasMapa._aplicarEstilo('cad:' + k);
       if (window.CamadasMapa && CamadasMapa._reordenar) CamadasMapa._reordenar();
       if (this._sel) this._sel.bringToFront();
@@ -567,9 +574,13 @@ const CadastroMapa = {
       const [r, adm] = await Promise.all([this._get('/historico?limite=100' + (filtro.camada ? '&camada=' + filtro.camada : '') + (filtro.id ? '&id=' + filtro.id : '')), this._admin()]);
       if (!r.instalado) { folha.innerHTML = '<div class="cdt-aviso">O histórico do cadastro ainda não foi instalado no banco.</div>'; return; }
       const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro' };
-      // Restaurar só aparece onde tem efeito: desfazer uma inclusão exige que a feição ainda exista; desfazer uma exclusão, que ela não exista
-      const podeRest = h => adm && (h.operacao === 'inclusao' ? h.existe : h.operacao === 'exclusao' ? !h.existe : h.operacao === 'alteracao' || h.operacao === 'restauracao');
-      const semRest = h => (!adm ? '' : h.operacao === 'inclusao' && !h.existe ? '<span class="cdt-cinza">feição já retirada</span>' : h.operacao === 'exclusao' && h.existe ? '<span class="cdt-cinza">feição já de volta</span>' : '');
+      // Restaurar só aparece onde tem efeito. Restaurar = voltar ao estado de ANTES do registro:
+      //   sem "antes" (o registro criou a feição)   → retira a feição: só se ela ainda estiver no cadastro;
+      //   sem "depois" (o registro retirou a feição) → traz a feição de volta: só se ela estiver fora;
+      //   com os dois (alteração)                    → regrava o estado anterior.
+      const semEfeito = h => (!h.tem_antes ? (h.existe ? '' : 'feição já retirada') : !h.tem_depois ? (h.existe ? 'feição já de volta' : '') : '');
+      const podeRest = h => adm && !semEfeito(h);
+      const semRest = h => (adm && semEfeito(h) ? '<span class="cdt-cinza">' + semEfeito(h) + '</span>' : '');
       const aviso = this._histAviso ? '<div class="cdt-ok">' + E(this._histAviso) + '</div>' : ''; this._histAviso = '';
       folha.innerHTML = '<style>' + this._cssDoc() + '</style><div class="doc">' + aviso + (r.itens.length ? '<table class="v hist"><thead><tr><th>Nº</th><th>Data</th><th>Operação</th><th>Feição</th><th class="oc">Usuário</th><th>Motivo</th><th></th></tr></thead><tbody>' +
         r.itens.map(h => '<tr><td class="nu">' + h.id + '</td><td>' + E(new Date(h.feito_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td class="op">' + E(nomeOp[h.operacao] || h.operacao) + '</td>' +
@@ -590,7 +601,7 @@ const CadastroMapa = {
       const mudouGeom = JSON.stringify((h.antes || {}).geom || null) !== JSON.stringify((h.depois || {}).geom || null);
       det.innerHTML = '<h2>Registro nº ' + h.id + ': antes e depois</h2><table class="id"><tr><th>Campo</th><th>Antes</th><th>Depois</th></tr>' +
         chaves.map(k => '<tr' + (JSON.stringify((h.antes || {})[k]) !== JSON.stringify((h.depois || {})[k]) ? ' style="background:#fff8d6"' : '') + '><th>' + E(k) + '</th><td>' + val(h.antes, k) + '</td><td>' + val(h.depois, k) + '</td></tr>').join('') +
-        '<tr' + (mudouGeom ? ' style="background:#fff8d6"' : '') + '><th>geometria</th><td colspan="2">' + (mudouGeom ? 'alterada (croqui abaixo: tracejado = antes, cheio = depois)' : 'sem alteração') + '</td></tr></table>' +
+        '<tr' + (mudouGeom ? ' style="background:#fff8d6"' : '') + '><th>geometria</th><td colspan="2">' + (!h.antes ? 'incluída (croqui abaixo)' : !h.depois ? 'retirada (croqui abaixo: tracejado = como era)' : mudouGeom ? 'alterada (croqui abaixo: tracejado = antes, cheio = depois)' : 'sem alteração') + '</td></tr></table>' +
         '<div class="croqui" style="margin-top:8px">' + this._croquiAntesDepois((h.antes || {}).geom, (h.depois || {}).geom) + '</div>';
       det.scrollIntoView({ block: 'nearest' });
     } catch (e) { det.innerHTML = '<div class="cdt-aviso">' + this.esc(e.message) + '</div>'; }
