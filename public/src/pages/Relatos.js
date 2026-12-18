@@ -57,12 +57,14 @@ const RelatosPage = {
               Os relatos contêm dados pessoais do cidadão (LGPD). Informe a chave de
               operação configurada no servidor para visualizar e atender.
             </div>
-            <div style="display:flex;gap:8px;max-width:420px">
-              <input type="password" id="rc-chave" placeholder="chave de operação"
+            <!-- Formulário só deste campo: sem ele o navegador junta esta senha com o primeiro campo de texto da página
+                 (a busca do cadastro) e passa a tratá-los como tela de login. new-password: não é a senha de acesso ao SGA. -->
+            <form style="display:flex;gap:8px;max-width:420px;margin:0" autocomplete="off" onsubmit="return false">
+              <input type="password" id="rc-chave" name="chave-operacao-relatos" autocomplete="new-password" placeholder="chave de operação"
                 onkeydown="if(event.key==='Enter')RelatosPage.salvarChave()"
                 style="flex:1;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-2);color:var(--text-1)">
-              <button class="btn btn-outline" onclick="RelatosPage.salvarChave()">Entrar</button>
-            </div>
+              <button type="button" class="btn btn-outline" onclick="RelatosPage.salvarChave()">Entrar</button>
+            </form>
             <div style="font-size:11px;color:var(--red);margin-top:8px;display:none" id="rc-auth-erro">
               Chave recusada pelo servidor — confira e tente novamente.</div>
           </div>
