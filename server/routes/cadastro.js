@@ -235,7 +235,8 @@ async function montarMemorial(ibge, alvo, opcoes) {
   const viz = await db.query(
     `SELECT v.id, v.inscricao, v.cod_lote,
             extensions.ST_AsGeoJSON(extensions.ST_Transform(v.geom, $3::int), 4)::json AS g,
-            extensions.ST_Contains(a.g, extensions.ST_PointOnSurface(v.geom)) AS dentro
+            extensions.ST_Contains(a.g, extensions.ST_PointOnSurface(v.geom)) AS dentro,
+            extensions.ST_Intersects(v.geom, a.g) AND extensions.ST_Area(extensions.ST_Intersection(v.geom, a.g)) > 5e-11 AS sobrepoe   -- mais de ~0,5 m² em comum
        FROM cad_lotes v, (SELECT ${G} AS g) a
       WHERE v.cod_ibge = $1 AND ($4::bigint IS NULL OR v.id <> $4::bigint)
         AND v.geom OPERATOR(extensions.&&) extensions.ST_Expand(a.g, ${raio('0.0006')})
@@ -250,7 +251,7 @@ async function montarMemorial(ibge, alvo, opcoes) {
   const per = M.perimetro(principal.anel, opcoes);
   const areaBase = Math.abs(M.areaAssinada(M.semRepeticao(principal.anel)));     // polígono como foi recebido
   // lote que fica DENTRO do polígono descrito (ex.: os lotes de origem de uma unificação) não é confrontante
-  const todos = viz.rows.map(v => ({ id: Number(v.id), rotulo: rotuloLote(v), curto: v.cod_lote || '', geom: v.g, dentro: v.dentro }));
+  const todos = viz.rows.map(v => ({ id: Number(v.id), rotulo: rotuloLote(v), curto: v.cod_lote || '', geom: v.g, dentro: v.dentro, sobrepoe: v.sobrepoe }));
   const vizinhos = todos.filter(v => !v.dentro);
   const eixos = eix.rows.map(e => ({ id: Number(e.id), nome: e.nome, geom: e.g }));
   const confs = M.confrontantes(per, vizinhos, eixos);
@@ -264,6 +265,9 @@ async function montarMemorial(ibge, alvo, opcoes) {
 
   const avisos = ['Confrontantes identificados automaticamente a partir da base cadastral carregada no sistema: conferir antes de usar em documento oficial.'];
   if (!todos.length && !eixos.length) avisos.push('Não há lotes nem eixos de logradouro do cadastro perto deste polígono: os confrontantes precisam ser informados à parte.');
+  const nSobre = todos.filter(v => v.sobrepoe).length;
+  if (nSobre && alvo.idLote == null) avisos.push('O polígono se sobrepõe a ' + nSobre + (nSobre === 1 ? ' lote' : ' lotes') + ' do cadastro (' + todos.filter(v => v.dentro).length +
+    ' com o centro dentro dele). Onde a divisa corta lotes em vez de acompanhá-los, o lado sai sem confrontante.');
   if (principal.partes > 1) avisos.push('O polígono tem ' + principal.partes + ' partes; o memorial descreve a maior delas.');
   if (principal.furos > 0) avisos.push('O polígono tem área interna excluída (furo), que não é descrita neste memorial.');
   const semBase = confs.filter(c => c.semBase).length;
@@ -283,7 +287,7 @@ async function montarMemorial(ibge, alvo, opcoes) {
     texto: M.texto(per, confs, utm),
     avisos,
     croqui: {
-      vizinhos: todos.map(v => ({ id: v.id, curto: v.curto, confronta: usados.has(v.id), geom: v.geom })),
+      vizinhos: todos.map(v => ({ id: v.id, curto: v.curto, confronta: usados.has(v.id), dentro: !!v.dentro, geom: v.geom })),
       eixos: eixos.map(e => ({ nome: e.nome, geom: e.geom })),
     },
     geradoEm: new Date().toISOString(),

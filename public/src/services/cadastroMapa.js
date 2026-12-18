@@ -368,7 +368,7 @@ const CadastroMapa = {
       '<h2>Descrição do perímetro</h2><p class="txt">' + E(d.texto) + '</p>' +
       '<h2>Vértices, lados e confrontantes</h2>' +
       '<table class="v"><thead><tr><th>Vértice</th><th>E (m)</th><th>N (m)</th><th>Latitude</th><th>Longitude</th><th>Lado</th><th>Azimute</th><th>Rumo</th><th>Distância (m)</th><th>Confrontante</th></tr></thead><tbody>' + tab + '</tbody></table>' +
-      '<h2>Croqui de localização</h2><div class="croqui">' + this._croqui(d, o.quadro) + '</div>' +
+      '<div class="bloco"><h2>Croqui de localização</h2><div class="croqui">' + this._croqui(d, o.quadro) + '</div></div>' +
       '<h2>Observações</h2><ul class="obs">' + d.avisos.map(a => '<li>' + E(a) + '</li>').join('') +
         '<li>Azimutes, distâncias, área e perímetro calculados no plano de projeção UTM; o norte do croqui é o da quadrícula.</li></ul>' +
       '<div class="ass"><div>______________________________________<br>' + (o.resp ? E(o.resp) : 'Responsável técnico') + '<br>' + (o.registro ? E(o.registro) : 'Registro profissional nº ____________') + '</div></div>' +
@@ -382,7 +382,7 @@ const CadastroMapa = {
       '.doc table.id th{background:#eee;width:16%;white-space:nowrap}.doc table.v{font-size:10px}.doc table.v th{background:#eee}.doc td.n,.doc td.g{white-space:nowrap}.doc td.n{text-align:right}.doc table.v th,.doc table.v td{padding:3px 4px}' +
       '.doc .txt{text-align:justify;margin:0}.doc .croqui{text-align:center}.doc .croqui svg{max-width:100%;height:auto;border:1px solid #888}' +
       '.doc .obs{margin:4px 0 0 18px;padding:0;font-size:11px}.doc .ass{margin-top:44px;text-align:center}.doc .rod{margin-top:14px;font-size:9.5px;color:#555;text-align:right}' +
-      '.doc tr,.doc .croqui,.doc .ass{page-break-inside:avoid}';
+      '.doc tr,.doc .bloco,.doc .ass{page-break-inside:avoid;break-inside:avoid}.doc h2{page-break-after:avoid;break-after:avoid}';
   },
   _desenharMemorial() {
     const folha = document.getElementById('cdm-folha'); if (!folha || !this._mem) return;
@@ -409,12 +409,20 @@ const CadastroMapa = {
     const linhas = g => (g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []);
     let s = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" font-family="Arial, sans-serif">' +
       '<defs><clipPath id="cdq"><rect x="0" y="0" width="' + W + '" height="' + H + '"/></clipPath></defs><rect width="' + W + '" height="' + H + '" fill="#fff"/><g clip-path="url(#cdq)">';
-    // lotes vizinhos
-    (d.croqui.vizinhos || []).forEach(v => aneis(v.geom).forEach(an => {
-      s += '<polygon points="' + an.map(P).join(' ') + '" fill="' + (v.confronta ? '#f3f3f3' : '#fafafa') + '" stroke="#9a9a9a" stroke-width="0.8"/>';
-      const c = centro(an), tx = X(c[0]), ty = Y(c[1]);
-      if (v.curto && dentro(tx, ty, 14)) s += '<text x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" font-size="9.5" fill="#666" text-anchor="middle" dominant-baseline="middle">' + E(v.curto) + '</text>';
+    // lotes vizinhos: primeiro os contornos, depois os códigos; código que cairia sobre outro não é escrito
+    // (com centenas de lotes na folha, entram os dos confrontantes e os que couberem)
+    const viz = (d.croqui.vizinhos || []), muitos = viz.length > 80, rot = [], caixas = [];
+    viz.forEach(v => aneis(v.geom).forEach(an => {
+      s += '<polygon points="' + an.map(P).join(' ') + '" fill="' + (v.confronta ? '#efefef' : '#fafafa') + '" stroke="' + (muitos && !v.confronta ? '#c4c4c4' : '#9a9a9a') + '" stroke-width="' + (muitos && !v.confronta ? 0.5 : 0.8) + '"/>';
+      const c = centro(an); rot.push({ v, x: X(c[0]), y: Y(c[1]) });
     }));
+    rot.sort((a, b) => (b.v.confronta ? 1 : 0) - (a.v.confronta ? 1 : 0)).forEach(r => {
+      if (!r.v.curto || r.v.dentro || !dentro(r.x, r.y, 14)) return;
+      const w = String(r.v.curto).length * 5.6 + 4, h = 12, cx0 = r.x - w / 2, cy0 = r.y - h / 2;
+      if (caixas.some(k => cx0 < k[0] + k[2] && cx0 + w > k[0] && cy0 < k[1] + k[3] && cy0 + h > k[1])) return;
+      caixas.push([cx0, cy0, w, h]);
+      s += '<text x="' + r.x.toFixed(1) + '" y="' + r.y.toFixed(1) + '" font-size="9.5" fill="' + (r.v.confronta ? '#333' : '#777') + '" text-anchor="middle" dominant-baseline="middle">' + E(r.v.curto) + '</text>';
+    });
     // eixos de logradouro, com o nome uma vez por logradouro
     const nomeados = new Set();
     (d.croqui.eixos || []).forEach(e => linhas(e.geom).forEach(l => {
