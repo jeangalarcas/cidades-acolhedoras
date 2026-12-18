@@ -92,9 +92,10 @@ const FerramentasMapa = {
         body.fm-imprimindo #p-mapa, body.fm-imprimindo #p-mapa *{visibility:visible}
         body.fm-imprimindo #p-mapa{position:absolute;inset:0;display:flex!important}
         body.fm-imprimindo #p-mapa .map-toolbar, body.fm-imprimindo #p-mapa .page-actions,
-        body.fm-imprimindo .leaflet-control-zoom, body.fm-imprimindo .fm-ctl{display:none!important}
-        body.fm-imprimindo #leaflet-map{height:170mm!important}
-      }`;
+        body.fm-imprimindo .leaflet-control-zoom, body.fm-imprimindo .fm-ctl, body.fm-imprimindo .fm-toast{display:none!important}
+      }
+      /* a moldura do mapa toma o tamanho da folha (A4 deitada, margem de 10 mm) ainda na tela, para o mapa carregar tudo o que vai sair no papel */
+      body.fm-imprimindo #leaflet-map{flex:0 0 auto!important;width:277mm!important;height:186mm!important}`;
     document.head.appendChild(st);
   },
 
@@ -181,20 +182,88 @@ const FerramentasMapa = {
     m.locate({ setView: true, maxZoom: 16, enableHighAccuracy: true, timeout: 15000 });
   },
 
+  /* ── impressão: título, subtítulo e brasão/logotipo no cabeçalho ───────── */
+  _impChave() { return 'sga_impressao_' + ((SGA.config && SGA.config.codIBGE) || 'geral'); },
   imprimir() {
-    const m = this._map;
     const mun = (SGA.config && SGA.config.municipioAtivo) ? SGA.config.municipioAtivo.nome : 'Rio Grande do Sul';
-    const t = document.querySelector('#p-mapa .page-title');
-    const antes = t ? t.textContent : '';
-    if (t) t.textContent = 'SGA — Mapa de ' + mun + ' — ' + new Date().toLocaleString('pt-BR');
+    let salvo = {}; try { salvo = JSON.parse(localStorage.getItem(this._impChave()) || '{}'); } catch (e) {}
+    const E = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    let d = document.getElementById('fm-imp-dlg'); if (d) d.remove();
+    d = document.createElement('div'); d.id = 'fm-imp-dlg';
+    d.style.cssText = 'position:fixed;inset:0;z-index:6000;background:rgba(20,28,24,.55);display:flex;align-items:center;justify-content:center;padding:14px';
+    const C = 'style="display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;border:1px solid #bbb;border-radius:4px;background:#fff;color:#222;font:13px system-ui,Arial"';
+    d.innerHTML = '<div style="background:#fff;color:#222;border-radius:8px;padding:16px 18px;width:min(470px,100%);font:13px/1.4 system-ui,Arial,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.4)">' +
+      '<b style="font-size:15px">Imprimir o mapa</b><div style="color:#555;margin:2px 0 10px">O cabeçalho sai acima do mapa, na impressão ou no PDF.</div>' +
+      '<label style="display:block;margin-bottom:8px">Título <input id="fm-imp-tit" type="text" maxlength="120" value="' + E(salvo.titulo || ('Mapa de ' + mun)) + '" ' + C + '></label>' +
+      '<label style="display:block;margin-bottom:8px">Subtítulo <input id="fm-imp-sub" type="text" maxlength="160" value="' + E(salvo.subtitulo || '') + '" placeholder="ex.: Cadastro imobiliário — lotes e quadras" ' + C + '></label>' +
+      '<label style="display:block;margin-bottom:6px">Brasão ou logotipo (imagem PNG, JPG ou SVG, até 400 kB) <input id="fm-imp-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" ' + C + '></label>' +
+      '<div id="fm-imp-prev" style="min-height:8px;margin-bottom:6px"></div>' +
+      '<label style="display:flex;gap:6px;align-items:center;margin-bottom:12px"><input id="fm-imp-lembrar" type="checkbox" checked> lembrar neste navegador para as próximas impressões</label>' +
+      '<div id="fm-imp-msg" style="color:#b23b00;min-height:16px"></div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end"><button id="fm-imp-nao" style="padding:7px 12px;border:1px solid #bbb;background:#f4f4f4;color:#222;border-radius:5px;cursor:pointer">Cancelar</button>' +
+      '<button id="fm-imp-ok" style="padding:7px 14px;border:0;background:#1b7a3d;color:#fff;font-weight:700;border-radius:5px;cursor:pointer">🖨 Imprimir</button></div></div>';
+    document.body.appendChild(d);
+    let logo = salvo.logo || '';
+    const prev = () => { d.querySelector('#fm-imp-prev').innerHTML = logo ? '<img src="' + E(logo) + '" alt="" style="max-height:54px;max-width:160px;vertical-align:middle"> <button id="fm-imp-tirar" style="margin-left:8px;border:1px solid #bbb;background:#f4f4f4;color:#222;border-radius:4px;cursor:pointer;padding:2px 8px">Tirar a imagem</button>' : '';
+      const b = d.querySelector('#fm-imp-tirar'); if (b) b.onclick = () => { logo = ''; d.querySelector('#fm-imp-logo').value = ''; prev(); }; };
+    prev();
+    d.querySelector('#fm-imp-logo').onchange = e => {
+      const f = e.target.files && e.target.files[0], msg = d.querySelector('#fm-imp-msg'); msg.textContent = '';
+      if (!f) return;
+      if (!/^image\/(png|jpeg|svg\+xml|webp)$/.test(f.type)) { msg.textContent = 'Use uma imagem PNG, JPG, SVG ou WebP.'; e.target.value = ''; return; }
+      if (f.size > 400 * 1024) { msg.textContent = 'A imagem tem ' + Math.round(f.size / 1024) + ' kB; o limite é 400 kB.'; e.target.value = ''; return; }
+      const r = new FileReader(); r.onload = () => { logo = String(r.result); prev(); }; r.readAsDataURL(f);
+    };
+    d.querySelector('#fm-imp-nao').onclick = () => d.remove();
+    d.querySelector('#fm-imp-ok').onclick = () => {
+      const o = { titulo: d.querySelector('#fm-imp-tit').value.trim() || ('Mapa de ' + mun), subtitulo: d.querySelector('#fm-imp-sub').value.trim(), logo };
+      try { if (d.querySelector('#fm-imp-lembrar').checked) localStorage.setItem(this._impChave(), JSON.stringify(o)); else localStorage.removeItem(this._impChave()); } catch (e) {}
+      d.remove(); this._imprimirCom(o);
+    };
+    d.querySelector('#fm-imp-tit').focus();
+  },
+  _imprimirCom(o) {
+    const m = this._map, pag = document.getElementById('p-mapa'), wrap = pag && pag.querySelector('.map-wrap');
+    const E = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    if (!document.getElementById('fm-imp-css')) { const st = document.createElement('style'); st.id = 'fm-imp-css';
+      // o cabeçalho vai dentro da moldura do mapa, numa faixa branca no topo: onde o mapa sair na folha, o cabeçalho sai junto
+      st.textContent = '#fm-imp-cab{display:none}@media print{body.fm-imprimindo #p-mapa .page-header{display:none!important}' +
+        'body.fm-imprimindo #fm-imp-cab{display:flex!important;position:absolute;left:0;right:0;top:0;z-index:2000;box-sizing:border-box;align-items:center;gap:12px;padding:2mm 3mm;border-bottom:1.5px solid #222;color:#000;background:#fff}' +
+        'body.fm-imprimindo #fm-imp-cab img{height:18mm;width:auto;max-width:40mm;flex:0 0 auto}body.fm-imprimindo #fm-imp-cab h1{margin:0;font:700 16pt Arial,sans-serif;color:#000}' +
+        'body.fm-imprimindo #fm-imp-cab p{margin:2px 0 0;font:11pt Arial,sans-serif;color:#222}body.fm-imprimindo #fm-imp-cab small{font:8.5pt Arial,sans-serif;color:#333;text-align:right;white-space:nowrap}}';
+      document.head.appendChild(st); }
+    const antigo = document.getElementById('fm-imp-cab'); if (antigo) antigo.remove();
+    const cab = document.createElement('div'); cab.id = 'fm-imp-cab';
+    cab.innerHTML = (o.logo ? '<img src="' + E(o.logo) + '" alt="">' : '') + '<div style="flex:1"><h1>' + E(o.titulo) + '</h1>' + (o.subtitulo ? '<p>' + E(o.subtitulo) + '</p>' : '') + '</div>' +
+      '<small>' + E(new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '<br>SGA · SIRGAS 2000</small>';
+    m.getContainer().appendChild(cab);
+    let pagina = document.getElementById('fm-imp-pag');
+    if (!pagina) { pagina = document.createElement('style'); pagina.id = 'fm-imp-pag'; pagina.textContent = '@page{size:A4 landscape;margin:10mm}'; document.head.appendChild(pagina); }
     document.body.classList.add('fm-imprimindo');
-    m.invalidateSize();
-    setTimeout(() => {
+    m.invalidateSize({ animate: false });
+    this._aviso('Preparando a impressão…');
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'impressão do mapa: ' + o.titulo.slice(0, 80));
+    // espera o fundo do mapa e as camadas terminarem de carregar no tamanho da folha (no máximo 8 s)
+    const self = this, t0 = Date.now();
+    const carregando = () => { let c = false; m.eachLayer(l => { if (l instanceof L.TileLayer && l.isLoading && l.isLoading()) c = true; }); return c; };
+    const tentar = () => {
+      const dt = Date.now() - t0;
+      if ((dt < 1500 || carregando()) && dt < 8000) { setTimeout(tentar, 250); return; }
+      let feito = false;
+      const fim = () => { if (feito) return; feito = true; window.removeEventListener('afterprint', fim); self._fimImpressao(cab); };
+      window.addEventListener('afterprint', fim);
+      const antes = Date.now();
       window.print();
-      document.body.classList.remove('fm-imprimindo');
-      if (t) t.textContent = antes;
-      m.invalidateSize();
-    }, 400);
+      // onde a janela de impressão segura a página (computador), ao voltar já terminou; no celular ela volta na hora e o aviso "afterprint" encerra
+      if (Date.now() - antes > 500) fim(); else setTimeout(fim, 60000);
+    };
+    setTimeout(tentar, 400);
+  },
+  _fimImpressao(cab) {
+    document.body.classList.remove('fm-imprimindo');
+    if (cab) cab.remove();
+    const pagina = document.getElementById('fm-imp-pag'); if (pagina) pagina.remove();
+    this._map.invalidateSize({ animate: false });
   },
 
   /* ── coordenadas do cursor ──────────────────────────────────────────── */

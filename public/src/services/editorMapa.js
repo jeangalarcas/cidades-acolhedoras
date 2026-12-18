@@ -38,7 +38,7 @@ const EditorMapa = {
     this._fg = L.geoJSON(null, {
       style: () => Object.assign({}, self.BASE),
       pointToLayer: (f, ll) => L.circleMarker(ll, Object.assign({ radius: 6 }, self.BASE, { fillOpacity: 0.9 })),
-      onEachFeature(f, l) { l.on('click', e => { if (self._modo) return; L.DomEvent.stopPropagation(e); self._alternar(l); }); },
+      onEachFeature(f, l) { l.on('click', e => { if (self._modo || self._cap) return; L.DomEvent.stopPropagation(e); self._alternar(l); }); },
     });
     if (m.pm) {
       try { m.pm.setLang('pt_br'); } catch (e) {}
@@ -109,7 +109,8 @@ const EditorMapa = {
     this._vals = this._vals || {};
     const chaveSel = [...this._sel].sort().join(',');                 // seleção mudou: inscrição e lote digitados não valem para a nova
     if (chaveSel !== this._chaveSel) { this._chaveSel = chaveSel; ['edg-insc', 'edg-cod'].forEach(i => { delete this._vals[i]; const e = document.getElementById(i); if (e) e.removeAttribute('id'); }); }
-    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    { const e = document.getElementById('edc-lado'); if (e) this._vals['edc-lado'] = e.checked; }
     const V = (i, pad) => this.esc(i in this._vals ? this._vals[i] : pad);
     const cx = document.getElementById('edm-coord'), caixa = cx && cx.firstChild ? cx.removeChild(cx.firstChild) : null;
     const n = this._fg.getLayers().length, sel = this._selecionadas();
@@ -131,6 +132,7 @@ const EditorMapa = {
         B('▭ Retângulo', "desenhar('Rectangle')", 'Dois cliques: cantos opostos', on('Rectangle')) +
         B('⌨ Coordenadas', 'abrirCoordenadas()', 'Criar digitando coordenadas (UTM ou graus) ou azimute e distância') + '</div>' +
       '<div id="edm-coord"></div>' +
+      (this._htmlCurvas ? this._htmlCurvas(B, k => (this._modoCurva === k ? ' edm-on' : ''), V, sel) : '') +
       '<h4>Editar com o mouse</h4><div class="edm-linha">' +
         B('◇ Vértices', "modo('vertices')", 'Mover, incluir (arrastando o ponto do meio da aresta) e remover vértices (clique com o botão direito)', on('vertices'), n > 0) +
         B('✥ Arrastar', "modo('arrastar')", 'Arrastar a feição inteira', on('arrastar'), n > 0) +

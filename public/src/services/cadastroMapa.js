@@ -534,7 +534,7 @@ const CadastroMapa = {
     if (this._svOn) { m.off('click', this._svOn); this._svOn = null; this._captura = null; m.getContainer().style.cursor = ''; if (bt) bt.classList.remove('on'); return; }
     m.getContainer().style.cursor = 'crosshair'; if (bt) bt.classList.add('on');
     this._captura = true;               // clique sobre um lote não abre a ficha enquanto se escolhe o ponto
-    this._svOn = e => { m.off('click', this._svOn); this._svOn = null; this._captura = null; m.getContainer().style.cursor = ''; if (bt) bt.classList.remove('on'); this.streetView(e.latlng.lat, e.latlng.lng); };
+    this._svOn = e => { m.off('click', this._svOn); this._svOn = null; this._captura = null; m.getContainer().style.cursor = ''; if (bt) bt.classList.remove('on'); setTimeout(() => m.closePopup(), 0); this.streetView(e.latlng.lat, e.latlng.lng); };
     m.on('click', this._svOn);
   },
 
