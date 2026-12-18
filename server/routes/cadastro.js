@@ -550,7 +550,10 @@ router.get('/:ibge/historico', exigirLogin, async (req, res) => {
   try {
     const { rows } = await db.query(
       `SELECT h.id, h.camada, h.feicao_id, h.operacao, h.motivo, h.usuario_email, h.feito_em, h.grupo,
-              coalesce(h.depois, h.antes) - 'geom' - 'atributos' AS dados
+              coalesce(h.depois, h.antes) - 'geom' - 'atributos' AS dados,
+              CASE h.camada WHEN 'lotes'   THEN EXISTS (SELECT 1 FROM cad_lotes x       WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
+                            WHEN 'quadras' THEN EXISTS (SELECT 1 FROM cad_quadras x     WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
+                            ELSE                EXISTS (SELECT 1 FROM cad_logradouros x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id) END AS existe
          FROM cad_historico h
         WHERE h.cod_ibge = $1 AND ($2::text IS NULL OR h.camada = $2) AND ($3::bigint IS NULL OR h.feicao_id = $3)
         ORDER BY h.feito_em DESC, h.id DESC LIMIT $4`, [ibge, camada, id, limite]);

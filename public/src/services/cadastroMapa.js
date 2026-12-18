@@ -537,7 +537,6 @@ const CadastroMapa = {
           await this._enviar('PUT', '/feicao/lotes/' + f.id, { motivo, properties: { inscricao: c.querySelector('#cdf-insc').value, cod_lote: c.querySelector('#cdf-cod').value } });
           this.recarregar(); await this.abrirLote(f.id);
         } else {
-          if (!window.confirm('Excluir do cadastro o lote ' + (f.cod_lote || f.id) + '?')) return;
           await this._enviar('DELETE', '/feicao/lotes/' + f.id, { motivo });
           this.fecharFicha(); this.recarregar(); this._status('Lote excluído do cadastro. Para desfazer, use o Histórico.');
         }
@@ -559,10 +558,14 @@ const CadastroMapa = {
       const [r, adm] = await Promise.all([this._get('/historico?limite=100' + (filtro.camada ? '&camada=' + filtro.camada : '') + (filtro.id ? '&id=' + filtro.id : '')), this._admin()]);
       if (!r.instalado) { folha.innerHTML = '<div class="cdt-aviso">O histórico do cadastro ainda não foi instalado no banco.</div>'; return; }
       const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro' };
-      folha.innerHTML = '<style>' + this._cssDoc() + '</style><div class="doc">' + (r.itens.length ? '<table class="v"><thead><tr><th>Nº</th><th>Data</th><th>Operação</th><th>Feição</th><th>Usuário</th><th>Motivo</th><th></th></tr></thead><tbody>' +
-        r.itens.map(h => '<tr><td>' + h.id + '</td><td class="g">' + E(new Date(h.feito_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td>' + E(nomeOp[h.operacao] || h.operacao) + '</td>' +
-          '<td>' + E(nomeCam[h.camada] || h.camada) + ' ' + E((h.dados && (h.dados.cod_lote || h.dados.nome)) || '') + ' <span style="color:#777">(id ' + h.feicao_id + ')</span></td><td>' + E(h.usuario_email || '') + '</td><td>' + E(h.motivo) + '</td>' +
-          '<td class="g"><button class="cdt-b" data-ver="' + h.id + '">Antes e depois</button>' + (adm ? ' <button class="cdt-b" data-rest="' + h.id + '" title="Volta a feição ao estado anterior a esta alteração">Restaurar</button>' : '') + '</td></tr>').join('') +
+      // Restaurar só aparece onde tem efeito: desfazer uma inclusão exige que a feição ainda exista; desfazer uma exclusão, que ela não exista
+      const podeRest = h => adm && (h.operacao === 'inclusao' ? h.existe : h.operacao === 'exclusao' ? !h.existe : h.operacao === 'alteracao' || h.operacao === 'restauracao');
+      const semRest = h => (!adm ? '' : h.operacao === 'inclusao' && !h.existe ? '<span class="cdt-cinza">feição já retirada</span>' : h.operacao === 'exclusao' && h.existe ? '<span class="cdt-cinza">feição já de volta</span>' : '');
+      const aviso = this._histAviso ? '<div class="cdt-ok">' + E(this._histAviso) + '</div>' : ''; this._histAviso = '';
+      folha.innerHTML = '<style>' + this._cssDoc() + '</style><div class="doc">' + aviso + (r.itens.length ? '<table class="v hist"><thead><tr><th>Nº</th><th>Data</th><th>Operação</th><th>Feição</th><th class="oc">Usuário</th><th>Motivo</th><th></th></tr></thead><tbody>' +
+        r.itens.map(h => '<tr><td class="nu">' + h.id + '</td><td>' + E(new Date(h.feito_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td class="op">' + E(nomeOp[h.operacao] || h.operacao) + '</td>' +
+          '<td>' + E(nomeCam[h.camada] || h.camada) + ' ' + E((h.dados && (h.dados.cod_lote || h.dados.nome)) || '') + ' <span style="color:#777">(id ' + h.feicao_id + ')</span></td><td class="oc">' + E(h.usuario_email || '') + '</td><td class="mo">' + E(h.motivo) + '</td>' +
+          '<td class="bt"><button class="cdt-b" data-ver="' + h.id + '">Antes e depois</button>' + (podeRest(h) ? '<button class="cdt-b" data-rest="' + h.id + '" title="Volta a feição ao estado anterior a esta alteração">Restaurar</button>' : semRest(h)) + '</td></tr>').join('') +
         '</tbody></table>' : '<p>Nenhuma alteração registrada.</p>') + '<div id="cdh-det"></div></div>';
       folha.querySelectorAll('[data-ver]').forEach(b => { b.onclick = () => this._verHistorico(+b.dataset.ver); });
       folha.querySelectorAll('[data-rest]').forEach(b => { b.onclick = () => this._restaurar(+b.dataset.rest); });
@@ -583,12 +586,26 @@ const CadastroMapa = {
       det.scrollIntoView({ block: 'nearest' });
     } catch (e) { det.innerHTML = '<div class="cdt-aviso">' + this.esc(e.message) + '</div>'; }
   },
-  async _restaurar(hid) {
-    const motivo = window.prompt('Restaurar a feição ao estado anterior ao registro nº ' + hid + '.\nMotivo (obrigatório):');
-    if (motivo == null) return;
-    if (motivo.trim().length < 5) { window.alert('Informe o motivo (pelo menos 5 caracteres).'); return; }
-    try { await this._enviar('POST', '/historico/' + hid + '/restaurar', { motivo: motivo.trim() }); this.recarregar(); this.fecharFicha(); await this.abrirHistorico(this._histFiltro); }
-    catch (e) { window.alert(e.message); }
+  _restaurar(hid) {
+    const det = document.getElementById('cdh-det'); if (!det) return;
+    det.innerHTML = '<h2>Restaurar: voltar a feição ao estado anterior ao registro nº ' + hid + '</h2><div class="cdt-caixa">' +
+      '<label>Motivo (obrigatório, pelo menos 5 caracteres) <input id="cdr-mot" type="text" maxlength="300" placeholder="ex.: inclusão feita por engano"></label>' +
+      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="cdr-ok">Confirmar a restauração</button><button class="cdt-b" id="cdr-nao">Cancelar</button></div>' +
+      '<div id="cdr-msg" class="cdt-aviso" style="display:none"></div></div>';
+    const msg = det.querySelector('#cdr-msg'), diz = t => { msg.textContent = t; msg.style.display = ''; };
+    det.querySelector('#cdr-nao').onclick = () => { det.innerHTML = ''; };
+    det.querySelector('#cdr-ok').onclick = async () => {
+      const motivo = det.querySelector('#cdr-mot').value.trim(), b = det.querySelector('#cdr-ok');
+      if (motivo.length < 5) return diz('Informe o motivo (pelo menos 5 caracteres).');
+      b.disabled = true; b.textContent = 'Restaurando…';
+      try {
+        const r = await this._enviar('POST', '/historico/' + hid + '/restaurar', { motivo });
+        this._histAviso = 'Restauração feita (registro nº ' + hid + '): a feição id ' + r.id + (r.existe ? ' voltou ao estado anterior.' : ' saiu do cadastro.');
+        this.recarregar(); this.fecharFicha(); await this.abrirHistorico(this._histFiltro);
+      } catch (e) { b.disabled = false; b.textContent = 'Confirmar a restauração'; diz('Não foi possível restaurar: ' + e.message); }
+    };
+    det.scrollIntoView({ block: 'nearest' }); const fo = document.getElementById('cdh-folha'); if (fo) fo.scrollLeft = 0;
+    det.querySelector('#cdr-mot').focus({ preventScroll: true });
   },
   /** croqui simples (em graus, ajustado pela latitude): antes tracejado, depois cheio */
   _croquiAntesDepois(a, d) {
@@ -622,6 +639,21 @@ const CadastroMapa = {
       .cdt-tab th{text-align:left;font-weight:600;color:#555;padding:3px 8px 3px 0;vertical-align:top;white-space:nowrap}
       .cdt-tab td{padding:3px 0;color:#111;word-break:break-word}
       .cdt-cinza{color:#777}
+      .cdt-ok{background:#e6f4ea;border:1px solid #8fc7a1;color:#14532d;border-radius:4px;padding:6px 8px;margin:0 0 8px}
+      .cdt-folha table.hist td.bt{white-space:nowrap}.cdt-folha table.hist td.bt .cdt-b{margin:1px 3px 1px 0}
+      @media (max-width:720px){
+        .cdt-modal{padding:4px}.cdt-folha{margin:6px auto;padding:10px 8px;width:calc(100% - 8px)}
+        .cdt-folha table.hist,.cdt-folha table.hist tbody{display:block;width:100%;border:0}
+        .cdt-folha table.hist thead,.cdt-folha table.hist .oc{display:none}
+        .cdt-folha table.hist tr{display:block;border:1px solid #999;border-radius:4px;margin:0 0 8px;padding:7px 8px;background:#fff}
+        .cdt-folha table.hist td{display:inline;border:0;padding:0 8px 0 0;font-size:12px}
+        .cdt-folha table.hist td.op{font-weight:700}
+        .cdt-folha table.hist td.nu{color:#555}.cdt-folha table.hist td.nu::before{content:'nº '}
+        .cdt-folha table.hist td.mo{display:block;margin:4px 0 0;padding:0}
+        .cdt-folha table.hist td.bt{display:flex;gap:6px;align-items:center;margin:6px 0 0;padding:0;white-space:normal}
+        .cdt-folha table.hist td.bt .cdt-b{flex:1;margin:0;padding:7px 6px}
+        .cdt-painel,.cdt-res{left:6px;right:6px;width:auto}
+      }
       .cdt-caixa{background:#f7f9f8;border:1px solid #dde5e0;border-radius:5px;padding:6px 8px;margin:6px 0;display:flex;flex-direction:column;gap:5px}
       .cdt-caixa label{display:flex;flex-direction:column;gap:2px;color:#333}
       .cdt-caixa input{background:#fff!important;color:#222!important;border:1px solid #bbb!important;border-radius:3px;padding:3px 5px;font-size:12px}
