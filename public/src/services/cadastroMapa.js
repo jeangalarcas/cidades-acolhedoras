@@ -201,14 +201,17 @@ const CadastroMapa = {
       this._status('');
       const E = x => this.esc(x), linhas = [];
       r.lotes.forEach(l => linhas.push('<button class="cdt-item" data-t="lote" data-id="' + l.id + '" data-lat="' + l.lat + '" data-lon="' + l.lon + '">' +
-        '<b>Lote ' + E(l.cod_lote || 's/ código') + '</b> · inscrição ' + E(l.inscricao || 'não informada') + '</button>'));
+        '<b>Lote ' + E(l.cod_lote || 's/ código') + '</b> · inscrição ' + E(l.inscricao || 'não informada') + (String(l.id) === q || !l.cod_lote ? ' · id ' + l.id : '') + '</button>'));
       r.quadras.forEach(x => linhas.push('<button class="cdt-item" data-t="quadra" data-lat="' + x.lat + '" data-lon="' + x.lon + '"><b>Quadra ' + E(x.nome) + '</b>' +
         (x.situacao ? ' · ' + E(x.situacao) : '') + '</button>'));
       r.logradouros.forEach(x => linhas.push('<button class="cdt-item" data-t="rua" data-bbox="' + (x.bbox || []).join(',') + '"><b>' + E(x.nome) + '</b> · ' +
         x.trechos + (x.trechos === 1 ? ' trecho' : ' trechos') + '</button>'));
       caixa.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h4>Resultado da busca por “' + E(q) + '”</h4>' +
-        (linhas.length ? linhas.join('') : '<div class="cdt-nota">Nada encontrado no cadastro deste município.</div>');
+        (r.retirado ? '<div class="cdt-nota">O lote id ' + r.retirado.id + ' não está mais no cadastro: foi retirado em ' +
+          E(new Date(r.retirado.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '. <button class="cdt-b" data-hist="' + r.retirado.id + '">Ver histórico</button></div>' : '') +
+        (linhas.length ? linhas.join('') : (r.retirado ? '' : '<div class="cdt-nota">Nada encontrado no cadastro deste município.</div>'));
       caixa.querySelector('.cdt-x').onclick = () => caixa.remove();
+      caixa.querySelectorAll('[data-hist]').forEach(b => { b.onclick = () => this.abrirHistorico({ camada: 'lotes', id: +b.dataset.hist, titulo: 'Lote ' + b.dataset.hist }); });
       caixa.querySelectorAll('.cdt-item').forEach(b => { b.onclick = () => this._irPara(b.dataset); });
     } catch (e) { caixa.remove(); this._status(e.message, true); }
   },

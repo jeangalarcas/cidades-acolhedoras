@@ -108,6 +108,7 @@ router.get('/:ibge/busca', exigirLogin, async (req, res) => {
   if (q.length < 2) return res.status(400).json({ erro: 'digite pelo menos 2 caracteres' });
   const like = q.replace(/[\\%_]/g, '\\$&');
   const digitos = q.replace(/\D/g, '');
+  const idBusca = /^[1-9]\d{0,11}$/.test(q) ? q : null;        // o número interno do lote (o "id" que o histórico mostra)
   try {
     const centro = `extensions.ST_X(extensions.ST_PointOnSurface(geom)) AS lon, extensions.ST_Y(extensions.ST_PointOnSurface(geom)) AS lat`;
     // inscrição: começa com o que foi digitado; com 4 dígitos ou mais, também em qualquer posição. Código do lote: igual.
@@ -116,9 +117,19 @@ router.get('/:ibge/busca', exigirLogin, async (req, res) => {
     const lotes = await db.query(
       `SELECT id, inscricao, cod_lote, ${centro}
          FROM cad_lotes
-        WHERE cod_ibge = $1 AND (inscricao LIKE $2 OR inscricao LIKE $3 OR cod_lote = $4)
-        ORDER BY (inscricao = $4) DESC, (inscricao LIKE $2) DESC, inscricao NULLS LAST
-        LIMIT 15`, [ibge, comeca, contem, q]);
+        WHERE cod_ibge = $1 AND (inscricao LIKE $2 OR inscricao LIKE $3 OR cod_lote = $4 OR id = $5::bigint)
+        ORDER BY (inscricao = $4) DESC, (cod_lote = $4) DESC, (id = $5::bigint) DESC, (inscricao LIKE $2) DESC, inscricao NULLS LAST
+        LIMIT 15`, [ibge, comeca, contem, q, idBusca]);
+    // número que não é de nenhum lote do cadastro, mas é de um lote que já esteve nele: avisa, em vez de "nada encontrado"
+    let retirado = null;
+    if (idBusca != null && !lotes.rows.some(r => String(r.id) === idBusca)) {
+      try {
+        const h = await db.query(
+          `SELECT id, operacao, feito_em, (depois IS NULL) AS fora FROM cad_historico
+            WHERE cod_ibge = $1 AND camada = 'lotes' AND feicao_id = $2::bigint ORDER BY id DESC LIMIT 1`, [ibge, idBusca]);
+        if (h.rows[0] && h.rows[0].fora) retirado = { camada: 'lotes', id: Number(idBusca), registro: Number(h.rows[0].id), em: h.rows[0].feito_em };
+      } catch (e) { if (e.code !== '42P01') throw e; }                 // sem a tabela de histórico, só não há o aviso
+    }
     const quadras = await db.query(
       `SELECT id, nome, situacao, ${centro}
          FROM cad_quadras WHERE cod_ibge = $1 AND lower(nome) = lower($2) ORDER BY id LIMIT 10`, [ibge, q]);
@@ -134,6 +145,7 @@ router.get('/:ibge/busca', exigirLogin, async (req, res) => {
       lotes: lotes.rows.map(r => ({ id: Number(r.id), inscricao: r.inscricao, cod_lote: r.cod_lote, lon: r.lon, lat: r.lat })),
       quadras: quadras.rows.map(r => ({ id: Number(r.id), nome: r.nome, situacao: r.situacao, lon: r.lon, lat: r.lat })),
       logradouros: ruas.rows.map(r => ({ nome: r.nome, trechos: r.trechos, bbox: caixa(r.caixa) })),
+      retirado,
     });
   } catch (e) { falha(res, e); }
 });
