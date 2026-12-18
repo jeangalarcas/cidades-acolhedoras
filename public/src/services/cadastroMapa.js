@@ -176,6 +176,7 @@ const CadastroMapa = {
       c.camada.clearLayers(); c.camada.addData(fc);
       c.caixa = fc.truncado ? null : carregada;
       if (window.CamadasMapa && CamadasMapa._est && CamadasMapa._est['cad:' + k]) CamadasMapa._aplicarEstilo('cad:' + k);
+      if (window.TematicoMapa) TematicoMapa.reaplicar('cad:' + k);      // o tema vale também para as feições que acabaram de chegar
       if (window.CamadasMapa && CamadasMapa._reordenar) CamadasMapa._reordenar();
       if (this._sel) this._sel.bringToFront();
       this._status(fc.truncado ? ('Há mais ' + def.rotulo.toLowerCase() + ' nesta área do que cabe de uma vez (' + this.num(fc.total, 0) + ' mostrados): aproxime o mapa.') : (this._msgZoom || ''), fc.truncado);
@@ -754,6 +755,7 @@ const CadastroMapa = {
       .cdt-caixa{background:#f7f9f8;border:1px solid #dde5e0;border-radius:5px;padding:6px 8px;margin:6px 0;display:flex;flex-direction:column;gap:5px}
       .cdt-caixa label{display:flex;flex-direction:column;gap:2px;color:#333}
       .cdt-caixa input{background:#fff!important;color:#222!important;border:1px solid #bbb!important;border-radius:3px;padding:3px 5px;font-size:12px}
+      .cdt-caixa select{background:#fff!important;color:#222!important;border:1px solid #bbb!important;border-radius:3px;padding:3px 5px;font-size:12px;max-width:100%}
       .cdt-nota{color:#666;font-size:10.5px;margin:6px 0 2px}
       .cdt-aviso{background:#fff4e0;border:1px solid #f0c36d;color:#6b4300;border-radius:4px;padding:5px 7px;margin:6px 0}
       .cdt-painel details{margin:6px 0}.cdt-painel summary{cursor:pointer;color:#234}
