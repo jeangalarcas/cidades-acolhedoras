@@ -51,7 +51,7 @@ const CadastroMapa = {
   iniciar(m) {
     if (!m || this._map === m) return;
     this._map = m; this._c = {}; this._sel = null; this._ibge = null; this._resumo = null;
-    this._css();
+    this._css(); this._vigiarBusca();
     m.on('moveend', () => { clearTimeout(this._t); this._t = setTimeout(() => this._atualizar(), 250); });
     clearInterval(this._relogio);
     this._relogio = setInterval(() => this.verificar(), 4000);     // o município pode ser trocado sem recarregar a página
@@ -103,9 +103,18 @@ const CadastroMapa = {
     return (this._c[k] = { camada, ligada: false, caixa: null, ctrl: null });
   },
   /** usado pelo painel "Camadas e estilos" */
+  /* A busca do cadastro não é campo de login: o navegador às vezes a preenche sozinho com o e-mail salvo.
+     O que aparecer nela sem o campo estar em uso (sem foco) não foi digitado e é apagado. */
+  _vigiarBusca() {
+    if (this._vigiaBusca) return; this._vigiaBusca = true;
+    const campo = () => document.getElementById('cad-q');
+    const emUso = el => document.activeElement === el;
+    document.addEventListener('input', e => { const el = e.target; if (el && el.id === 'cad-q') { if (emUso(el)) this._qUsuario = el.value; else if (el.value) el.value = this._qUsuario || ''; } }, true);
+    setInterval(() => { const el = campo(); if (el && !emUso(el) && el.value && el.value !== (this._qUsuario || '')) el.value = this._qUsuario || ''; }, 1500);
+  },
   camadasParaPainel() {
     if (!this._map || !this._resumo || !this._resumo.disponivel) return [];
-    return Object.keys(this._defs).map(k => ({ chave: k, nome: this._defs[k].nome, camada: this._camada(k).camada }));
+    return Object.keys(this._defs).map(k => ({ chave: k, nome: this._defs[k].nome, camada: this._camada(k).camada, estilo: this._defs[k].estilo }));
   },
   _botao(k, on) { const b = document.getElementById('cad-' + k); if (b) b.className = on ? 'layer-btn on-blue' : 'layer-btn'; },
   _status(t, alerta) {

@@ -52,7 +52,7 @@ const MapaPage = {
         <button id="cad-quadras"     class="layer-btn" onclick="CadastroMapa.toggle('quadras')" title="Quadras do cadastro (a partir do zoom 14)">▦ Quadras</button>
         <button id="cad-lotes"       class="layer-btn" onclick="CadastroMapa.toggle('lotes')" title="Lotes do cadastro (a partir do zoom 16). Clique num lote para abrir a ficha.">▱ Lotes</button>
         <button id="cad-logradouros" class="layer-btn" onclick="CadastroMapa.toggle('logradouros')" title="Eixos de logradouro do cadastro (a partir do zoom 14)">🛣 Eixos de logradouro</button>
-        <input id="cad-q" type="search" placeholder="Inscrição, lote, quadra ou logradouro" aria-label="Buscar no cadastro" onkeydown="if(event.key==='Enter')CadastroMapa.buscar()">
+        <input id="cad-q" type="search" name="busca-cadastro" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Inscrição, lote, quadra ou logradouro" aria-label="Buscar no cadastro" onkeydown="if(event.key==='Enter')CadastroMapa.buscar()">
         <button class="layer-btn" onclick="CadastroMapa.buscar()" title="Busca por inscrição imobiliária, código do lote, número da quadra ou nome do logradouro">🔎 Buscar</button>
         <button class="layer-btn" onclick="CadastroMapa.abrirHistorico()" title="Alterações do cadastro: quem, quando, motivo, antes e depois; o administrador pode restaurar">🕘 Histórico</button>
         <span id="cad-status" style="font-size:11px;color:var(--text-2)"></span>
