@@ -204,7 +204,8 @@ const CadastroMapa = {
       r.lotes.forEach(l => linhas.push('<button class="cdt-item" data-t="lote" data-id="' + l.id + '" data-lat="' + l.lat + '" data-lon="' + l.lon + '">' +
         '<b>Lote ' + E(l.cod_lote || 's/ código') + '</b> · inscrição ' + E(l.inscricao || 'não informada') + (String(l.id) === q || !l.cod_lote ? ' · id ' + l.id : '') + '</button>'));
       r.quadras.forEach(x => linhas.push('<button class="cdt-item" data-t="quadra" data-lat="' + x.lat + '" data-lon="' + x.lon + '"><b>Quadra ' + E(x.nome) + '</b>' +
-        (x.situacao ? ' · ' + E(x.situacao) : '') + '</button>'));
+        (x.situacao ? ' · ' + E(x.situacao) : '') + '</button>' +
+        (window.AnexosCadastro ? '<button class="cdt-b" data-anx="' + x.id + '" data-nome="' + E(x.nome) + '" style="margin:0 0 6px 8px" title="Arquivos anexados a esta quadra">📎 Anexos da quadra ' + E(x.nome) + '</button>' : '')));
       r.logradouros.forEach(x => linhas.push('<button class="cdt-item" data-t="rua" data-bbox="' + (x.bbox || []).join(',') + '"><b>' + E(x.nome) + '</b> · ' +
         x.trechos + (x.trechos === 1 ? ' trecho' : ' trechos') + '</button>'));
       caixa.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h4>Resultado da busca por “' + E(q) + '”</h4>' +
@@ -214,6 +215,7 @@ const CadastroMapa = {
       caixa.querySelector('.cdt-x').onclick = () => caixa.remove();
       caixa.querySelectorAll('[data-hist]').forEach(b => { b.onclick = () => this.abrirHistorico({ camada: 'lotes', id: +b.dataset.hist, titulo: 'Lote ' + b.dataset.hist }); });
       caixa.querySelectorAll('.cdt-item').forEach(b => { b.onclick = () => this._irPara(b.dataset); });
+      caixa.querySelectorAll('[data-anx]').forEach(b => { b.onclick = () => AnexosCadastro.abrirFeicao('quadras', +b.dataset.anx, 'Quadra ' + b.dataset.nome + ' — anexos'); });
     } catch (e) { caixa.remove(); this._status(e.message, true); }
   },
   _irPara(d) {
@@ -266,12 +268,13 @@ const CadastroMapa = {
           '<button class="cdt-b" id="cdt-zoom">🔍 Aproximar</button>' +
           '<button class="cdt-b" id="cdt-sv" title="Abre o Street View do Google no ponto central do lote, em outra janela">🚶 Street View</button>' +
           '<button class="cdt-b" id="cdt-hist" title="Alterações registradas deste lote">🕘 Histórico</button>' +
-        '</div><div id="cdt-adm"></div>';
+        '</div><div id="cdt-adm"></div><div id="cdt-anexos"></div>';
       p.querySelector('.cdt-x').onclick = () => this.fecharFicha();
       p.querySelector('#cdt-zoom').onclick = () => m.fitBounds(this._sel.getBounds(), { maxZoom: 20, padding: [60, 60] });
       p.querySelector('#cdt-mem').onclick = () => this.abrirMemorial(f.id);
       p.querySelector('#cdt-sv').onclick = () => this.streetView(f.centro.lat, f.centro.lon);
       p.querySelector('#cdt-hist').onclick = () => this.abrirHistorico({ camada: 'lotes', id: f.id, titulo: 'Lote ' + (f.cod_lote || f.id) });
+      if (window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#cdt-anexos'), 'lotes', f.id);
       this._admin().then(adm => { const a = document.getElementById('cdt-adm'); if (!a || !adm || !this._ficha || this._ficha.id !== f.id) return;
         a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="cdt-corr">✎ Corrigir dados</button><button class="cdt-b" id="cdt-exc">🗑 Excluir do cadastro</button></div><div id="cdt-form"></div>';
         a.querySelector('#cdt-corr').onclick = () => this._formFicha('corrigir');

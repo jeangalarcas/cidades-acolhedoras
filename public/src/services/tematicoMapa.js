@@ -5,7 +5,9 @@
  * quadras, eixos), camadas importadas, camadas do IBGE e o desenho.
  * Além dos atributos da camada, oferece a área (polígonos) e o comprimento (linhas), calculados no navegador
  * com o Turf (medida geodésica aproximada: serve para classificar, não substitui a área do memorial).
- * Os temas podem ser salvos, reaplicados, editados e excluídos; ficam guardados neste navegador, por município.
+ * Os temas podem ser salvos, reaplicados, editados e excluídos. Qualquer usuário guarda temas no próprio navegador;
+ * o administrador também grava "temas do município" no servidor, que valem para todos os usuários e podem ser
+ * ativados, desativados e excluídos (rota /api/temas; sem ela habilitada, a tela segue só com os temas do navegador).
  */
 const TematicoMapa = {
   _temas: {},            // id da camada → tema aplicado (classes, calor ou agrupamento)
@@ -194,10 +196,38 @@ const TematicoMapa = {
   /** aplica um tema salvo; a camada é reconhecida pelo id ou, se mudou (camada importada de novo), pelo nome */
   aplicarSalvo(nome) {
     const t = this.salvos().find(x => x.nome === nome); if (!t) throw new Error('Tema não encontrado.');
+    return this._aplicarDef(t);
+  },
+  _aplicarDef(t) {
     const cs = this._camadas(), c = cs.find(x => x.id === t.id) || cs.find(x => x.nome === t.camadaNome);
     if (!c) throw new Error('A camada “' + t.camadaNome + '” não está carregada: ligue-a (e aproxime o mapa, se for do cadastro) e aplique de novo.');
     const tema = JSON.parse(JSON.stringify(t)); tema.id = c.id; tema.camadaNome = c.nome;
     Promise.resolve(this.aplicar(tema)).catch(() => {}); return tema;
+  },
+
+  /* ── temas do município (no servidor: valem para todos os usuários) ───── */
+  _srv: null,                                  // última leitura: { habilitado, admin, itens }
+  async _reqSrv(metodo, caminho, corpo) {
+    const cab = (window.Auth && Auth.headers) ? Auth.headers() : {};
+    const r = await fetch(this._C()._API + '/api/temas/' + this._ibge() + (caminho || ''), { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined });
+    let j = null; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) { const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador grava temas do município.' : (j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e; }
+    return j;
+  },
+  /** lê os temas do município; sem a função habilitada no servidor devolve habilitado:false e a tela não mostra a seção */
+  async carregarServidor() {
+    const nada = { habilitado: false, admin: false, itens: [] };
+    if (!/^\d{7}$/.test(String(this._ibge())) || !this._C()) return (this._srv = nada);
+    try { this._srv = await this._reqSrv('GET'); } catch (e) { this._srv = nada; }
+    return this._srv;
+  },
+  async salvarServidor(nome, tema) {
+    nome = String(nome || '').trim(); if (nome.length < 2) throw new Error('Dê um nome ao tema (pelo menos 2 letras).');
+    return this._reqSrv('POST', '', { nome, tema: JSON.parse(JSON.stringify(tema)) });
+  },
+  aplicarServidor(id) {
+    const t = ((this._srv && this._srv.itens) || []).find(x => String(x.id) === String(id)); if (!t) throw new Error('Tema não encontrado.');
+    return this._aplicarDef(Object.assign({}, t.config, { nome: t.nome }));
   },
 
   /* ── painel ────────────────────────────────────────────────────────────── */
@@ -231,9 +261,11 @@ const TematicoMapa = {
         '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="tm-ok">Aplicar</button><button class="cdt-b" id="tm-tirar">Remover o tema</button></div>'
         : '<div class="cdt-nota">Ligue uma camada (do cadastro, importada ou do IBGE) e, se for do cadastro, aproxime o mapa até as feições aparecerem.</div>') +
       '<div id="tm-msg" class="cdt-nota"></div>' +
-      '<div class="cdt-caixa"><label>Salvar o tema aplicado com o nome <span style="display:flex;gap:6px"><input id="tm-nome" type="text" maxlength="60" style="flex:1" placeholder="ex.: Lotes por área">' +
-        '<button class="cdt-b" id="tm-salvar">Salvar</button></span></label>' +
-        '<div id="tm-salvos"></div></div>';
+      '<div class="cdt-caixa"><label>Salvar o tema aplicado com o nome <input id="tm-nome" type="text" maxlength="60" placeholder="ex.: Lotes por área"></label>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="cdt-b" id="tm-salvar" title="Guarda o tema só neste navegador">Salvar neste navegador</button>' +
+        '<button class="cdt-b cdt-pri" id="tm-salvar-srv" style="display:none" title="Grava o tema no servidor: vale para todos os usuários do município. Com um nome que já existe, substitui o tema.">Salvar para todos</button></div>' +
+        '<div id="tm-salvos"></div></div>' +
+      '<div class="cdt-caixa" id="tm-srv" style="display:none"></div>';
     p.querySelector('.cdt-x').onclick = () => p.remove();
     const q = s => p.querySelector(s), msg = (t, erro) => { const m = q('#tm-msg'); m.textContent = t || ''; m.style.color = erro ? '#b23b00' : ''; };
     if (cs.length) {
@@ -261,7 +293,34 @@ const TematicoMapa = {
       q('#tm-tirar').onclick = () => { this.remover(q('#tm-cam').value); msg('Tema removido desta camada.'); };
     }
     q('#tm-salvar').onclick = () => { try { const t = cs.length && this._temas[q('#tm-cam').value]; if (!t) throw new Error('Aplique um tema antes de salvar.'); this.salvar(q('#tm-nome').value, t); q('#tm-nome').value = ''; this._listarSalvos(msg); msg('Tema salvo neste navegador.'); } catch (e) { msg(e.message, true); } };
+    q('#tm-salvar-srv').onclick = async () => { const b = q('#tm-salvar-srv'); try {
+        const t = cs.length && this._temas[q('#tm-cam').value]; if (!t) throw new Error('Aplique um tema antes de salvar.');
+        b.disabled = true; const r = await this.salvarServidor(q('#tm-nome').value, t); q('#tm-nome').value = '';
+        await this.carregarServidor(); this._listarServidor(msg); msg(r.substituiu ? 'Tema do município “' + r.tema.nome + '” atualizado.' : 'Tema gravado para todos os usuários do município.');
+      } catch (e) { msg(e.message, true); } finally { b.disabled = false; } };
     this._listarSalvos(msg);
+    this._listarServidor(msg);                                       // o que já se sabe; e atualiza com a leitura do servidor
+    this.carregarServidor().then(() => { if (document.getElementById('tm-painel') === p) this._listarServidor(msg); });
+  },
+  _listarServidor(msg) {
+    const d = document.getElementById('tm-srv'), s = this._srv, bs = document.getElementById('tm-salvar-srv'); if (!d) return;
+    if (bs) bs.style.display = s && s.habilitado && s.admin ? '' : 'none';
+    if (!s || !s.habilitado) { d.style.display = 'none'; d.innerHTML = ''; return; }
+    const E = x => this._C().esc(x);
+    d.style.display = '';
+    d.innerHTML = '<b>Temas do município</b><span class="cdt-nota" style="margin:0">Valem para todos os usuários' + (s.admin ? '. Para editar: aplique, mude as opções, aplique e use “Salvar para todos” com o mesmo nome.' : '; só o administrador grava.') + '</span>' +
+      (s.itens.length ? s.itens.map(t => '<div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap"><span style="flex:1;min-width:120px' + (t.ativo ? '' : ';color:#888') + '"><b>' + E(t.nome) + '</b>' + (t.ativo ? '' : ' <i>(desativado)</i>') +
+          '<br><span style="color:#666">' + E(t.camada_nome) + ' · ' + E((t.config && t.config.campoNome) || '') + '</span></span>' +
+          '<button class="cdt-b" data-sap="' + E(t.id) + '">Aplicar</button>' +
+          (s.admin ? '<button class="cdt-b" data-sat="' + E(t.id) + '" data-novo="' + (t.ativo ? '0' : '1') + '" title="' + (t.ativo ? 'Esconde o tema dos demais usuários, sem apagar' : 'Volta a mostrar o tema aos demais usuários') + '">' + (t.ativo ? 'Desativar' : 'Ativar') + '</button>' +
+            '<button class="cdt-b" data-sex="' + E(t.id) + '" title="Apaga o tema do município">Excluir</button>' : '') + '</div>').join('')
+        : '<div class="cdt-nota">Nenhum tema do município' + (s.admin ? ': aplique um tema e use “Salvar para todos”.' : '.') + '</div>');
+    const refaz = async txt => { await this.carregarServidor(); this._listarServidor(msg); msg(txt); };
+    d.querySelectorAll('[data-sap]').forEach(b => { b.onclick = () => { try { const t = this.aplicarServidor(b.dataset.sap); this._montar(t); const m = document.getElementById('tm-msg'); if (m) m.textContent = 'Tema do município “' + t.nome + '” aplicado.'; } catch (e) { msg(e.message, true); } }; });
+    d.querySelectorAll('[data-sat]').forEach(b => { b.onclick = async () => { try { b.disabled = true; await this._reqSrv('PATCH', '/' + b.dataset.sat, { ativo: b.dataset.novo === '1' }); await refaz(b.dataset.novo === '1' ? 'Tema ativado.' : 'Tema desativado: os demais usuários não o veem mais.'); } catch (e) { b.disabled = false; msg(e.message, true); } }; });
+    d.querySelectorAll('[data-sex]').forEach(b => { b.onclick = async () => {
+      if (b.dataset.certo !== '1') { b.dataset.certo = '1'; b.textContent = 'Confirmar exclusão'; b.classList.add('cdt-pri'); return; }      // segundo clique confirma
+      try { b.disabled = true; await this._reqSrv('DELETE', '/' + b.dataset.sex); await refaz('Tema do município excluído.'); } catch (e) { b.disabled = false; msg(e.message, true); } }; });
   },
   _listarSalvos(msg) {
     const d = document.getElementById('tm-salvos'); if (!d) return;

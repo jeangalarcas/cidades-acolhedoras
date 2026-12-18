@@ -23,7 +23,9 @@ app.use('/api/cidadao', require('./routes/cidadao'));
 app.use('/api/cameras', require('./routes/cameras'));
 app.use('/api/acessos', require('./routes/acessos'));
 app.use('/api/push', require('./routes/push'));
+app.use('/api/cadastro', require('./routes/anexos'));     // anexos antes: o envio de arquivo é multipart, não JSON
 app.use('/api/cadastro', require('./routes/cadastro'));
+app.use('/api/temas', require('./routes/temas'));
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
