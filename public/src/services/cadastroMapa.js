@@ -553,8 +553,11 @@ const CadastroMapa = {
       if (motivo.length < 5) { msg.textContent = 'Informe o motivo (pelo menos 5 caracteres).'; return; }
       try {
         if (modo === 'corrigir') {
-          await this._enviar('PUT', '/feicao/lotes/' + f.id, { motivo, properties: { inscricao: c.querySelector('#cdf-insc').value, cod_lote: c.querySelector('#cdf-cod').value } });
+          const insc = c.querySelector('#cdf-insc').value.trim(), cod = c.querySelector('#cdf-cod').value.trim();
+          if (insc === (f.inscricao || '') && cod === (f.cod_lote || '')) { msg.textContent = 'Nada foi alterado: mude a inscrição ou o código do lote antes de gravar.'; return; }
+          await this._enviar('PUT', '/feicao/lotes/' + f.id, { motivo, properties: { inscricao: insc, cod_lote: cod } });
           this.recarregar(); await this.abrirLote(f.id);
+          this._status('Correção gravada no lote ' + (cod || f.id) + '. O registro está no Histórico.');
         } else {
           await this._enviar('DELETE', '/feicao/lotes/' + f.id, { motivo });
           this.fecharFicha(); this.recarregar(); this._status('Lote excluído do cadastro. Para desfazer, use o Histórico.');
