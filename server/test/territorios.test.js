@@ -8,11 +8,14 @@ const path = require('node:path');
 
 process.env.SUPABASE_URL = 'https://exemplo.supabase.co';
 process.env.SUPABASE_ANON_KEY = 'anon-teste';
-const consultas = []; let temDivisoes = true, total = 3, temLote = true;
+const consultas = []; let temDivisoes = true, temSecoes = true, total = 3, temLote = true;
 const dbPath = path.join(__dirname, '..', 'db.js');
 const responder = async (sql, params) => {
   const s = sql.replace(/\s+/g, ' ').trim(); consultas.push({ sql: s, params });
-  if (/to_regclass/.test(s)) return { rows: [{ tem: temDivisoes || !/cad_(bairros|distritos|setores|loteamentos)/.test(s) }] };
+  if (/to_regclass/.test(s)) return { rows: [{ tem: (temDivisoes || !/cad_(bairros|distritos|setores|loteamentos)/.test(s)) && (temSecoes || !/cad_secoes/.test(s)) }] };
+  if (/FROM cad_lotes l, cad_secoes s/.test(s)) return { rows: [{ id: '31', codigo: 'S-1', logradouro: 'RUA A', quadra: '012', lado: 'par', valor_m2: '150.50', testada: '12.345' }] };
+  if (/FROM cad_secoes s, cad_lotes l/.test(s)) return { rows: [{ id: '7', cod_lote: '0007', inscricao: '123', testada: '12.345' }, { id: '8', cod_lote: '0008', inscricao: null, testada: '9' }] };
+  if (/FROM cad_secoes t, LATERAL/.test(s)) return { rows: [{ id: '31', codigo: 'S-1', logradouro: 'RUA A', quadra: '012', lado: 'par', valor_m2: '150.50', observacao: null, w: 1, s: 2, e: 3, n: 4, comprimento_m: '22.5', origem: 'x', atualizado_em: 'x', geom: { type: 'MultiLineString', coordinates: [] } }] };
   if (/^SELECT count\(\*\)::int AS n FROM/.test(s)) return { rows: [{ n: total }] };
   if (/ST_Centroid\(extensions.ST_Extent/.test(s)) return { rows: [{ lon: -51.35, lat: -29.2 }] };
   if (/^SELECT 1 FROM cad_lotes/.test(s)) return { rows: temLote ? [{}] : [] };
@@ -88,11 +91,24 @@ test('divisões do lote: uma por tipo, a menor que contém o ponto interno; sem 
   assert.strictEqual((await chamar('/lote/7/divisoes')).status, 401);
   consultas.length = 0;
   const r = await chamar('/lote/7/divisoes', 'tok-comum');
-  assert.deepStrictEqual(r.corpo, { habilitado: true, bairros: { id: 4, codigo: '07', nome: 'Centro' }, distritos: null, setores: null, loteamentos: null });
+  const sec = [{ id: 31, codigo: 'S-1', logradouro: 'RUA A', quadra: '012', lado: 'par', valor_m2: 150.5, testada_m: 12.35 }];
+  assert.deepStrictEqual(r.corpo, { habilitado: true, secoes: sec, bairros: { id: 4, codigo: '07', nome: 'Centro' }, distritos: null, setores: null, loteamentos: null });
+  const qs = consultas.find(c => /FROM cad_lotes l, cad_secoes s/.test(c.sql));
+  assert.match(qs.sql, /ST_Buffer\(extensions\.ST_Transform\(s\.geom, \$3::int\), \$4::float8, 'endcap=flat'\)/); assert.match(qs.sql, /x\.testada >= \$5::float8/); assert.deepStrictEqual(qs.params, [4307906, 7, 31982, 1, 1]);
   const q = consultas.filter(c => /ST_PointOnSurface\(geom\) AS p/.test(c.sql)); assert.strictEqual(q.length, 4);
   assert.match(q[0].sql, /ST_Contains\(t\.geom, l\.p\) ORDER BY extensions\.ST_Area\(t\.geom\), t\.id LIMIT 1/); assert.deepStrictEqual(q[0].params, [4307906, 7]);
   temLote = false; assert.strictEqual((await chamar('/lote/7/divisoes', 'tok-comum')).status, 404); temLote = true;
   temDivisoes = false; cad._reiniciarEdif(); consultas.length = 0;
-  assert.deepStrictEqual((await chamar('/lote/7/divisoes', 'tok-comum')).corpo, { habilitado: false }); assert.ok(!consultas.some(c => /cad_bairros t/.test(c.sql)));
-  temDivisoes = true; cad._reiniciarEdif();
+  assert.deepStrictEqual((await chamar('/lote/7/divisoes', 'tok-comum')).corpo, { habilitado: false, secoes: sec }); assert.ok(!consultas.some(c => /cad_bairros t/.test(c.sql)));
+  temSecoes = false; cad._reiniciarEdif(); consultas.length = 0;
+  assert.deepStrictEqual((await chamar('/lote/7/divisoes', 'tok-comum')).corpo, { habilitado: false }); assert.ok(!consultas.some(c => /cad_secoes s/.test(c.sql)));
+  temDivisoes = true; temSecoes = true; cad._reiniciarEdif();
+});
+
+test('seção: lotes de frente com a testada de cada um', async () => {
+  const r = await chamar('/entidade/secoes/31', 'tok-comum');
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual([r.corpo.codigo, r.corpo.rotulo, r.corpo.comprimento_m, r.corpo.geometry.type], ['S-1', 'seção', 22.5, 'MultiLineString']);
+  assert.deepStrictEqual(r.corpo.lotes_de_frente, [{ id: 7, cod_lote: '0007', inscricao: '123', testada_m: 12.35 }, { id: 8, cod_lote: '0008', inscricao: null, testada_m: 9 }]);
+  assert.ok(!('dentro' in r.corpo));
 });

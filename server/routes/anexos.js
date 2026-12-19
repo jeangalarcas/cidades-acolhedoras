@@ -17,7 +17,7 @@ const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 const A = require('../armazenamento');
 
-const TABELAS = { lotes: 'cad_lotes', quadras: 'cad_quadras', logradouros: 'cad_logradouros', edificacoes: 'cad_edificacoes' };
+const TABELAS = { lotes: 'cad_lotes', quadras: 'cad_quadras', logradouros: 'cad_logradouros', edificacoes: 'cad_edificacoes', secoes: 'cad_secoes' };
 const MAX_POR_FEICAO = 30;
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 8, fieldSize: 2000 } });
 
@@ -52,12 +52,14 @@ router.get('/:ibge/anexos', exigirLogin, async (req, res) => {
           ORDER BY a.enviado_em DESC, a.id DESC LIMIT 200`, [ibge, camada, id]);
       return res.json({ habilitado: true, itens: r.rows });
     }
-    // árvore de arquivos do município: com o rótulo da feição, quando ela ainda existe
+    // árvore de arquivos do município: com o rótulo da feição, quando ela ainda existe (a seção só entra quando a tabela dela existe)
+    const secoes = await require('./cadastro')._temTabela('cad_secoes');
     const r = await db.query(
       `SELECT ${COLUNAS},
               CASE a.camada WHEN 'lotes' THEN (SELECT coalesce(nullif(l.cod_lote, ''), nullif(l.inscricao, '')) FROM cad_lotes l WHERE l.id = a.feicao_id AND l.cod_ibge = a.cod_ibge)
                             WHEN 'quadras' THEN (SELECT q.nome FROM cad_quadras q WHERE q.id = a.feicao_id AND q.cod_ibge = a.cod_ibge)
-                            WHEN 'logradouros' THEN (SELECT g.nome FROM cad_logradouros g WHERE g.id = a.feicao_id AND g.cod_ibge = a.cod_ibge) END AS rotulo
+                            WHEN 'logradouros' THEN (SELECT g.nome FROM cad_logradouros g WHERE g.id = a.feicao_id AND g.cod_ibge = a.cod_ibge)${secoes ? `
+                            WHEN 'secoes' THEN (SELECT 'Seção ' || s.codigo FROM cad_secoes s WHERE s.id = a.feicao_id AND s.cod_ibge = a.cod_ibge)` : ''} END AS rotulo
          FROM cad_anexos a
         WHERE a.cod_ibge = $1::int AND a.excluido_em IS NULL
         ORDER BY a.camada, a.pasta NULLS FIRST, a.feicao_id, a.nome LIMIT 2000`, [ibge]);

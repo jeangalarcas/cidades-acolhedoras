@@ -104,7 +104,7 @@ const EdificacoesCadastro = {
       '<h2 style="margin-top:0">Edificação nº ' + f.id + (f.unidade ? ' · unidade ' + E(f.unidade) : '') + ' &nbsp;' + this._chip(f.situacao) + '</h2>' +
       '<table class="id">' + this.CAMPOS.map(c => linha(c[1], E(f[c[0]]))).join('') + linha('Pavimentos', E(f.pavimentos || '1')) + linha('Observação', E(f.observacao)) +
         linha('Lote', f.lote ? E(f.lote.cod_lote || ('id ' + f.lote.id)) + (f.lote.inscricao ? ' · inscrição ' + E(f.lote.inscricao) : '') + ' <button class="cdt-b" id="ed-lote" style="margin-left:6px">Abrir ficha do lote</button>' : '<b>fora de qualquer lote do cadastro</b>') +
-        linha('Quadra', f.quadra ? E(f.quadra.nome) : null) +
+        linha('Quadra', f.quadra ? E(f.quadra.nome) : null) + this._linhaSecao(f, linha) +
         linha('Área de projeção', '<b>' + N(f.area_projecao_m2, 2) + ' m²</b> (medida do contorno desenhado)') + linha('Perímetro', N(f.perimetro_m, 2) + ' m') +
         linha('Área construída estimada', N(f.area_construida_estimada_m2, 2) + ' m² (projeção × ' + E(f.pavimentos || '1') + ' pavimento' + ((f.pavimentos || '1') === '1' ? '' : 's') + ')') +
         (f.area_fora_do_lote_m2 > 0.5 ? linha('Fora do lote', '<span style="color:#8f2f00"><b>' + N(f.area_fora_do_lote_m2, 2) + ' m²</b> do contorno ficam fora do lote</span>') : '') + '</table>' +
@@ -122,6 +122,16 @@ const EdificacoesCadastro = {
     if (g('ed-excluir')) g('ed-excluir').onclick = () => this._formExcluir(g('ed-adm'), f, msg, d);
     if (window.BicCadastro && BicCadastro.naEdificacao) BicCadastro.naEdificacao(g('ed-bic'), f.id);
     if (window.AnexosCadastro) AnexosCadastro.naFeicao(g('ed-anexos'), 'edificacoes', f.id);
+    folha.querySelectorAll('[data-secao]').forEach(b => { b.onclick = () => { d.remove(); if (window.TerritoriosCadastro) TerritoriosCadastro.abrirEntidade('secoes', +b.dataset.secao, true); }; });
+  },
+  /** seção (face de quadra) ligada pelo código digitado em "Face de quadra"; sem código, a sugerida pela maior testada do lote */
+  _linhaSecao(f, linha) {
+    const C = this._C(), E = x => C.esc(x), desc = x => E(x.codigo) + (x.logradouro ? ' · ' + E(x.logradouro) : '') + (x.valor_m2 != null ? ' · R$ ' + C.num(x.valor_m2, 2) + '/m²' : '');
+    if (f.secao && f.secao.id) return linha('Seção (face de quadra)', desc(f.secao) + ' <button class="cdt-b" data-secao="' + f.secao.id + '" style="margin-left:6px">Abrir seção</button>');
+    if (f.secao && f.secao.repetida) return linha('Seção (face de quadra)', '<span style="color:#8f2f00">há mais de uma seção com o código ' + E(f.secao.codigo) + '</span>');
+    if (f.secao && f.secao.encontrada === false) return linha('Seção (face de quadra)', '<span style="color:#8f2f00">nenhuma seção com o código ' + E(f.secao.codigo) + '</span>');
+    if (f.secao_sugerida) return linha('Seção (face de quadra)', '<i>sem código na edificação</i>; sugerida pela testada do lote: ' + desc(f.secao_sugerida) + ' (' + C.num(f.secao_sugerida.testada_m, 2) + ' m) <button class="cdt-b" data-secao="' + f.secao_sugerida.id + '" style="margin-left:6px">Abrir seção</button>');
+    return '';
   },
   _irPara(f) {
     const m = this._m(); if (!this._ligada) this.toggle(true);
