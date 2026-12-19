@@ -72,8 +72,8 @@ function conferirCampos(lista) {
 /**
  * Confere os valores do BIC contra os campos ativos.
  *   campos: definição (linhas de cad_bic_campos); novos: { chave: valor } enviado; atuais: valores já gravados;
- *   podeSensivel: o usuário é técnico responsável.
- * Quem não é técnico não altera campo sensível: o valor gravado é mantido como está.
+ *   podeSensivel: o usuário vê dados pessoais (administrador ou técnico responsável).
+ * Quem não vê dados pessoais não altera campo sensível: o valor gravado é mantido como está.
  * Devolve os valores a gravar ou lança Error (400 ou 403).
  */
 function conferirValores(campos, novos, atuais, podeSensivel) {
@@ -81,7 +81,7 @@ function conferirValores(campos, novos, atuais, podeSensivel) {
   const ativos = campos.filter(c => c.ativo), porChave = new Map(ativos.map(c => [c.chave, c]));
   for (const k of Object.keys(novos)) {
     const c = porChave.get(k); if (!c) throw erro('campo desconhecido no BIC: ' + String(k).slice(0, 40));
-    if (c.sensivel && !podeSensivel) throw erro('o campo “' + c.rotulo + '” é restrito aos técnicos responsáveis', 403);
+    if (c.sensivel && !podeSensivel) throw erro('o campo “' + c.rotulo + '” é restrito ao administrador e aos técnicos responsáveis', 403);
   }
   const out = {}; atuais = atuais || {};
   for (const c of ativos) {

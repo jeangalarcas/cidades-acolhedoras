@@ -3,12 +3,12 @@
  *
  * REGRA DE ACESSO A DADOS PESSOAIS
  *   Pessoas, vínculos de pessoa com lote e campos do BIC marcados como sensíveis só são entregues ao
- *   TÉCNICO RESPONSÁVEL indicado para o município (tabela cad_permissoes). O perfil admin indica e revoga
- *   técnicos e configura o BIC, mas só vê dado pessoal se também estiver indicado (a indicação fica registrada).
- *   A conferência é feita no banco a cada requisição: indicar ou revogar vale na hora.
+ *   ADMINISTRADOR (sempre, decisão de Jean em 19/12/2026) e ao TÉCNICO RESPONSÁVEL indicado para o município
+ *   (tabela cad_permissoes). O admin indica e revoga técnicos e configura o BIC.
+ *   A indicação é conferida no banco a cada requisição: indicar ou revogar vale na hora.
  *   Toda consulta ou alteração de dado pessoal é registrada em cad_acessos_pessoais (sem o dado em si).
  *
- *   GET    /:ibge/permissoes/eu                 logado → { admin, tecnico }
+ *   GET    /:ibge/permissoes/eu                 logado → { admin, tecnico, pessoais } (pessoais: vê dados pessoais = admin ou técnico)
  *   GET    /:ibge/permissoes                    admin  → técnicos indicados (ativos e revogados recentes)
  *   POST   /:ibge/permissoes                    admin  · { email, observacao }
  *   DELETE /:ibge/permissoes/:pid               admin  → revoga
@@ -18,12 +18,12 @@
  *   GET    /:ibge/bic/modelo/:entidade          admin  → modelo sugerido de campos
  *   GET    /:ibge/bic/lote/:id                  logado → valores (sem os sensíveis para quem não é técnico)
  *   PUT    /:ibge/bic/lote/:id                  admin ou técnico · { valores, motivo }
- *   GET    /:ibge/lote/:id/pessoas              logado → técnico: lista; demais: { restrito, quantidade }
- *   POST   /:ibge/lote/:id/pessoas              técnico · { pessoa_id | pessoa: {...}, papel, percentual, observacao }
- *   DELETE /:ibge/lote/:id/pessoas/:vid         técnico
- *   GET    /:ibge/pessoas?q=                    técnico → busca por nome ou CPF/CNPJ
- *   PUT    /:ibge/pessoas/:pid                  técnico
- *   DELETE /:ibge/pessoas/:pid                  técnico (só sem vínculo ativo)
+ *   GET    /:ibge/lote/:id/pessoas              logado → admin ou técnico: lista; demais: { restrito, quantidade }
+ *   POST   /:ibge/lote/:id/pessoas              admin ou técnico · { pessoa_id | pessoa: {...}, papel, percentual, observacao }
+ *   DELETE /:ibge/lote/:id/pessoas/:vid         admin ou técnico
+ *   GET    /:ibge/pessoas?q=                    admin ou técnico → busca por nome ou CPF/CNPJ
+ *   PUT    /:ibge/pessoas/:pid                  admin ou técnico
+ *   DELETE /:ibge/pessoas/:pid                  admin ou técnico (só sem vínculo ativo)
  *
  * Sem a migração 2026-12-18_bic_pessoas_permissoes.sql as rotas respondem 503 e nada é gravado.
  */
@@ -71,10 +71,12 @@ async function ehTecnico(usuario, ibge) {
   }
   return String(p.usuario_id) === String(usuario.id);
 }
+/** Pode ver e alterar dados pessoais deste município: o administrador, sempre; os demais, só se indicados como técnico responsável. */
+async function vePessoais(usuario, ibge) { return usuario.admin ? true : ehTecnico(usuario, ibge); }
 const exigirTecnico = (req, res, next) => exigirLogin(req, res, async () => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   try {
-    if (!(await ehTecnico(req.usuario, ibge))) return res.status(403).json({ erro: 'acesso restrito aos técnicos responsáveis indicados para este município' });
+    if (!(await vePessoais(req.usuario, ibge))) return res.status(403).json({ erro: 'acesso restrito ao administrador e aos técnicos responsáveis indicados para este município' });
     req.ibge = ibge; next();
   } catch (e) { falha(res, e); }
 });
@@ -89,7 +91,7 @@ async function loteExiste(ibge, id) {
 /* ── técnicos responsáveis ──────────────────────────────────────────────── */
 router.get('/:ibge/permissoes/eu', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
-  try { res.json({ habilitado: true, admin: !!req.usuario.admin, tecnico: await ehTecnico(req.usuario, ibge) }); } catch (e) { falha(res, e); }
+  try { const tecnico = await ehTecnico(req.usuario, ibge); res.json({ habilitado: true, admin: !!req.usuario.admin, tecnico, pessoais: !!req.usuario.admin || tecnico }); } catch (e) { falha(res, e); }
 });
 router.get('/:ibge/permissoes', exigirAdmin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
@@ -173,12 +175,12 @@ router.get('/:ibge/bic/lote/:id', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'lote inválido' });
   try {
-    const [todos, v, tec] = await Promise.all([camposDe(ibge, 'lote'), db.query(`SELECT valores, atualizado_por_email, atualizado_em FROM cad_bic WHERE cod_ibge = $1::int AND entidade = 'lote' AND feicao_id = $2::bigint`, [ibge, id]), ehTecnico(req.usuario, ibge)]);
+    const [todos, v, tec] = await Promise.all([camposDe(ibge, 'lote'), db.query(`SELECT valores, atualizado_por_email, atualizado_em FROM cad_bic WHERE cod_ibge = $1::int AND entidade = 'lote' AND feicao_id = $2::bigint`, [ibge, id]), vePessoais(req.usuario, ibge)]);
     const ativos = todos.filter(c => c.ativo), valores = (v.rows[0] && v.rows[0].valores) || {};
     const visto = tec ? { campos: ativos, valores: Object.fromEntries(ativos.filter(c => valores[c.chave] != null).map(c => [c.chave, valores[c.chave]])), restritos: 0 } : P.semSensiveis(ativos, valores);
     if (tec && ativos.some(c => c.sensivel && valores[c.chave] != null)) await anotar(null, ibge, req.usuario, 'consultou campos sensíveis do BIC', 'lote ' + id);
-    res.set('Cache-Control', 'no-store').json({ habilitado: true, campos: visto.campos, valores: visto.valores, restritos: visto.restritos, tecnico: tec, podeEditar: !!(req.usuario.admin || tec),
-      atualizado_em: v.rows[0] ? v.rows[0].atualizado_em : null, atualizado_por_email: (req.usuario.admin || tec) && v.rows[0] ? v.rows[0].atualizado_por_email : undefined });
+    res.set('Cache-Control', 'no-store').json({ habilitado: true, campos: visto.campos, valores: visto.valores, restritos: visto.restritos, pessoais: tec, podeEditar: tec,
+      atualizado_em: v.rows[0] ? v.rows[0].atualizado_em : null, atualizado_por_email: tec && v.rows[0] ? v.rows[0].atualizado_por_email : undefined });
   } catch (e) { falha(res, e); }
 });
 router.put('/:ibge/bic/lote/:id', exigirLogin, async (req, res) => {
@@ -186,8 +188,8 @@ router.put('/:ibge/bic/lote/:id', exigirLogin, async (req, res) => {
   const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'lote inválido' });
   const motivo = String((req.body && req.body.motivo) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
   try {
-    const tec = await ehTecnico(req.usuario, ibge);
-    if (!req.usuario.admin && !tec) throw erroHttp(403, 'só o administrador ou um técnico responsável altera o BIC');
+    const tec = await vePessoais(req.usuario, ibge);
+    if (!tec) throw erroHttp(403, 'só o administrador ou um técnico responsável altera o BIC');
     if (motivo.length < 5) throw erroHttp(400, 'informe o motivo da alteração (pelo menos 5 caracteres)');
     if (!(await loteExiste(ibge, id))) throw erroHttp(404, 'o lote não existe neste município');
     const campos = await camposDe(ibge, 'lote');
@@ -221,7 +223,7 @@ router.get('/:ibge/lote/:id/pessoas', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'lote inválido' });
   try {
-    const tec = await ehTecnico(req.usuario, ibge);
+    const tec = await vePessoais(req.usuario, ibge);
     if (!tec) {
       const n = await db.query(`SELECT count(*)::int AS n FROM cad_lote_pessoas WHERE cod_ibge = $1::int AND lote_id = $2::bigint AND encerrado_em IS NULL`, [ibge, id]);
       return res.set('Cache-Control', 'no-store').json({ habilitado: true, restrito: true, quantidade: n.rows[0].n, admin: !!req.usuario.admin });
@@ -319,3 +321,4 @@ router.delete('/:ibge/pessoas/:pid', exigirTecnico, async (req, res) => {
 
 module.exports = router;
 module.exports.ehTecnico = ehTecnico;
+module.exports.vePessoais = vePessoais;

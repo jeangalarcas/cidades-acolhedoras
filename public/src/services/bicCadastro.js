@@ -2,9 +2,9 @@
  *
  * Na ficha do lote: o BIC com os campos que o administrador configurou para o município, e as pessoas ligadas
  * ao lote (proprietário, possuidor etc.).
- * DADOS PESSOAIS — pessoas e campos do BIC marcados como sensíveis — só chegam do servidor para quem está
- * indicado como técnico responsável do município. Para os demais (inclusive o administrador não indicado) o
- * servidor manda apenas "restrito" e a quantidade; não há dado escondido na tela.
+ * DADOS PESSOAIS — pessoas e campos do BIC marcados como sensíveis — só chegam do servidor para o administrador
+ * e para quem está indicado como técnico responsável do município. Para os demais o servidor manda apenas
+ * "restrito" e a quantidade; não há dado escondido na tela.
  * O administrador configura os campos, indica e revoga técnicos e vê o registro de quem consultou dados pessoais.
  * Enquanto a função não estiver habilitada no servidor, nada disto aparece.
  */
@@ -53,19 +53,19 @@ const BicCadastro = {
     const bic = '<details class="bc-bloco" id="bc-bic"' + (aviso && aviso.onde === 'bic' ? ' open' : '') + '><summary><b>📋 BIC</b> (' + preenchidos + ' de ' + b.campos.length + (b.campos.length === 1 ? ' campo' : ' campos') + ')</summary>' +
       (b.campos.length ? '<table class="cdt-tab">' + grupos.map(g => '<tr><th colspan="2" class="bc-g">' + E(g) + '</th></tr>' + b.campos.filter(c => c.grupo === g).map(c => '<tr><th>' + E(c.rotulo) + (c.sensivel ? ' 🔒' : '') + '</th><td>' + this._valorTexto(c, b.valores[c.chave]) + '</td></tr>').join('')).join('') + '</table>'
         : '<div class="cdt-nota">O BIC deste município ainda não tem campos configurados' + (adm ? '.' : '. A configuração é feita pelo administrador.') + '</div>') +
-      (b.restritos ? '<div class="bc-restrito">🔒 ' + b.restritos + (b.restritos === 1 ? ' campo restrito' : ' campos restritos') + ' aos técnicos responsáveis deste município.</div>' : '') +
+      (b.restritos ? '<div class="bc-restrito">🔒 ' + b.restritos + (b.restritos === 1 ? ' campo restrito' : ' campos restritos') + ' ao administrador e aos técnicos responsáveis deste município.</div>' : '') +
       (b.atualizado_em ? '<div class="cdt-nota">Última alteração do BIC: ' + E(new Date(b.atualizado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + (b.atualizado_por_email ? ' · ' + E(b.atualizado_por_email) : '') + '</div>' : '') +
       '<div class="cdt-acoes">' + (b.podeEditar && b.campos.length ? '<button class="cdt-b" data-bc="editar">✎ Editar BIC</button>' : '') + (adm ? '<button class="cdt-b" data-bc="gestao">⚙ Configurar BIC e técnicos</button>' : '') + '</div>' +
       '<div class="bc-edicao"></div><div class="bc-msg">' + E(aviso && aviso.onde === 'bic' ? aviso.txt : '') + '</div></details>';
     const pes = '<details class="bc-bloco" id="bc-pes"' + (aviso && aviso.onde === 'pes' ? ' open' : '') + '><summary><b>👤 Proprietários e outras pessoas</b> (' + (p.restrito ? p.quantidade : p.itens.length) + ')</summary>' +
-      (p.restrito ? '<div class="bc-restrito">🔒 Dados pessoais: só os técnicos responsáveis indicados para este município veem e alteram.' + (p.quantidade ? ' Há ' + p.quantidade + (p.quantidade === 1 ? ' pessoa ligada' : ' pessoas ligadas') + ' a este lote.' : '') + '</div>' +
+      (p.restrito ? '<div class="bc-restrito">🔒 Dados pessoais: só o administrador e os técnicos responsáveis indicados para este município veem e alteram.' + (p.quantidade ? ' Há ' + p.quantidade + (p.quantidade === 1 ? ' pessoa ligada' : ' pessoas ligadas') + ' a este lote.' : '') + '</div>' +
           (adm ? '<div class="cdt-acoes"><button class="cdt-b" data-bc="gestao">⚙ Indicar técnicos responsáveis</button></div>' : '')
         : (p.itens.length ? p.itens.map(x => '<div class="bc-p"><span class="bc-n"><b>' + E(x.nome) + '</b> <span class="bc-m">· ' + E(this.PAPEIS[x.papel] || x.papel) + (x.percentual != null ? ' · ' + E(C.num(x.percentual, 2)) + '%' : '') + '</span>' +
               '<br><span class="bc-m">' + (x.cpf_cnpj_formatado ? (x.tipo === 'J' ? 'CNPJ ' : 'CPF ') + E(x.cpf_cnpj_formatado) : 'sem CPF/CNPJ informado') + (x.telefone ? ' · ' + E(x.telefone) : '') + (x.email ? ' · ' + E(x.email) : '') + (x.endereco ? '<br>' + E(x.endereco) : '') + '</span></span>' +
               '<button class="cdt-b" data-bc="retirar" data-vid="' + E(x.vinculo_id) + '" title="Retira a pessoa deste lote (o registro permanece)">Retirar</button></div>').join('')
             : '<div class="cdt-nota">Nenhuma pessoa ligada a este lote.</div>') +
           '<div class="cdt-acoes"><button class="cdt-b" data-bc="ligar">＋ Ligar pessoa</button></div><div class="bc-edicao"></div>' +
-          '<div class="cdt-nota">🔒 Você vê estes dados por ser técnico responsável deste município. Cada consulta fica registrada.</div>') +
+          '<div class="cdt-nota">🔒 Dados pessoais: visíveis só para o administrador e os técnicos responsáveis deste município. Cada consulta fica registrada.</div>') +
       '<div class="bc-msg">' + E(aviso && aviso.onde === 'pes' ? aviso.txt : '') + '</div></details>';
     el.innerHTML = bic + pes;
     const refaz = (onde, txt) => this.naFicha(el, loteId, { onde, txt });
@@ -156,22 +156,22 @@ const BicCadastro = {
       '<td style="text-align:center"><input type="checkbox" class="bcc-obr"' + (c.obrigatorio ? ' checked' : '') + '></td><td style="text-align:center"><input type="checkbox" class="bcc-sens"' + (c.sensivel ? ' checked' : '') + '></td>' +
       '<td style="text-align:center"><input type="checkbox" class="bcc-ativo"' + (c.ativo === false ? '' : ' checked') + '></td></tr>';
     folha.innerHTML = '<style>' + C._cssDoc() + '</style><h2 style="margin:0 0 2px;font-size:16px">BIC e acesso a dados pessoais</h2>' +
-      '<div class="cdt-nota" style="margin-top:0">Seu acesso neste município: ' + (eu.admin ? '<b>administrador</b>' : 'usuário') + (eu.tecnico ? ' e <b>técnico responsável</b> (vê e altera dados pessoais)' : ' — sem acesso a dados pessoais') + '.</div>' +
+      '<div class="cdt-nota" style="margin-top:0">Seu acesso neste município: ' + (eu.admin ? '<b>administrador</b>' : 'usuário') + (eu.tecnico ? ' e <b>técnico responsável</b>' : '') + (eu.pessoais ? ' — vê e altera dados pessoais' : ' — sem acesso a dados pessoais') + '.</div>' +
       '<div class="bc-msg" id="bc-gmsg">' + E(aviso || '') + '</div>' +
       '<h3 class="bc-sec">Campos do BIC do lote</h3>' +
       (eu.admin
-        ? '<div class="cdt-nota">Marque “Sensível” no campo que guarda dado pessoal: só os técnicos responsáveis o veem e alteram. Campo desmarcado em “Ativo” some da ficha, mas o que já foi preenchido fica guardado.</div>' +
+        ? '<div class="cdt-nota">Marque “Sensível” no campo que guarda dado pessoal: só o administrador e os técnicos responsáveis o veem e alteram. Campo desmarcado em “Ativo” some da ficha, mas o que já foi preenchido fica guardado.</div>' +
           '<div style="overflow:auto"><table class="bc-tab" id="bc-campos"><thead><tr><th></th><th>Campo</th><th>Grupo</th><th>Tipo</th><th>Opções da lista</th><th>Obrigatório</th><th>Sensível 🔒</th><th>Ativo</th></tr></thead><tbody>' +
           campos.campos.map(linhaCampo).join('') + '</tbody></table></div>' +
           '<div class="cdt-acoes"><button class="cdt-b" id="bc-novo">＋ Campo</button><button class="cdt-b" id="bc-modelo" title="Acrescenta os campos mais comuns de um BIC de lote, para você ajustar">Carregar modelo sugerido</button><button class="cdt-b cdt-pri" id="bc-salvar">Gravar campos</button></div>'
         : (campos.campos.length ? '<table class="bc-tab"><thead><tr><th>Campo</th><th>Grupo</th><th>Tipo</th></tr></thead><tbody>' + campos.campos.map(c => '<tr><td>' + E(c.rotulo) + (c.sensivel ? ' 🔒' : '') + '</td><td>' + E(c.grupo) + '</td><td>' + E(this.TIPOS[c.tipo]) + '</td></tr>').join('') + '</tbody></table>'
                                 : '<div class="cdt-nota">Nenhum campo configurado. A configuração é feita pelo administrador.</div>')) +
       (eu.admin ? '<h3 class="bc-sec">Técnicos responsáveis deste município</h3>' +
-          '<div class="cdt-nota">Só quem está nesta lista vê e altera proprietários e campos sensíveis. A indicação e a revogação valem na hora e ficam registradas. O administrador também precisa estar na lista para ver esses dados.</div>' +
+          '<div class="cdt-nota">Além do administrador, só quem está nesta lista vê e altera proprietários e campos sensíveis. A indicação e a revogação valem na hora e ficam registradas.</div>' +
           '<table class="bc-tab"><thead><tr><th>E-mail de login</th><th>Observação</th><th>Indicado por</th><th>Situação</th><th></th></tr></thead><tbody>' +
           (tecnicos.itens.length ? tecnicos.itens.map(t => '<tr' + (t.revogado_em ? ' class="inativo"' : '') + '><td>' + E(t.usuario_email) + '</td><td>' + E(t.observacao || '') + '</td><td>' + E(t.concedido_por_email || '') + ' · ' + quando(t.concedido_em) + '</td>' +
               '<td>' + (t.revogado_em ? 'revogado em ' + quando(t.revogado_em) + (t.revogado_por_email ? ' por ' + E(t.revogado_por_email) : '') : (t.ja_acessou ? 'ativo' : 'ativo · ainda não acessou')) + '</td>' +
-              '<td>' + (t.revogado_em ? '' : '<button class="cdt-b" data-rev="' + E(t.id) + '">Revogar</button>') + '</td></tr>').join('') : '<tr><td colspan="5" class="cdt-cinza">Nenhum técnico indicado: hoje ninguém vê dados pessoais neste município.</td></tr>') + '</tbody></table>' +
+              '<td>' + (t.revogado_em ? '' : '<button class="cdt-b" data-rev="' + E(t.id) + '">Revogar</button>') + '</td></tr>').join('') : '<tr><td colspan="5" class="cdt-cinza">Nenhum técnico indicado: hoje só o administrador vê dados pessoais neste município.</td></tr>') + '</tbody></table>' +
           '<div class="bc-form" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px"><label style="flex:1;min-width:200px">E-mail de login do técnico <input id="bc-temail" type="text" maxlength="160" autocomplete="off" placeholder="nome@prefeitura.gov.br"></label>' +
             '<label style="flex:1;min-width:200px">Observação (opcional) <input id="bc-tobs" type="text" maxlength="300" placeholder="ex.: responsável técnico do recadastramento"></label><button class="cdt-b cdt-pri" id="bc-tindicar">Indicar técnico</button></div>' +
           '<h3 class="bc-sec">Registro de consultas e alterações de dados pessoais</h3><div class="cdt-nota">Últimos ' + acessos.itens.length + ' registros. O registro guarda quem, quando e o quê, nunca o dado pessoal.</div>' +
