@@ -34,7 +34,7 @@ const { exigirLogin, exigirAdmin } = require('../auth');
 const P = require('../cadastroPessoas');
 
 const PAPEIS = ['proprietario', 'coproprietario', 'possuidor', 'usufrutuario', 'responsavel'];
-const TABELAS_NOVAS = /"(cad_permissoes|cad_pessoas|cad_lote_pessoas|cad_bic_campos|cad_bic|cad_bic_historico|cad_acessos_pessoais)"/;
+const TABELAS_NOVAS = /"(cad_edificacoes|cad_permissoes|cad_pessoas|cad_lote_pessoas|cad_bic_campos|cad_bic|cad_bic_historico|cad_acessos_pessoais)"/;
 
 function ibgeDe(req, res) {
   const s = String(req.params.ibge || '');
@@ -85,6 +85,10 @@ const anotar = (q, ibge, u, acao, alvo) => (q || ((s, p) => db.query(s, p)))(
   `INSERT INTO cad_acessos_pessoais (cod_ibge, usuario_id, usuario_email, acao, alvo) VALUES ($1::int, $2, $3, $4, $5)`, [ibge, String(u.id), u.email, acao, alvo == null ? null : String(alvo).slice(0, 120)]);
 async function loteExiste(ibge, id) {
   const r = await db.query(`SELECT 1 FROM cad_lotes WHERE id = $1::bigint AND cod_ibge = $2::int`, [id, ibge]);
+  return r.rows.length > 0;
+}
+async function edificacaoExiste(ibge, id) {
+  const r = await db.query(`SELECT 1 FROM cad_edificacoes WHERE id = $1::bigint AND cod_ibge = $2::int`, [id, ibge]);
   return r.rows.length > 0;
 }
 
@@ -147,7 +151,7 @@ router.get('/:ibge/bic/campos/:entidade', exigirLogin, async (req, res) => {
 });
 router.get('/:ibge/bic/modelo/:entidade', exigirAdmin, (req, res) => {
   const ent = entidadeDe(req, res); if (!ent) return;
-  res.json({ entidade: ent, campos: ent === 'lote' ? P.conferirCampos(P.MODELO_LOTE) : [] });
+  res.json({ entidade: ent, campos: ent === 'lote' ? P.conferirCampos(P.MODELO_LOTE) : ent === 'edificacao' ? P.conferirCampos(P.MODELO_EDIFICACAO) : [] });
 });
 router.put('/:ibge/bic/campos/:entidade', exigirAdmin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return; const ent = entidadeDe(req, res); if (!ent) return;
@@ -171,49 +175,52 @@ router.put('/:ibge/bic/campos/:entidade', exigirAdmin, async (req, res) => {
 });
 
 /* ── BIC: valores do lote ───────────────────────────────────────────────── */
-router.get('/:ibge/bic/lote/:id', exigirLogin, async (req, res) => {
+for (const ENT of ['lote', 'edificacao']) {
+const NOME = ENT === 'lote' ? 'lote' : 'edificação', A_O = ENT === 'lote' ? 'o lote' : 'a edificação';
+router.get('/:ibge/bic/' + ENT + '/:id', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
-  const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'lote inválido' });
+  const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: NOME + (ENT === 'lote' ? ' inválido' : ' inválida') });
   try {
-    const [todos, v, tec] = await Promise.all([camposDe(ibge, 'lote'), db.query(`SELECT valores, atualizado_por_email, atualizado_em FROM cad_bic WHERE cod_ibge = $1::int AND entidade = 'lote' AND feicao_id = $2::bigint`, [ibge, id]), vePessoais(req.usuario, ibge)]);
+    const [todos, v, tec] = await Promise.all([camposDe(ibge, ENT), db.query(`SELECT valores, atualizado_por_email, atualizado_em FROM cad_bic WHERE cod_ibge = $1::int AND entidade = '${ENT}' AND feicao_id = $2::bigint`, [ibge, id]), vePessoais(req.usuario, ibge)]);
     const ativos = todos.filter(c => c.ativo), valores = (v.rows[0] && v.rows[0].valores) || {};
     const visto = tec ? { campos: ativos, valores: Object.fromEntries(ativos.filter(c => valores[c.chave] != null).map(c => [c.chave, valores[c.chave]])), restritos: 0 } : P.semSensiveis(ativos, valores);
-    if (tec && ativos.some(c => c.sensivel && valores[c.chave] != null)) await anotar(null, ibge, req.usuario, 'consultou campos sensíveis do BIC', 'lote ' + id);
+    if (tec && ativos.some(c => c.sensivel && valores[c.chave] != null)) await anotar(null, ibge, req.usuario, 'consultou campos sensíveis do BIC', NOME + ' ' + id);
     res.set('Cache-Control', 'no-store').json({ habilitado: true, campos: visto.campos, valores: visto.valores, restritos: visto.restritos, pessoais: tec, podeEditar: tec,
       atualizado_em: v.rows[0] ? v.rows[0].atualizado_em : null, atualizado_por_email: tec && v.rows[0] ? v.rows[0].atualizado_por_email : undefined });
   } catch (e) { falha(res, e); }
 });
-router.put('/:ibge/bic/lote/:id', exigirLogin, async (req, res) => {
+router.put('/:ibge/bic/' + ENT + '/:id', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
-  const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'lote inválido' });
+  const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: NOME + (ENT === 'lote' ? ' inválido' : ' inválida') });
   const motivo = String((req.body && req.body.motivo) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
   try {
     const tec = await vePessoais(req.usuario, ibge);
     if (!tec) throw erroHttp(403, 'só o administrador ou um técnico responsável altera o BIC');
     if (motivo.length < 5) throw erroHttp(400, 'informe o motivo da alteração (pelo menos 5 caracteres)');
-    if (!(await loteExiste(ibge, id))) throw erroHttp(404, 'o lote não existe neste município');
-    const campos = await camposDe(ibge, 'lote');
+    if (!(await (ENT === 'lote' ? loteExiste : edificacaoExiste)(ibge, id))) throw erroHttp(404, A_O + ' não existe neste município');
+    const campos = await camposDe(ibge, ENT);
     if (!campos.some(c => c.ativo)) throw erroHttp(409, 'o BIC deste município ainda não tem campos configurados');
     const r = await transacao(async q => {
-      const at = await q(`SELECT valores FROM cad_bic WHERE cod_ibge = $1::int AND entidade = 'lote' AND feicao_id = $2::bigint FOR UPDATE`, [ibge, id]);
+      const at = await q(`SELECT valores FROM cad_bic WHERE cod_ibge = $1::int AND entidade = '${ENT}' AND feicao_id = $2::bigint FOR UPDATE`, [ibge, id]);
       const antes = at.rows[0] ? at.rows[0].valores : null;
       const depois = P.conferirValores(campos, req.body && req.body.valores, antes || {}, tec);
       // valores de campos desativados ficam guardados como estão
       Object.keys(antes || {}).forEach(k => { if (!(k in depois) && !campos.some(c => c.ativo && c.chave === k)) depois[k] = antes[k]; });
       const canon = o => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));          // o banco devolve as chaves em outra ordem
       if (canon(antes || {}) === canon(depois)) throw erroHttp(409, 'nada foi alterado: os valores informados são iguais aos que já estão no BIC');
-      await q(`INSERT INTO cad_bic (cod_ibge, entidade, feicao_id, valores, atualizado_por_email) VALUES ($1::int, 'lote', $2::bigint, $3::jsonb, $4)
+      await q(`INSERT INTO cad_bic (cod_ibge, entidade, feicao_id, valores, atualizado_por_email) VALUES ($1::int, '${ENT}', $2::bigint, $3::jsonb, $4)
                ON CONFLICT (cod_ibge, entidade, feicao_id) DO UPDATE SET valores = excluded.valores, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`,
         [ibge, id, JSON.stringify(depois), req.usuario.email]);
-      await q(`INSERT INTO cad_bic_historico (cod_ibge, entidade, feicao_id, motivo, usuario_id, usuario_email, antes, depois) VALUES ($1::int, 'lote', $2::bigint, $3, $4, $5, $6::jsonb, $7::jsonb)`,
+      await q(`INSERT INTO cad_bic_historico (cod_ibge, entidade, feicao_id, motivo, usuario_id, usuario_email, antes, depois) VALUES ($1::int, '${ENT}', $2::bigint, $3, $4, $5, $6::jsonb, $7::jsonb)`,
         [ibge, id, motivo, String(req.usuario.id), req.usuario.email, antes == null ? null : JSON.stringify(antes), JSON.stringify(depois)]);
-      if (tec && campos.some(c => c.ativo && c.sensivel && (antes || {})[c.chave] !== depois[c.chave])) await anotar(q, ibge, req.usuario, 'alterou campos sensíveis do BIC', 'lote ' + id);
+      if (tec && campos.some(c => c.ativo && c.sensivel && (antes || {})[c.chave] !== depois[c.chave])) await anotar(q, ibge, req.usuario, 'alterou campos sensíveis do BIC', NOME + ' ' + id);
       return depois;
     });
     const visto = tec ? r : P.semSensiveis(campos.filter(c => c.ativo), r).valores;
     res.json({ ok: true, valores: visto });
   } catch (e) { falha(res, e); }
 });
+}
 
 /* ── pessoas e vínculo com o lote (dados pessoais: só técnico responsável) ── */
 const COLS_PESSOA = `p.id, p.tipo, p.nome, p.cpf_cnpj, p.email, p.telefone, p.endereco, p.observacao`;

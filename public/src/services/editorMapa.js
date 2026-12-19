@@ -109,7 +109,7 @@ const EditorMapa = {
     this._vals = this._vals || {};
     const chaveSel = [...this._sel].sort().join(',');                 // seleção mudou: inscrição e lote digitados não valem para a nova
     if (chaveSel !== this._chaveSel) { this._chaveSel = chaveSel; ['edg-insc', 'edg-cod'].forEach(i => { delete this._vals[i]; const e = document.getElementById(i); if (e) e.removeAttribute('id'); }); }
-    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
     { const e = document.getElementById('edc-lado'); if (e) this._vals['edc-lado'] = e.checked; }
     const V = (i, pad) => this.esc(i in this._vals ? this._vals[i] : pad);
     const cx = document.getElementById('edm-coord'), caixa = cx && cx.firstChild ? cx.removeChild(cx.firstChild) : null;
@@ -513,10 +513,15 @@ const EditorMapa = {
     if (!(window.CadastroMapa && CadastroMapa._logado())) return '';
     const V = (i, pad) => this.esc(this._vals && i in this._vals ? this._vals[i] : pad), cam = (this._vals && this._vals['edg-cam']) || 'lotes';
     const p1 = um && um.feature && um.feature.properties || {};
-    const atualiza = !!(um && p1.cad_id && cam === 'lotes'), origem = atualiza ? [] : this._origens(sel);
+    // os lotes de origem só são retirados quando o que se grava são lotes (unificação, desmembramento); em outra camada os ids não valem
+    const atualiza = !!(um && p1.cad_id && cam === 'lotes'), origem = atualiza || cam !== 'lotes' ? [] : this._origens(sel);
+    const edif = cam === 'edificacoes', temEdif = !!(window.EdificacoesCadastro && EdificacoesCadastro.habilitado());
     const op = (v, t) => '<option value="' + v + '"' + (cam === v ? ' selected' : '') + '>' + t + '</option>';
     return '<h4>Gravar no cadastro (administrador)</h4><div class="edm-caixa">' +
-      '<div class="edm-linha"><label>Camada <select id="edg-cam" onchange="EditorMapa._desenhar()">' + op('lotes', 'Lotes') + op('quadras', 'Quadras') + op('logradouros', 'Eixos de logradouro') + '</select></label></div>' +
+      '<div class="edm-linha"><label>Camada <select id="edg-cam" onchange="EditorMapa._desenhar()">' + op('lotes', 'Lotes') + op('quadras', 'Quadras') + op('logradouros', 'Eixos de logradouro') + (temEdif ? op('edificacoes', 'Edificações') : '') + '</select></label></div>' +
+      (edif ? '<div class="edm-linha"><label>Situação <select id="edg-sit">' + [['irregular', 'Irregular'], ['em_regularizacao', 'Em regularização'], ['regular', 'Regular'], ['', 'Não informada']].map(o => '<option value="' + o[0] + '"' + (((this._vals && 'edg-sit' in this._vals) ? this._vals['edg-sit'] : 'irregular') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
+        '<label>Pavimentos <input type="number" id="edg-pav" min="1" max="99" step="1" style="width:56px" value="' + V('edg-pav', '1') + '"></label></div>' +
+        '<div class="edm-nota">A área de projeção é a medida mostrada em “Seleção”, no plano UTM. Cada polígono vira uma edificação, ligada ao lote que a contém; os demais dados são preenchidos na ficha dela.</div>' : '') +
       (cam === 'lotes' && um ? '<div class="edm-linha"><label>Inscrição <input type="text" id="edg-insc" style="width:120px" maxlength="40" value="' + V('edg-insc', p1.inscricao || '') + '"></label>' +
         '<label>Lote <input type="text" id="edg-cod" style="width:60px" maxlength="40" value="' + V('edg-cod', p1.cod_lote || '') + '"></label></div>' : '') +
       '<div class="edm-linha"><label>Motivo <input type="text" id="edg-mot" style="width:230px" maxlength="300" placeholder="obrigatório" value="' + V('edg-mot', '') + '"></label></div>' +
@@ -531,10 +536,11 @@ const EditorMapa = {
     const cam = v('edg-cam') || 'lotes', motivo = v('edg-mot');
     if (motivo.length < 5) return this._status('Informe o motivo da alteração (pelo menos 5 caracteres).', true);
     const tipoOk = l => (cam === 'logradouros' ? this._tipo(l) === 'linha' : this._tipo(l) === 'poligono');
-    if (!sel.every(tipoOk)) return this._status(cam === 'logradouros' ? 'Para eixos de logradouro, selecione só linhas.' : 'Para lotes e quadras, selecione só polígonos.', true);
+    if (!sel.every(tipoOk)) return this._status(cam === 'logradouros' ? 'Para eixos de logradouro, selecione só linhas.' : 'Para lotes, quadras e edificações, selecione só polígonos.', true);
     if (sel.length > 200) return this._status('Grave no máximo 200 feições por vez.', true);
     const um = sel.length === 1 ? sel[0] : null, p1 = (um && um.feature && um.feature.properties) || {};
-    const props = l => { const p = Object.assign({}, (l.feature && l.feature.properties) || {}); if (um && cam === 'lotes') { p.inscricao = v('edg-insc'); p.cod_lote = v('edg-cod'); } return p; };
+    const props = l => { if (cam === 'edificacoes') return { situacao: v('edg-sit') || null, pavimentos: v('edg-pav') || null };
+      const p = Object.assign({}, (l.feature && l.feature.properties) || {}); if (um && cam === 'lotes') { p.inscricao = v('edg-insc'); p.cod_lote = v('edg-cod'); } return p; };
     this._encerrarModo(true);
     try {
       if (um && p1.cad_id && cam === 'lotes') {
@@ -542,15 +548,15 @@ const EditorMapa = {
         await CadastroMapa._enviar('PUT', '/feicao/lotes/' + p1.cad_id, { motivo, geometry: um.toGeoJSON(10).geometry, properties: { inscricao: v('edg-insc'), cod_lote: v('edg-cod') } });
         this._status('Lote id ' + p1.cad_id + ' atualizado no cadastro.');
       } else {
-        const sub = (document.getElementById('edg-sub') || {}).checked ? this._origens(sel) : [];
+        const sub = cam === 'lotes' && (document.getElementById('edg-sub') || {}).checked ? this._origens(sel) : [];
         if (!window.confirm('Incluir ' + sel.length + (sel.length === 1 ? ' feição' : ' feições') + ' no cadastro' + (sub.length ? ' e retirar ' + sub.length + (sub.length === 1 ? ' lote de origem' : ' lotes de origem') : '') + '?')) return;
         const r = await CadastroMapa._enviar('POST', '/feicoes', { camada: cam, motivo, substitui: sub, feicoes: sel.map(l => ({ geometry: l.toGeoJSON(10).geometry, properties: props(l) })) });
-        sel.forEach((l, i) => { l.feature = l.feature || { type: 'Feature', properties: {} }; const p = l.feature.properties = props(l); delete p.cad_origem; if (cam === 'lotes') p.cad_id = r.criadas[i]; else delete p.cad_id; });
+        sel.forEach((l, i) => { l.feature = l.feature || { type: 'Feature', properties: {} }; const p = l.feature.properties = cam === 'edificacoes' ? Object.assign({}, l.feature.properties) : props(l); delete p.cad_origem; if (cam === 'lotes') p.cad_id = r.criadas[i]; else delete p.cad_id; });
         this._status(r.criadas.length + (r.criadas.length === 1 ? ' feição incluída' : ' feições incluídas') + ' no cadastro' + (r.retiradas.length ? '; ' + r.retiradas.length + ' de origem retirada(s)' : '') + '.');
       }
       if (this._vals) delete this._vals['edg-mot'];
       const m = document.getElementById('edg-mot'); if (m) m.value = '';
-      this._registrar(); CadastroMapa.recarregar();
+      this._registrar(); CadastroMapa.recarregar(); if (cam === 'edificacoes' && window.EdificacoesCadastro) EdificacoesCadastro.aposGravar();
       if (CadastroMapa._resumo && !CadastroMapa._resumo.disponivel) { CadastroMapa._ibge = null; CadastroMapa.verificar(); }
       this._desenhar();
     } catch (e) { this._status(e.message, true); }
