@@ -28,6 +28,7 @@ app.use('/api/cadastro', require('./routes/anexos'));     // anexos antes: o env
 app.use('/api/cadastro', require('./routes/bic'));        // BIC, pessoas e técnicos responsáveis (dados pessoais só para técnico indicado)
 app.use('/api/cadastro', require('./routes/numeracao'));  // numeração predial por logradouro
 app.use('/api/cadastro', require('./routes/viabilidade')); // zoneamento e consulta de viabilidade
+app.use('/api/cadastro', require('./routes/territorios')); // área de gestão das entidades e divisões territoriais (bairros, distritos, setores, loteamentos)
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
