@@ -1,6 +1,6 @@
 /**
  * BIC, pessoas e técnicos responsáveis (node --test). Sem rede e sem banco: login e banco simulados.
- * O ponto central: dado pessoal só sai para o técnico responsável indicado para o município.
+ * O ponto central: dado pessoal só sai para o administrador e para o técnico responsável indicado para o município.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -98,9 +98,9 @@ async function chamar(metodo, caminho, token, corpo) {
   const t = await r.text(); return { status: r.status, texto: t, corpo: t ? JSON.parse(t) : null };
 }
 
-test('dados pessoais: só o técnico indicado recebe; admin sem indicação e homônimo de e-mail não recebem', async () => {
+test('dados pessoais: só o administrador e o técnico indicado recebem; usuário comum e homônimo de e-mail não recebem', async () => {
   tecnicoId = 'u3';
-  for (const tok of ['tok-comum', 'tok-admin', 'tok-outro']) {
+  for (const tok of ['tok-comum', 'tok-outro']) {
     const p = await chamar('GET', '/lote/1/pessoas', tok);
     assert.strictEqual(p.status, 200, tok); assert.strictEqual(p.corpo.restrito, true); assert.strictEqual(p.corpo.quantidade, 1);
     assert.ok(!/Maria|52998224725|maria@x/.test(p.texto), tok + ': nenhum dado pessoal na resposta');
@@ -121,6 +121,18 @@ test('dados pessoais: só o técnico indicado recebe; admin sem indicação e ho
   assert.ok(!/Maria|52998224725/.test(JSON.stringify(reg.params)), 'o registro não guarda o dado pessoal');
   assert.strictEqual((await chamar('GET', '/bic/lote/1', 'tok-tecnico')).corpo.valores.telefone, '51 99999-0000');
   assert.strictEqual((await chamar('GET', '/pessoas?q=mar', 'tok-tecnico')).corpo.itens.length, 1);
+  // o administrador vê sempre, mesmo sem estar indicado como técnico; a consulta dele também fica registrada
+  tecnicoId = null; consultas.length = 0;
+  const a = await chamar('GET', '/lote/1/pessoas', 'tok-admin');
+  assert.strictEqual(a.corpo.restrito, false); assert.strictEqual(a.corpo.itens[0].nome, 'Maria Sigilosa');
+  assert.ok(consultas.some(c => /^INSERT INTO cad_acessos_pessoais/.test(c.sql) && c.params[2] === 'jean@jm.eng'), 'consulta do administrador registrada');
+  assert.ok(!consultas.some(c => /FROM cad_permissoes/.test(c.sql)), 'para o administrador não depende da lista de técnicos');
+  assert.strictEqual((await chamar('GET', '/bic/lote/1', 'tok-admin')).corpo.valores.telefone, '51 99999-0000');
+  assert.strictEqual((await chamar('GET', '/pessoas?q=mar', 'tok-admin')).corpo.itens.length, 1);
+  assert.deepStrictEqual((({ admin, tecnico, pessoais }) => ({ admin, tecnico, pessoais }))((await chamar('GET', '/permissoes/eu', 'tok-admin')).corpo), { admin: true, tecnico: false, pessoais: true });
+  assert.deepStrictEqual((({ admin, tecnico, pessoais }) => ({ admin, tecnico, pessoais }))((await chamar('GET', '/permissoes/eu', 'tok-comum')).corpo), { admin: false, tecnico: false, pessoais: false });
+  const g = await chamar('PUT', '/bic/lote/1', 'tok-admin', { valores: { testada: 5, telefone: '51 8' }, motivo: 'contato atualizado' });
+  assert.strictEqual(g.status, 200); assert.strictEqual(g.corpo.valores.telefone, '51 8', 'o administrador altera campo sensível');
 });
 
 test('sem registro do acesso não há acesso; revogar vale na requisição seguinte', async () => {
@@ -133,7 +145,7 @@ test('sem registro do acesso não há acesso; revogar vale na requisição segui
 });
 
 test('técnicos e configuração do BIC: só o admin; alterar BIC: admin ou técnico, com motivo', async () => {
-  tecnicoId = 'u3';
+  tecnicoId = 'u3'; falhaRegistro = false;
   for (const [m, c, corpo] of [['GET', '/permissoes'], ['POST', '/permissoes', { email: 'a@b.co' }], ['DELETE', '/permissoes/1'], ['GET', '/acessos-pessoais'], ['PUT', '/bic/campos/lote', { campos: [] }], ['GET', '/bic/modelo/lote']]) {
     assert.strictEqual((await chamar(m, c, null, corpo)).status, 401, m + c);
     assert.strictEqual((await chamar(m, c, 'tok-comum', corpo)).status, 403, m + c); assert.strictEqual((await chamar(m, c, 'tok-tecnico', corpo)).status, 403, m + c);
@@ -141,7 +153,7 @@ test('técnicos e configuração do BIC: só o admin; alterar BIC: admin ou téc
   assert.strictEqual((await chamar('POST', '/permissoes', 'tok-admin', { email: 'não é e-mail' })).status, 400);
   assert.strictEqual((await chamar('PUT', '/bic/lote/1', 'tok-comum', { valores: { testada: 5 }, motivo: 'tentativa' })).status, 403);
   assert.strictEqual((await chamar('PUT', '/bic/lote/1', 'tok-admin', { valores: { testada: 5 }, motivo: 'x' })).status, 400);
-  assert.strictEqual((await chamar('PUT', '/bic/lote/1', 'tok-admin', { valores: { telefone: '51 8' }, motivo: 'tentativa de alterar campo restrito' })).status, 403);
+  assert.strictEqual((await chamar('PUT', '/bic/lote/1', 'tok-outro', { valores: { testada: 5 }, motivo: 'homônimo de e-mail' })).status, 403);
   assert.strictEqual((await chamar('PUT', '/bic/lote/abc', 'tok-admin', { valores: {}, motivo: 'motivo válido' })).status, 400);
   assert.strictEqual((await chamar('PUT', '/bic/campos/predio', 'tok-admin', { campos: [] })).status, 400);
 });
