@@ -659,7 +659,7 @@ const CadastroMapa = {
     try {
       const [r, adm] = await Promise.all([this._get('/historico?limite=100' + (filtro.camada ? '&camada=' + filtro.camada : '') + (filtro.id ? '&id=' + filtro.id : '')), this._admin()]);
       if (!r.instalado) { folha.innerHTML = '<div class="cdt-aviso">O histórico do cadastro ainda não foi instalado no banco.</div>'; return; }
-      const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro', edificacoes: 'Edificação', zonas: 'Zona', bairros: 'Bairro', distritos: 'Distrito', setores: 'Setor', loteamentos: 'Loteamento' };
+      const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro', edificacoes: 'Edificação', zonas: 'Zona', bairros: 'Bairro', distritos: 'Distrito', setores: 'Setor', loteamentos: 'Loteamento', secoes: 'Seção' };
       // Restaurar só aparece onde tem efeito. Restaurar = voltar ao estado de ANTES do registro:
       //   sem "antes" (o registro criou a feição)   → retira a feição: só se ela ainda estiver no cadastro;
       //   sem "depois" (o registro retirou a feição) → traz a feição de volta: só se ela estiver fora;

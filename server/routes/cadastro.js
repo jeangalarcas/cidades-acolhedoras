@@ -44,13 +44,37 @@ const CAMADAS = {
                    if (c.situacao != null && !SITUACOES_LOTEAMENTO.includes(c.situacao)) throw Object.assign(new Error('situação inválida (regular, em_aprovacao, irregular ou clandestino)'), { status: 400 });
                    return c;
                  } },
+  // seções (faces de quadra): tabela da migração 2026-12-19_secoes.sql; a ligação com lotes e edificações é pela proximidade (routes/territorios.js)
+  secoes:      { tabela: 'cad_secoes', campos: ['codigo', 'logradouro', 'quadra', 'lado', 'valor_m2', 'observacao'], extrai: 2, limite: 8000, tipos: { valor_m2: 'numeric' },
+                 confere(c) {
+                   if (c.codigo == null || c.codigo.length > 40) throw Object.assign(new Error('informe o código da seção (até 40 caracteres)'), { status: 400 });
+                   if (c.lado != null) {
+                     const l = String(c.lado).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                     c.lado = l === 'par' || l === 'p' ? 'par' : l === 'impar' || l === 'i' ? 'impar' : null;
+                     if (c.lado == null) throw Object.assign(new Error('lado inválido (par ou ímpar)'), { status: 400 });
+                   }
+                   if (c.valor_m2 != null) {
+                     const v = valorM2(c.valor_m2);
+                     if (v == null) throw Object.assign(new Error('valor do m² inválido (número, ex.: 150,00)'), { status: 400 });
+                     c.valor_m2 = v;
+                   }
+                   return c;
+                 } },
 };
+/** valor em reais aceito como "1.234,56", "1234.56" ou "R$ 150"; devolve o texto do número com até 2 casas (como o banco o entrega), ou null */
+function valorM2(x) {
+  let t = String(x).replace(/R\$|\s/g, '');
+  if (/,/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');        // "1.234": ponto de milhar, como se escreve no Brasil
+  if (!/^\d{1,12}(\.\d+)?$/.test(t)) return null;
+  return String(Math.round(Number(t) * 100) / 100);
+}
 const DIVISOES = ['bairros', 'distritos', 'setores', 'loteamentos'], SITUACOES_LOTEAMENTO = ['regular', 'em_aprovacao', 'irregular', 'clandestino'];
 function comNome(deQue) { return c => { if (c.nome == null || c.nome.length > 120) throw Object.assign(new Error('informe o nome ' + deQue + ' (até 120 caracteres)'), { status: 400 }); return c; }; }
 /** camadas cujas tabelas vieram em migrações posteriores à primeira: só entram nas consultas quando a tabela existe */
-const CAMADAS_NOVAS = ['edificacoes', 'zonas'].concat(DIVISOES);
+const CAMADAS_NOVAS = ['edificacoes', 'zonas'].concat(DIVISOES, ['secoes']);
 const SITUACOES_EDIF = ['regular', 'irregular', 'em_regularizacao'];
-const NOMES_CAMADAS = 'lotes, quadras, logradouros, edificacoes, zonas, bairros, distritos, setores ou loteamentos';
+const NOMES_CAMADAS = 'lotes, quadras, logradouros, edificacoes, zonas, bairros, distritos, setores, loteamentos ou secoes';
 /** A tabela (de uma migração mais nova) já existe neste banco? Confirmado uma vez, vale para sempre; enquanto não existe, confere de novo a cada minuto. */
 const _tem = {};
 async function temTabela(nome) {
@@ -78,6 +102,7 @@ function falha(res, e) {
   if (e && e.code === '42P01' && /"cad_edificacoes"/.test(e.message || '')) return res.status(503).json({ erro: 'as edificações ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_zona/.test(e.message || '')) return res.status(503).json({ erro: 'o zoneamento ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_(bairros|distritos|setores|loteamentos)"/.test(e.message || '')) return res.status(503).json({ erro: 'as divisões territoriais (bairros, distritos, setores e loteamentos) ainda não foram habilitadas neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"cad_secoes"/.test(e.message || '')) return res.status(503).json({ erro: 'as seções (faces de quadra) ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_(lotes|quadras|logradouros)"/.test(e.message || '')) return res.status(503).json({ erro: 'cadastro imobiliário ainda não instalado neste ambiente' });
   console.error('[cadastro]', e && e.message);
   res.status(500).json({ erro: 'falha ao consultar o cadastro' });
@@ -109,11 +134,13 @@ router.get('/:ibge/resumo', async (req, res) => {
     if (await temZonas()) { try { zonas = (await db.query(`SELECT count(*)::int AS n FROM cad_zonas WHERE cod_ibge = $1`, [ibge])).rows[0].n; } catch (_) { zonas = null; } }
     let divisoes = null;                                                   // null = divisões territoriais ainda não habilitadas neste banco
     if (await temTabela('cad_loteamentos')) { try { divisoes = (await db.query(`SELECT ${DIVISOES.map(d => `(SELECT count(*) FROM ${CAMADAS[d].tabela} WHERE cod_ibge = $1)::int AS ${d}`).join(', ')}`, [ibge])).rows[0]; } catch (_) { divisoes = null; } }
+    let secoes = null;                                                     // null = seções ainda não habilitadas neste banco
+    if (await temTabela('cad_secoes')) { try { secoes = (await db.query(`SELECT count(*)::int AS n FROM cad_secoes WHERE cod_ibge = $1`, [ibge])).rows[0].n; } catch (_) { secoes = null; } }
     const dados = {
       disponivel: !!(r.lotes || r.quadras || r.logradouros),
-      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif, zonas, divisoes,
+      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif, zonas, divisoes, secoes,
       bbox: m ? [+m[1], +m[2], +m[3], +m[4]] : null,
-      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17, zonas: 12, bairros: 12, distritos: 10, setores: 12, loteamentos: 13 },
+      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17, zonas: 12, bairros: 12, distritos: 10, setores: 12, loteamentos: 13, secoes: 15 },
     };
     _resumo.set(ibge, { ate: Date.now() + TTL_RESUMO, dados });
     res.json(dados);
@@ -445,7 +472,7 @@ router.post('/:ibge/importar', exigirAdmin, express.json({ limit: '8mb' }), asyn
     let gravadas = 0;
     if (linhas.length) {
       const cols = def.campos.join(', ');
-      const tipos = def.campos.map(k => k + ' text').join(', ');
+      const tipos = def.campos.map(k => k + ' ' + ((def.tipos || {})[k] || 'text')).join(', ');       // colunas que não são texto (ex.: valor do m² da seção) vêm com o tipo delas
       const r = await q(
         `INSERT INTO ${def.tabela} (cod_ibge, ${cols}, atributos, origem, geom)
          SELECT $1, ${def.campos.map(k => 'x.' + k).join(', ')}, coalesce(x.atributos, '{}'::jsonb), $2, g.geom
@@ -726,7 +753,24 @@ router.get('/:ibge/edificacao/:id', exigirLogin, async (req, res) => {
         WHERE e.cod_ibge = $1 AND e.id = $2`, [ibge, id, utm.epsg, Number(p.rows[0].lon), Number(p.rows[0].lat)]);
     const r = rows[0], o = edifSaida(r), lote = r.lote ? { id: Number(r.lote.id), cod_lote: r.lote.cod_lote, inscricao: r.lote.inscricao } : null;
     const fora = r.area_no_lote == null ? null : Math.max(0, Number(r.area) - Number(r.area_no_lote));
-    res.set('Cache-Control', 'no-store').json(Object.assign(o, {
+    // seção (face de quadra): a de mesmo código que o campo "face de quadra"; sem código, a sugerida é a de maior testada do lote
+    let secao = null, secaoSugerida = null;
+    if (await temTabela('cad_secoes')) {
+      const sx = x => ({ id: Number(x.id), codigo: x.codigo, logradouro: x.logradouro, quadra: x.quadra, valor_m2: x.valor_m2 == null ? null : Number(x.valor_m2) });
+      if (o.face_quadra) {
+        const a = await db.query(`SELECT id, codigo, logradouro, quadra, valor_m2 FROM cad_secoes WHERE cod_ibge = $1 AND upper(btrim(codigo)) = upper(btrim($2)) ORDER BY id LIMIT 2`, [ibge, o.face_quadra]);
+        secao = a.rows.length === 1 ? sx(a.rows[0]) : a.rows.length > 1 ? { repetida: true, codigo: o.face_quadra } : { encontrada: false, codigo: o.face_quadra };
+      } else if (lote) {
+        const a = await db.query(
+          `SELECT s.id, s.codigo, s.logradouro, s.quadra, s.valor_m2, x.t FROM cad_lotes l, cad_secoes s,
+                  LATERAL (SELECT extensions.ST_Length(extensions.ST_Intersection(extensions.ST_Boundary(extensions.ST_Transform(l.geom, $3::int)),
+                                  extensions.ST_Buffer(extensions.ST_Transform(s.geom, $3::int), 1.0, 'endcap=flat'))) AS t) x
+            WHERE l.cod_ibge = $1 AND l.id = $2 AND s.cod_ibge = $1 AND s.geom OPERATOR(extensions.&&) extensions.ST_Expand(l.geom, 0.0002) AND x.t >= 1.0
+            ORDER BY x.t DESC, s.id LIMIT 1`, [ibge, lote.id, utm.epsg]);
+        if (a.rows[0]) secaoSugerida = Object.assign(sx(a.rows[0]), { testada_m: Math.round(Number(a.rows[0].t) * 100) / 100 });
+      }
+    }
+    res.set('Cache-Control', 'no-store').json(Object.assign(o, { secao, secao_sugerida: secaoSugerida,
       cod_ibge: ibge, municipio: await municipioDe(ibge), origem: r.origem, criado_em: r.criado_em, atualizado_em: r.atualizado_em,
       perimetro_m: Math.round(Number(r.perimetro) * 100) / 100, lote, quadra: lote ? await quadraDoLote(ibge, lote.id) : null,
       area_fora_do_lote_m2: fora == null ? null : Math.round(fora * 100) / 100,
@@ -869,6 +913,7 @@ module.exports.DIVISOES = DIVISOES;
 module.exports._temTabela = temTabela;
 module.exports._epsgDoMunicipio = epsgDoMunicipio;
 module.exports._falha = falha;
+module.exports._valorM2 = valorM2;
 // usados pela importação de arquivo para o cadastro (routes/importacao.js)
 module.exports._h = { motivoGeometria, camposDe, GEOM_ENTRADA, estadoSQL, registrar, transacao, falhaEdicao, motivoDe, ibgeDe, limparResumo: ibge => _resumo.delete(ibge) };
 module.exports._estadoSQL = estadoSQL;                 // usado pela aplicação da numeração predial (routes/numeracao.js)

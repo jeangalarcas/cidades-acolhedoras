@@ -109,7 +109,7 @@ const EditorMapa = {
     this._vals = this._vals || {};
     const chaveSel = [...this._sel].sort().join(',');                 // seleção mudou: inscrição e lote digitados não valem para a nova
     if (chaveSel !== this._chaveSel) { this._chaveSel = chaveSel; ['edg-insc', 'edg-cod'].forEach(i => { delete this._vals[i]; const e = document.getElementById(i); if (e) e.removeAttribute('id'); }); }
-    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edg-sc', 'edg-sl', 'edg-sq', 'edg-sla', 'edg-sv', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
     { const e = document.getElementById('edc-lado'); if (e) this._vals['edc-lado'] = e.checked; }
     const V = (i, pad) => this.esc(i in this._vals ? this._vals[i] : pad);
     const cx = document.getElementById('edm-coord'), caixa = cx && cx.firstChild ? cx.removeChild(cx.firstChild) : null;
@@ -518,16 +518,23 @@ const EditorMapa = {
     const edif = cam === 'edificacoes', temEdif = !!(window.EdificacoesCadastro && EdificacoesCadastro.habilitado());
     const zon = cam === 'zonas', temZon = !!(window.ViabilidadeCadastro && ViabilidadeCadastro.habilitado());
     const DV = window.TerritoriosCadastro && TerritoriosCadastro.habilitado() ? TerritoriosCadastro.DIV : null, div = !!(DV && DV[cam]);
+    const SEC = !!(window.TerritoriosCadastro && TerritoriosCadastro.habilitadoSec && TerritoriosCadastro.habilitadoSec()), sec = SEC && cam === 'secoes';
     // a seleção é uma feição trazida do cadastro (ficha da entidade → Levar ao editor) e a camada escolhida é a dela: a gravação atualiza a geometria
     const reGrava = !!(um && p1.cad_feicao && p1.cad_camada === cam);
     const op = (v, t) => '<option value="' + v + '"' + (cam === v ? ' selected' : '') + '>' + t + '</option>';
     return '<h4>Gravar no cadastro (administrador)</h4><div class="edm-caixa">' +
-      '<div class="edm-linha"><label>Camada <select id="edg-cam" onchange="EditorMapa._desenhar()">' + op('lotes', 'Lotes') + op('quadras', 'Quadras') + op('logradouros', 'Eixos de logradouro') + (temEdif ? op('edificacoes', 'Edificações') : '') + (temZon ? op('zonas', 'Zoneamento') : '') + (DV ? Object.keys(DV).map(k => op(k, DV[k].rotulo)).join('') : '') + '</select></label></div>' +
+      '<div class="edm-linha"><label>Camada <select id="edg-cam" onchange="EditorMapa._desenhar()">' + op('lotes', 'Lotes') + op('quadras', 'Quadras') + op('logradouros', 'Eixos de logradouro') + (temEdif ? op('edificacoes', 'Edificações') : '') + (temZon ? op('zonas', 'Zoneamento') : '') + (DV ? Object.keys(DV).map(k => op(k, DV[k].rotulo)).join('') : '') + (SEC ? op('secoes', 'Seções (faces de quadra)') : '') + '</select></label></div>' +
       (div && !reGrava ? '<div class="edm-linha"><label>Nome <input type="text" id="edg-dn" style="width:150px" maxlength="120" value="' + V('edg-dn', '') + '"></label>' +
         '<label>Código <input type="text" id="edg-dc" style="width:70px" maxlength="40" value="' + V('edg-dc', '') + '"></label></div>' +
         (cam === 'loteamentos' ? '<div class="edm-linha"><label>Situação <select id="edg-ls"><option value="">Não informada</option>' + TerritoriosCadastro.SIT_LOT.map(o => '<option value="' + o[0] + '"' + (V('edg-ls', '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
           '<label>Ato <input type="text" id="edg-la" style="width:130px" maxlength="300" placeholder="decreto, alvará…" value="' + V('edg-la', '') + '"></label></div>' : '') +
         '<div class="edm-nota">Cada polígono vira um registro de ' + DV[cam].rotulo.toLowerCase() + '. Com o nome em branco, vale a coluna “nome” (ou “' + DV[cam].um.toLowerCase() + '”) de cada feição copiada de arquivo importado; o código, a coluna “codigo”.</div>' : '') +
+      (sec && !reGrava ? '<div class="edm-linha"><label>Código <input type="text" id="edg-sc" style="width:80px" maxlength="40" value="' + V('edg-sc', '') + '"></label>' +
+        '<label>Logradouro <input type="text" id="edg-sl" style="width:150px" maxlength="200" value="' + V('edg-sl', '') + '"></label></div>' +
+        '<div class="edm-linha"><label>Quadra <input type="text" id="edg-sq" style="width:60px" maxlength="60" value="' + V('edg-sq', '') + '"></label>' +
+        '<label>Lado <select id="edg-sla"><option value="">—</option>' + TerritoriosCadastro.LADOS.map(o => '<option value="' + o[0] + '"' + (V('edg-sla', '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
+        '<label>R$/m² <input type="text" id="edg-sv" style="width:70px" maxlength="20" placeholder="ex.: 150,00" value="' + V('edg-sv', '') + '"></label></div>' +
+        '<div class="edm-nota">Cada linha vira uma seção (face de quadra). Com uma linha só, use os campos acima; com várias, deixe o código em branco: valem as colunas “codigo”, “logradouro”, “quadra”, “lado” e “valor” de cada feição copiada de arquivo importado. Para propor as faces pelas quadras, use “Divisões e seções” → Propor seções nesta área.</div>' : '') +
       (zon ? '<div class="edm-linha"><label>Sigla <input type="text" id="edg-zs" style="width:80px" maxlength="20" placeholder="ex.: ZR1" value="' + V('edg-zs', '') + '"></label>' +
         '<label>Nome <input type="text" id="edg-zn" style="width:150px" maxlength="120" value="' + V('edg-zn', '') + '"></label></div>' +
         '<div class="edm-nota">Cada polígono vira um polígono da zona. Com a sigla em branco, vale a coluna “sigla” (ou “zona”) de cada feição copiada de arquivo importado. Os parâmetros da zona são cadastrados em “Zonas e regras”.</div>' : '') +
@@ -548,8 +555,8 @@ const EditorMapa = {
     const v = id => String((document.getElementById(id) || {}).value || '').trim();
     const cam = v('edg-cam') || 'lotes', motivo = v('edg-mot');
     if (motivo.length < 5) return this._status('Informe o motivo da alteração (pelo menos 5 caracteres).', true);
-    const tipoOk = l => (cam === 'logradouros' ? this._tipo(l) === 'linha' : this._tipo(l) === 'poligono');
-    if (!sel.every(tipoOk)) return this._status(cam === 'logradouros' ? 'Para eixos de logradouro, selecione só linhas.' : 'Para lotes, quadras, edificações, zoneamento e divisões territoriais, selecione só polígonos.', true);
+    const linhas = cam === 'logradouros' || cam === 'secoes', tipoOk = l => (linhas ? this._tipo(l) === 'linha' : this._tipo(l) === 'poligono');
+    if (!sel.every(tipoOk)) return this._status(linhas ? 'Para eixos de logradouro e seções, selecione só linhas.' : 'Para lotes, quadras, edificações, zoneamento e divisões territoriais, selecione só polígonos.', true);
     if (sel.length > 200) return this._status('Grave no máximo 200 feições por vez.', true);
     const um = sel.length === 1 ? sel[0] : null, p1 = (um && um.feature && um.feature.properties) || {};
     // zoneamento: sigla e nome do formulário; em branco, os da própria feição (coluna do arquivo importado, com qualquer caixa)
@@ -559,10 +566,18 @@ const EditorMapa = {
     const DV = window.TerritoriosCadastro ? TerritoriosCadastro.DIV : {}, div = !!DV[cam];
     const divisao = l => { const um1 = (DV[cam] && DV[cam].um.toLowerCase()) || ''; const o = { nome: v('edg-dn') || doArq(l, ['nome', um1, um1.normalize('NFD').replace(/[\u0300-\u036f]/g, ''), 'name']) || null, codigo: v('edg-dc') || doArq(l, ['codigo', 'código', 'cod']) || null };
       if (cam === 'loteamentos') Object.assign(o, { situacao: v('edg-ls') || null, ato: v('edg-la') || null }); return o; };
-    const reGrava = !!(um && p1.cad_feicao && p1.cad_camada === cam);
+    const reGrava = !!(um && p1.cad_feicao && p1.cad_camada === cam), sec = cam === 'secoes';
+    const secao = l => ({ codigo: v('edg-sc') || doArq(l, ['codigo', 'código', 'cod', 'secao', 'seção', 'face']) || null, logradouro: v('edg-sl') || doArq(l, ['logradouro', 'rua', 'nomelogr', 'nome']) || null,
+      quadra: v('edg-sq') || doArq(l, ['quadra', 'qd']) || null, lado: v('edg-sla') || doArq(l, ['lado', 'paridade']) || null, valor_m2: v('edg-sv') || doArq(l, ['valor_m2', 'valor', 'vlm2', 'pgv']) || null });
+    if (sec && !reGrava) {
+      if (sel.length > 1 && v('edg-sc')) return this._status('Com mais de uma linha, deixe o código em branco: vale a coluna “codigo” de cada feição (ou grave uma linha por vez).', true);
+      const sem = sel.filter(l => { const c = secao(l).codigo; return !c || c.length > 40; }).length;
+      if (sem) return this._status(sem === sel.length ? 'Informe o código da seção (até 40 caracteres).' : sem + ' das linhas selecionadas não têm código: informe ou selecione só as que têm.', true);
+    }
     if (div && !reGrava) { const sem = sel.filter(l => { const n = divisao(l).nome; return !n || n.length > 120; }).length; if (sem) return this._status(sem === sel.length ? 'Informe o nome (até 120 caracteres).' : sem + ' das feições selecionadas não têm nome: informe o nome ou selecione só as que têm.', true); }
     const props = l => { if (cam === 'edificacoes') return { situacao: v('edg-sit') || null, pavimentos: v('edg-pav') || null };
       if (div) return divisao(l);
+      if (sec) return secao(l);
       if (cam === 'zonas') return zona(l);
       const p = Object.assign({}, (l.feature && l.feature.properties) || {}); if (um && cam === 'lotes') { p.inscricao = v('edg-insc'); p.cod_lote = v('edg-cod'); } return p; };
     this._encerrarModo(true);
@@ -579,7 +594,7 @@ const EditorMapa = {
         const sub = cam === 'lotes' && (document.getElementById('edg-sub') || {}).checked ? this._origens(sel) : [];
         if (!window.confirm('Incluir ' + sel.length + (sel.length === 1 ? ' feição' : ' feições') + ' no cadastro' + (sub.length ? ' e retirar ' + sub.length + (sub.length === 1 ? ' lote de origem' : ' lotes de origem') : '') + '?')) return;
         const r = await CadastroMapa._enviar('POST', '/feicoes', { camada: cam, motivo, substitui: sub, feicoes: sel.map(l => ({ geometry: l.toGeoJSON(10).geometry, properties: props(l) })) });
-        sel.forEach((l, i) => { l.feature = l.feature || { type: 'Feature', properties: {} }; const p = l.feature.properties = cam === 'edificacoes' || cam === 'zonas' || div ? Object.assign({}, l.feature.properties) : props(l); delete p.cad_origem; if (cam === 'lotes') p.cad_id = r.criadas[i]; else delete p.cad_id; });
+        sel.forEach((l, i) => { l.feature = l.feature || { type: 'Feature', properties: {} }; const p = l.feature.properties = cam === 'edificacoes' || cam === 'zonas' || div || sec ? Object.assign({}, l.feature.properties) : props(l); delete p.cad_origem; if (cam === 'lotes') p.cad_id = r.criadas[i]; else delete p.cad_id; });
         this._status(r.criadas.length + (r.criadas.length === 1 ? ' feição incluída' : ' feições incluídas') + ' no cadastro' + (r.retiradas.length ? '; ' + r.retiradas.length + ' de origem retirada(s)' : '') + '.');
       }
       if (this._vals) delete this._vals['edg-mot'];
@@ -587,6 +602,7 @@ const EditorMapa = {
       this._registrar(); CadastroMapa.recarregar(); if (cam === 'edificacoes' && window.EdificacoesCadastro) EdificacoesCadastro.aposGravar();
       if (cam === 'zonas' && window.ViabilidadeCadastro) ViabilidadeCadastro.aposGravar();
       if (div && window.TerritoriosCadastro) TerritoriosCadastro.aposGravar(cam);
+      if (sec && window.TerritoriosCadastro) TerritoriosCadastro.aposGravar('secoes', reGrava ? 0 : sel.length);
       if (CadastroMapa._resumo && !CadastroMapa._resumo.disponivel) { CadastroMapa._ibge = null; CadastroMapa.verificar(); }
       this._desenhar();
     } catch (e) { this._status(e.message, true); }

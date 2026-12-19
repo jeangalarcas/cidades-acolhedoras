@@ -19,8 +19,11 @@ const M = require('../cadastroMemorial');
 const { CAMADAS, DIVISOES } = cad;
 
 const POR_PADRAO = 50, POR_MAX = 200;
-const ROTULOS = { lotes: 'lote', quadras: 'quadra', logradouros: 'trecho de logradouro', edificacoes: 'edificação', zonas: 'zona', bairros: 'bairro', distritos: 'distrito', setores: 'setor', loteamentos: 'loteamento' };
-const ORDEM = { lotes: 'inscricao', quadras: 'nome', logradouros: 'nome', edificacoes: 'inscricao', zonas: 'sigla', bairros: 'nome', distritos: 'nome', setores: 'nome', loteamentos: 'nome' };
+const ROTULOS = { lotes: 'lote', quadras: 'quadra', logradouros: 'trecho de logradouro', edificacoes: 'edificação', zonas: 'zona', bairros: 'bairro', distritos: 'distrito', setores: 'setor', loteamentos: 'loteamento', secoes: 'seção' };
+/** lote "de frente" para uma seção: o contorno dele corre dentro da faixa de 1 m em volta da linha da seção (sem passar das pontas) por pelo menos 1 m.
+ *  A testada assim medida é aproximada: inclui o pedaço das divisas laterais que cai dentro da faixa (até cerca de 1 m em cada ponta). */
+const TOL_SECAO_M = 1.0, TESTADA_MIN_M = 1.0;
+const ORDEM = { lotes: 'inscricao', quadras: 'nome', logradouros: 'nome', edificacoes: 'inscricao', zonas: 'sigla', bairros: 'nome', distritos: 'nome', setores: 'nome', loteamentos: 'nome', secoes: 'codigo' };
 
 function ibgeDe(req, res) {
   const s = String(req.params.ibge || '');
@@ -58,7 +61,7 @@ router.get('/:ibge/entidades/:camada', exigirLogin, async (req, res) => {
   if (!def) return res.status(404).json({ erro: 'entidade desconhecida' });
   const { pagina: pg, por } = pagina(req.query), q = busca(req.query.busca), idBusca = /^[1-9]\d{0,11}$/.test(String(req.query.busca || '').trim()) ? Number(String(req.query.busca).trim()) : null;
   try {
-    const filtro = `t.cod_ibge = $1 AND ($2::text IS NULL OR t.id = $3::bigint OR ${def.campos.map(k => `${SEM_ACENTO('t.' + k)} LIKE $2`).join(' OR ')})`;
+    const filtro = `t.cod_ibge = $1 AND ($2::text IS NULL OR t.id = $3::bigint OR ${def.campos.map(k => `${SEM_ACENTO('t.' + k + '::text')} LIKE $2`).join(' OR ')})`;
     const tot = await db.query(`SELECT count(*)::int AS n FROM ${def.tabela} t WHERE ${filtro}`, [ibge, q, idBusca]);
     const total = tot.rows[0].n;
     let itens = [];
@@ -100,6 +103,16 @@ router.get('/:ibge/entidade/:camada/:id', exigirLogin, async (req, res) => {
       const d = await db.query(`SELECT ${partes.join(', ')} FROM ${def.tabela} a WHERE a.cod_ibge = $1 AND a.id = $2`, [ibge, id, epsg]);
       o.dentro = Object.assign({}, d.rows[0], { area_lotes_m2: Number(d.rows[0].area_lotes_m2) });
     }
+    // seção: lotes de frente (o contorno do lote acompanha a linha da seção por pelo menos 1 m, numa faixa de 1 m)
+    if (nome === 'secoes') {
+      const f = await db.query(
+        `SELECT l.id, l.cod_lote, l.inscricao, x.testada FROM cad_secoes s, cad_lotes l,
+                LATERAL (SELECT extensions.ST_Length(extensions.ST_Intersection(extensions.ST_Boundary(extensions.ST_Transform(l.geom, $3::int)),
+                                extensions.ST_Buffer(extensions.ST_Transform(s.geom, $3::int), $4::float8, 'endcap=flat'))) AS testada) x
+          WHERE s.cod_ibge = $1 AND s.id = $2 AND l.cod_ibge = $1 AND l.geom OPERATOR(extensions.&&) extensions.ST_Expand(s.geom, 0.0002) AND x.testada >= $5::float8
+          ORDER BY x.testada DESC, l.id LIMIT 200`, [ibge, id, epsg, TOL_SECAO_M, TESTADA_MIN_M]);
+      o.lotes_de_frente = f.rows.map(r => ({ id: Number(r.id), cod_lote: r.cod_lote, inscricao: r.inscricao, testada_m: Math.round(Number(r.testada) * 100) / 100 }));
+    }
     res.set('Cache-Control', 'no-store').json(o);
   } catch (e) { cad._falha(res, e); }
 });
@@ -109,11 +122,25 @@ router.get('/:ibge/lote/:id/divisoes', exigirLogin, async (req, res) => {
   const id = /^[1-9]\d{0,14}$/.test(String(req.params.id)) ? Number(req.params.id) : null;
   if (id == null) return res.status(400).json({ erro: 'lote inválido' });
   try {
-    if (!(await cad._temTabela('cad_loteamentos'))) return res.json({ habilitado: false });
+    const temDiv = await cad._temTabela('cad_loteamentos'), temSec = await cad._temTabela('cad_secoes');
+    if (!temDiv && !temSec) return res.json({ habilitado: false });
     const l = await db.query('SELECT 1 FROM cad_lotes WHERE cod_ibge = $1 AND id = $2', [ibge, id]);
     if (!l.rows[0]) return res.status(404).json({ erro: 'lote não encontrado' });
-    const o = { habilitado: true };
-    for (const k of DIVISOES) {
+    const o = { habilitado: temDiv, secoes: null };
+    if (temSec) {
+      // seções de frente para o lote, com a testada do lote em cada uma (mesmo critério da ficha da seção)
+      const epsg = await epsgDe(ibge, CAMADAS.secoes);
+      if (epsg) {
+        const r = await db.query(
+          `SELECT s.id, s.codigo, s.logradouro, s.quadra, s.lado, s.valor_m2, x.testada FROM cad_lotes l, cad_secoes s,
+                  LATERAL (SELECT extensions.ST_Length(extensions.ST_Intersection(extensions.ST_Boundary(extensions.ST_Transform(l.geom, $3::int)),
+                                  extensions.ST_Buffer(extensions.ST_Transform(s.geom, $3::int), $4::float8, 'endcap=flat'))) AS testada) x
+            WHERE l.cod_ibge = $1 AND l.id = $2 AND s.cod_ibge = $1 AND s.geom OPERATOR(extensions.&&) extensions.ST_Expand(l.geom, 0.0002) AND x.testada >= $5::float8
+            ORDER BY x.testada DESC, s.id LIMIT 20`, [ibge, id, epsg, TOL_SECAO_M, TESTADA_MIN_M]);
+        o.secoes = r.rows.map(x => ({ id: Number(x.id), codigo: x.codigo, logradouro: x.logradouro, quadra: x.quadra, lado: x.lado, valor_m2: x.valor_m2 == null ? null : Number(x.valor_m2), testada_m: Math.round(Number(x.testada) * 100) / 100 }));
+      }
+    }
+    for (const k of temDiv ? DIVISOES : []) {
       const def = CAMADAS[k];
       // se houver mais de uma (sobreposição), fica a menor: é a mais específica
       const r = await db.query(

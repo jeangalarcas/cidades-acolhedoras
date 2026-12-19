@@ -17,10 +17,12 @@ window.ImportacaoCadastro = {
   SINONIMOS: {
     inscricao: ['inscricao', 'insct', 'inscr', 'insc', 'inscricaoimobiliaria', 'inscimob'], cod_lote: ['codlote', 'lote', 'nlote', 'numlote'],
     nome: ['nome', 'name', 'denominacao', 'nm', 'nomebairro', 'nmbairro', 'bairro', 'distrito', 'setor', 'loteamento', 'quadra', 'logradouro', 'nomelogr', 'nomelogradouro'],
-    codigo: ['codigo', 'cod', 'cd', 'codbairro', 'cddistrito', 'codsetor', 'codloteamento', 'id'], sigla: ['sigla', 'zona', 'zoneamento', 'zon'],
+    codigo: ['codigo', 'cod', 'cd', 'codbairro', 'cddistrito', 'codsetor', 'codloteamento', 'secao', 'codsecao', 'cdsecao', 'id'], sigla: ['sigla', 'zona', 'zoneamento', 'zon'],
     tipo: ['tipo', 'tipologr', 'tplogr', 'tp'], situacao: ['situacao', 'sit', 'status'], ato: ['ato', 'decreto', 'aprovacao', 'atoaprovacao'],
     observacao: ['observacao', 'obs'], pavimentos: ['pavimentos', 'pav', 'npav', 'andares'], unidade: ['unidade', 'unid'], cadastro: ['cadastro', 'cadimob'],
     face_quadra: ['facequadra', 'face'], numero_predial: ['numeropredial', 'numero', 'num', 'npredial'],
+    logradouro: ['logradouro', 'logr', 'nomelogr', 'nomelogradouro', 'rua', 'via'], quadra: ['quadra', 'qd', 'nquadra', 'codquadra'],
+    lado: ['lado', 'paridade'], valor_m2: ['valorm2', 'vlm2', 'vm2', 'valor', 'pgv', 'valorterreno', 'vlrm2'],
   },
   SRCS: [['EPSG:31982', 'SIRGAS 2000 / UTM 22S (EPSG:31982)'], ['EPSG:31981', 'SIRGAS 2000 / UTM 21S (EPSG:31981)'], ['EPSG:31983', 'SIRGAS 2000 / UTM 23S (EPSG:31983)'],
          ['EPSG:29192', 'SAD 69 / UTM 22S (EPSG:29192)'], ['EPSG:29193', 'SAD 69 / UTM 23S (EPSG:29193)']],
@@ -106,16 +108,16 @@ window.ImportacaoCadastro = {
   _destinos() {
     const s = this._s, linhas = (s.tipos['linha'] || 0) > (s.tipos['polígono'] || 0);
     const ents = window.TerritoriosCadastro ? TerritoriosCadastro._entidades() : ['lotes', 'quadras', 'logradouros'];
-    return ents.filter(k => linhas ? k === 'logradouros' : k !== 'logradouros');
+    return ents.filter(k => linhas ? (k === 'logradouros' || k === 'secoes') : (k !== 'logradouros' && k !== 'secoes'));     // camadas de linha: eixos e seções
   },
   _palpite(destinos) {
     const n = this._chave(this._s.arquivo);
-    const pistas = [['lotes', 'lote'], ['quadras', 'quadra'], ['logradouros', 'eixo'], ['logradouros', 'logr'], ['edificacoes', 'edif'], ['zonas', 'zon'], ['bairros', 'bairro'], ['distritos', 'distrit'], ['setores', 'setor'], ['loteamentos', 'loteament']];
+    const pistas = [['lotes', 'lote'], ['quadras', 'quadra'], ['logradouros', 'eixo'], ['logradouros', 'logr'], ['edificacoes', 'edif'], ['zonas', 'zon'], ['bairros', 'bairro'], ['distritos', 'distrit'], ['setores', 'setor'], ['loteamentos', 'loteament'], ['secoes', 'seco'], ['secoes', 'secao'], ['secoes', 'face']];
     const p = pistas.filter(x => destinos.includes(x[0]) && n.includes(x[1])).sort((a, b) => b[1].length - a[1].length)[0];
     return p ? p[0] : destinos[0];
   },
   // palavra da entidade, para reconhecer colunas como NM_BAIRRO, CD_BAIRRO, COD_SETOR, NOME_LOTEAMENTO
-  PALAVRA: { lotes: 'lote', quadras: 'quadra', logradouros: 'logradouro', edificacoes: 'edificacao', zonas: 'zona', bairros: 'bairro', distritos: 'distrito', setores: 'setor', loteamentos: 'loteamento' },
+  PALAVRA: { lotes: 'lote', quadras: 'quadra', logradouros: 'logradouro', edificacoes: 'edificacao', zonas: 'zona', bairros: 'bairro', distritos: 'distrito', setores: 'setor', loteamentos: 'loteamento', secoes: 'secao' },
   _mapear(camada) {
     const campos = Object.keys(this._ent()[camada].campos), cols = this._s.cols, mapa = {}, w = this.PALAVRA[camada] || '';
     const extra = { nome: ['nm', 'nome', 'no'].map(p => p + w), codigo: ['cd', 'cod', 'codigo', 'id'].map(p => p + w) };
