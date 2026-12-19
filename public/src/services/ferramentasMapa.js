@@ -433,30 +433,38 @@ const FerramentasMapa = {
     inp.click();
   },
 
+  /** lê um GeoJSON ou Shapefile (.zip) e devolve { gj, src } em graus (WGS 84); usado também pela importação para o cadastro */
+  async lerArquivo(arquivo) {
+    const nome = arquivo.name;
+    let gj, src = 'WGS 84 (padrão do GeoJSON)';
+    if (/\.zip$/i.test(nome)) {
+      await this._script('https://unpkg.com/shpjs@6.2.0/dist/shp.js', 'shp');
+      const buf = await arquivo.arrayBuffer();
+      gj = await window.shp(buf);                       // usa o .prj do arquivo para reprojetar
+      if (Array.isArray(gj)) gj = { type: 'FeatureCollection', features: gj.flatMap(c => c.features || []) };
+      src = 'do arquivo .prj (reprojetado para WGS 84)';
+    } else {
+      gj = JSON.parse(await arquivo.text());
+      const crs = gj && gj.crs && gj.crs.properties && gj.crs.properties.name;
+      const mt = crs && String(crs).match(/EPSG:{1,2}(\d+)/i);
+      if (mt && !['4326', '4674', 'CRS84'].includes(mt[1])) {
+        const cod = 'EPSG:' + mt[1];
+        if (!this._DEFS[cod]) throw new Error('sistema ' + cod + ' não reconhecido; exporte em WGS 84 ou SIRGAS 2000');
+        await this._script('https://unpkg.com/proj4@2.15.0/dist/proj4.js', 'proj4');
+        const tr = window.proj4(this._DEFS[cod], 'EPSG:4326');
+        const conv = co => typeof co[0] === 'number' ? tr.forward([co[0], co[1]]) : co.map(conv);
+        (gj.features || [gj]).forEach(f => { if (f.geometry) f.geometry.coordinates = conv(f.geometry.coordinates); });
+        src = cod + ' (reprojetado para WGS 84)';
+      } else if (mt) src = 'EPSG:' + mt[1];
+    }
+    if (gj && gj.type === 'Feature') gj = { type: 'FeatureCollection', features: [gj] };
+    return { gj, src };
+  },
+
   async importar(arquivo) {
     const nome = arquivo.name;
     try {
-      let gj, src = 'WGS 84 (padrão do GeoJSON)';
-      if (/\.zip$/i.test(nome)) {
-        await this._script('https://unpkg.com/shpjs@6.2.0/dist/shp.js', 'shp');
-        const buf = await arquivo.arrayBuffer();
-        gj = await window.shp(buf);                       // usa o .prj do arquivo para reprojetar
-        if (Array.isArray(gj)) gj = { type: 'FeatureCollection', features: gj.flatMap(c => c.features || []) };
-        src = 'do arquivo .prj (reprojetado para WGS 84)';
-      } else {
-        gj = JSON.parse(await arquivo.text());
-        const crs = gj && gj.crs && gj.crs.properties && gj.crs.properties.name;
-        const mt = crs && String(crs).match(/EPSG:{1,2}(\d+)/i);
-        if (mt && !['4326', '4674', 'CRS84'].includes(mt[1])) {
-          const cod = 'EPSG:' + mt[1];
-          if (!this._DEFS[cod]) throw new Error('sistema ' + cod + ' não reconhecido; exporte em WGS 84 ou SIRGAS 2000');
-          await this._script('https://unpkg.com/proj4@2.15.0/dist/proj4.js', 'proj4');
-          const tr = window.proj4(this._DEFS[cod], 'EPSG:4326');
-          const conv = co => typeof co[0] === 'number' ? tr.forward([co[0], co[1]]) : co.map(conv);
-          (gj.features || [gj]).forEach(f => { if (f.geometry) f.geometry.coordinates = conv(f.geometry.coordinates); });
-          src = cod + ' (reprojetado para WGS 84)';
-        } else if (mt) src = 'EPSG:' + mt[1];
-      }
+      const { gj, src } = await this.lerArquivo(arquivo);
       const n = (gj.features || []).length;
       if (!n) throw new Error('nenhuma feição no arquivo');
       const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));

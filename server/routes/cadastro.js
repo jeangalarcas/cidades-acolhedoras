@@ -485,13 +485,19 @@ function motivoDe(req, res) {
   if (m.length < 5) { res.status(400).json({ erro: 'informe o motivo da alteração (pelo menos 5 caracteres)' }); return null; }
   return m;
 }
-function geometriaOk(g, def) {
-  if (!g || typeof g.type !== 'string' || !Array.isArray(g.coordinates)) return false;
-  if (!(def.extrai === 3 ? /^(Multi)?Polygon$/ : /^(Multi)?LineString$/).test(g.type)) return false;
-  const pts = g.coordinates.flat(g.type === 'LineString' ? 0 : g.type === 'MultiPolygon' ? 2 : 1);
-  return pts.length >= 2 && pts.length <= 20000 && pts.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) &&
-    p[0] >= -180 && p[0] <= 180 && p[1] >= -90 && p[1] <= 90);
+/** por que a geometria não serve para a camada (texto), ou null se serve */
+function motivoGeometria(g, def) {
+  if (!g || typeof g.type !== 'string' || !Array.isArray(g.coordinates)) return 'sem geometria';
+  if (!(def.extrai === 3 ? /^(Multi)?Polygon$/ : /^(Multi)?LineString$/).test(g.type))
+    return 'geometria do tipo ' + g.type + '; esta camada aceita só ' + (def.extrai === 3 ? 'polígonos' : 'linhas');
+  let pts; try { pts = g.coordinates.flat(g.type === 'LineString' ? 0 : g.type === 'MultiPolygon' ? 2 : 1); } catch (_) { return 'coordenadas malformadas'; }
+  if (pts.length < 2) return 'geometria com menos de 2 vértices';
+  if (pts.length > 20000) return 'mais de 20.000 vértices (' + pts.length + ')';
+  if (!pts.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return 'coordenadas malformadas';
+  if (!pts.every(p => p[0] >= -180 && p[0] <= 180 && p[1] >= -90 && p[1] <= 90)) return 'coordenadas fora da faixa de graus (o arquivo precisa estar em graus, ou ser reprojetado)';
+  return null;
 }
+const geometriaOk = (g, def) => motivoGeometria(g, def) == null;
 function camposDe(def, props) {
   const out = {}; props = props || {};
   def.campos.forEach(k => { const v = props[k]; out[k] = v == null || String(v).trim() === '' ? null : String(v).trim().slice(0, 300); });
@@ -863,5 +869,7 @@ module.exports.DIVISOES = DIVISOES;
 module.exports._temTabela = temTabela;
 module.exports._epsgDoMunicipio = epsgDoMunicipio;
 module.exports._falha = falha;
+// usados pela importação de arquivo para o cadastro (routes/importacao.js)
+module.exports._h = { motivoGeometria, camposDe, GEOM_ENTRADA, estadoSQL, registrar, transacao, falhaEdicao, motivoDe, ibgeDe, limparResumo: ibge => _resumo.delete(ibge) };
 module.exports._estadoSQL = estadoSQL;                 // usado pela aplicação da numeração predial (routes/numeracao.js)
 module.exports._reiniciarEdif = () => { Object.keys(_tem).forEach(k => delete _tem[k]); };   // só para os testes

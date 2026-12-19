@@ -8,7 +8,7 @@ app.use(cors());
 // A importação do cadastro e a numeração predial recebem corpo grande: lá o corpo só é lido depois de conferir o login ou o perfil
 const jsonPadrao = express.json();
 app.use((req, res, next) =>
-  ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir)\/?$/.test(req.path)) ||
+  ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer))\/?$/.test(req.path)) ||
    (req.method === 'PUT' && /^\/api\/cadastro\/\d+\/zoneamento\/atividades\/?$/.test(req.path))) ? next() : jsonPadrao(req, res, next));
 
 app.use('/api/municipio',  require('./routes/municipio'));
@@ -29,6 +29,7 @@ app.use('/api/cadastro', require('./routes/bic'));        // BIC, pessoas e téc
 app.use('/api/cadastro', require('./routes/numeracao'));  // numeração predial por logradouro
 app.use('/api/cadastro', require('./routes/viabilidade')); // zoneamento e consulta de viabilidade
 app.use('/api/cadastro', require('./routes/territorios')); // área de gestão das entidades e divisões territoriais (bairros, distritos, setores, loteamentos)
+app.use('/api/cadastro', require('./routes/importacao'));  // importar arquivo para o cadastro, com conferência prévia, histórico e desfazer
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
