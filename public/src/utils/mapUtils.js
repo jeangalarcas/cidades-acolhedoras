@@ -35,10 +35,13 @@ const MapUtils = {
       };
       L.control.layers(baseMaps, null, { position: 'topright', collapsed: true }).addTo(m);
 
+      // o quadro do mapa muda de altura quando as barras de ferramentas ganham linhas: sem este aviso o Leaflet seguia com o tamanho antigo
+      if (window.ResizeObserver) new ResizeObserver(function() { m.invalidateSize({ animate: false, pan: false }); }).observe(m.getContainer());
       SGA.maps.main = m;
       SGA.maps.baseMaps = baseMaps; SGA.maps.baseAtual = baseOSM;   // usados pelo painel de camadas
       if (window.FerramentasMapa) FerramentasMapa.iniciar(m);   // escala, vista, coordenadas, busca, importar
       if (window.CamadasMapa) CamadasMapa.iniciar(m);           // painel de camadas, estilos, legenda, exportação
+      if (window.CamadasBase) CamadasBase.iniciar(m);           // camadas base do município (ortofotos, WMS, GeoTIFF)
       if (window.CadastroMapa) CadastroMapa.iniciar(m);         // cadastro imobiliário: lotes, quadras, logradouros, ficha e memorial
       if (window.EditorMapa) EditorMapa.iniciar(m);             // edição cartográfica: camada de desenho
 

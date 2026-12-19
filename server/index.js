@@ -31,6 +31,7 @@ app.use('/api/cadastro', require('./routes/viabilidade')); // zoneamento e consu
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
+app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (ortofotos, WMS, GeoTIFF) do município
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 

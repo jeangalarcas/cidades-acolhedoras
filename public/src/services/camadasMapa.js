@@ -337,12 +337,13 @@ const CamadasMapa = {
       '<div class="cm-nota">Camadas importadas entram aqui (botão “📂 Importar camada”).</div>' +
       '<h4>Medição</h4><label><input type="checkbox" ' + (this.encaixeLigado ? 'checked' : '') +
       ' onchange="CamadasMapa.encaixeLigado=this.checked"> 🧲 Encaixar nos vértices e nas arestas das camadas ligadas</label>' +
+      (window.CamadasBase ? CamadasBase.htmlPainel() : '') +
       '<h4>Mapa base</h4><div class="cm-caixa">' +
       reg('opacidade', 'Opacidade', 0.1, 1, 0.05, 1) + reg('brilho', 'Brilho', 0.4, 1.6, 0.05, 1) +
       reg('contraste', 'Contraste', 0.4, 1.8, 0.05, 1) + reg('saturacao', 'Saturação', 0, 2, 0.05, 1) +
       '<button class="cm-b" onclick="CamadasMapa.base(null)">Voltar ao normal</button></div>' +
       '<div class="cm-caixa"><label>Comparar com <select onchange="CamadasMapa.comparar(this.value)"><option value="">— desligado —</option>' +
-      Object.keys(bm).map(n => '<option value="' + E(n) + '"' + (this._cmpNome === n ? ' selected' : '') + '>' + E(n) + '</option>').join('') + '</select></label>' +
+      Object.keys(bm).concat(window.CamadasBase ? CamadasBase.nomesComparar() : []).map(n => '<option value="' + E(n) + '"' + (this._cmpNome === n ? ' selected' : '') + '>' + E(n) + '</option>').join('') + '</select></label>' +
       '<label>Opacidade da comparação <input type="range" min="0.1" max="1" step="0.05" value="' + (this._cmpOpac || 1) +
       '" oninput="CamadasMapa.opacidadeComparacao(this.value)" style="width:110px"></label>' +
       '<label>Cortina <select onchange="CamadasMapa.orientarComparacao(this.value)"><option value="v"' + (this._cmpOrient !== 'h' ? ' selected' : '') + '>Vertical (ajusta a largura)</option>' +
@@ -544,7 +545,8 @@ const CamadasMapa = {
   _aplicarBase() {
     const l = this._baseAtual(), el = l && l.getContainer && l.getContainer(); if (!el) return;
     const B = this._base || {};
-    el.style.opacity = B.opacidade != null ? B.opacidade : '';
+    // a opacidade vai pelo Leaflet: ele regrava a do plano a cada bloco que chega, e o valor posto direto no estilo se perdia ao mover o mapa
+    const op = B.opacidade != null ? +B.opacidade : 1; if (l.setOpacity && l.options.opacity !== op) l.setOpacity(op);
     const f = [B.brilho != null && B.brilho !== 1 ? 'brightness(' + B.brilho + ')' : '', B.contraste != null && B.contraste !== 1 ? 'contrast(' + B.contraste + ')' : '',
       B.saturacao != null && B.saturacao !== 1 ? 'saturate(' + B.saturacao + ')' : ''].filter(Boolean).join(' ');
     el.style.filter = f;
@@ -554,10 +556,12 @@ const CamadasMapa = {
     if (this._cmpCamada) { m.removeLayer(this._cmpCamada); this._cmpCamada = null; }
     if (this._cmpDiv) { this._cmpDiv.remove(); this._cmpDiv = null; }
     this._cmpNome = nome || null;
-    if (!nome || !bm[nome]) { this._cmpOculta = false; return; }
     if (!m.getPane('cmComparar')) { const pn = m.createPane('cmComparar'); pn.style.zIndex = 250; pn.style.pointerEvents = 'none'; }
+    // camada base do município (ortofoto, WMS, GeoTIFF) também entra na comparação
+    const mun = nome && !bm[nome] && window.CamadasBase ? CamadasBase.criarPorNome(nome, { pane: 'cmComparar', opacity: +(this._cmpOpac || 1) }) : null;
+    if (!nome || (!bm[nome] && !mun)) { this._cmpNome = null; this._cmpOculta = false; return; }
     const o = bm[nome];
-    this._cmpCamada = L.tileLayer(o._url, Object.assign({}, o.options, { pane: 'cmComparar', opacity: +(this._cmpOpac || 1) })).addTo(m);
+    this._cmpCamada = mun ? mun.addTo(m) : L.tileLayer(o._url, Object.assign({}, o.options, { pane: 'cmComparar', opacity: +(this._cmpOpac || 1) })).addTo(m);
     if (this._cmpFrac == null) this._cmpFrac = 0.5;
     const d = this._cmpDiv = document.createElement('div');
     const hz = this._cmpOrient === 'h';
