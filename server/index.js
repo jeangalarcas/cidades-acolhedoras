@@ -5,10 +5,10 @@ const cors    = require('cors');
 const app = express();
 app.disable('x-powered-by');
 app.use(cors());
-// A importação do cadastro recebe corpo grande: lá o corpo só é lido depois de conferir o perfil (routes/cadastro.js)
+// A importação do cadastro e a numeração predial recebem corpo grande: lá o corpo só é lido depois de conferir o login ou o perfil
 const jsonPadrao = express.json();
 app.use((req, res, next) =>
-  (req.method === 'POST' && /^\/api\/cadastro\/\d+\/importar\/?$/.test(req.path)) ? next() : jsonPadrao(req, res, next));
+  (req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir)\/?$/.test(req.path)) ? next() : jsonPadrao(req, res, next));
 
 app.use('/api/municipio',  require('./routes/municipio'));
 app.use('/api/ana', require('./routes/ana'));
@@ -25,6 +25,7 @@ app.use('/api/acessos', require('./routes/acessos'));
 app.use('/api/push', require('./routes/push'));
 app.use('/api/cadastro', require('./routes/anexos'));     // anexos antes: o envio de arquivo é multipart, não JSON
 app.use('/api/cadastro', require('./routes/bic'));        // BIC, pessoas e técnicos responsáveis (dados pessoais só para técnico indicado)
+app.use('/api/cadastro', require('./routes/numeracao'));  // numeração predial por logradouro
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 
