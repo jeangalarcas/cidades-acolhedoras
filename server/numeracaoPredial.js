@@ -12,7 +12,7 @@ const ALCANCE_PADRAO_M = 25, ALCANCE_MIN_M = 5, ALCANCE_MAX_M = 60;
 const FAIXA_FRENTE_M = 5;          // profundidade, a partir da frente do lote, usada para medir a testada projetada no eixo
 const TOL_EMENDA_M = 3;            // trechos do mesmo nome a até esta distância são tratados como contínuos
 const BUSCA_EIXO_M = 40;           // distância máxima entre o clique e o eixo
-const MAX_ITENS = 3000, NUM_MAX = 99999;
+const MAX_ITENS = 3000, NUM_MAX = 99999, MAX_EDIF_POR_LOTE = 60;
 
 function erro(msg, status) { const e = new Error(msg); e.status = status || 400; return e; }
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -84,7 +84,16 @@ function conferir(c) {
     const f = Array.isArray(it.faixa) && it.faixa.length === 2 ? it.faixa.map(inteiro) : null;
     if (!f || !(f[0] >= 0 && f[1] >= f[0] && f[1] <= NUM_MAX + 2)) throw erro(onde + 'faixa inválida');
     numeros.set(n, (numeros.get(n) || 0) + 1);
-    return { lote_id: id, inscricao: txt(it.inscricao, 40), cod_lote: txt(it.cod_lote, 40), lado: it.lado, posicao_m: Math.round(pos * 100) / 100, testada_m: Math.round(tes * 100) / 100,
+    // edificações (unidades) do lote, cada uma com o seu número, na paridade do lado
+    const eds = it.edificacoes == null ? [] : it.edificacoes;
+    if (!Array.isArray(eds) || eds.length > MAX_EDIF_POR_LOTE) throw erro(onde + 'lista de edificações inválida');
+    const vistasEd = new Set(), edificacoes = eds.map(e => {
+      const eid = inteiro(e && e.id); if (!(eid > 0) || vistasEd.has(eid)) throw erro(onde + 'edificação inválida ou repetida'); vistasEd.add(eid);
+      const en = inteiro(e.numero); if (!(en >= 1 && en <= NUM_MAX)) throw erro(onde + 'número de edificação inválido');
+      if ((en % 2 === 0) !== (it.lado === 'par')) throw erro(onde + 'o número ' + en + ' da edificação não é ' + (it.lado === 'par' ? 'par' : 'ímpar'));
+      return { id: eid, unidade: txt(e.unidade, 40), inscricao: txt(e.inscricao, 40), numero: en };
+    });
+    return { edificacoes, lote_id: id, inscricao: txt(it.inscricao, 40), cod_lote: txt(it.cod_lote, 40), lado: it.lado, posicao_m: Math.round(pos * 100) / 100, testada_m: Math.round(tes * 100) / 100,
              faixa: f, numero: n, escolhido: !!it.escolhido, fora_da_faixa: n < f[0] || n > f[1] };
   });
   const exc = Array.isArray(c.excluidos) ? [...new Set(c.excluidos.map(inteiro).filter(v => v > 0 && !vistos.has(v)))].slice(0, MAX_ITENS) : [];
@@ -96,4 +105,4 @@ function conferir(c) {
   };
 }
 
-module.exports = { encadear, conferir, comprimento, ALCANCE_PADRAO_M, ALCANCE_MIN_M, ALCANCE_MAX_M, FAIXA_FRENTE_M, TOL_EMENDA_M, BUSCA_EIXO_M, MAX_ITENS, NUM_MAX };
+module.exports = { MAX_EDIF_POR_LOTE, encadear, conferir, comprimento, ALCANCE_PADRAO_M, ALCANCE_MIN_M, ALCANCE_MAX_M, FAIXA_FRENTE_M, TOL_EMENDA_M, BUSCA_EIXO_M, MAX_ITENS, NUM_MAX };

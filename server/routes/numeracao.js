@@ -99,7 +99,23 @@ async function medirLotes(ibge, epsg, eixoUtm, modo) {
     return { id: Number(x.id), inscricao: x.inscricao, cod_lote: x.cod_lote, lado: cruz > 0 ? 'E' : 'D', d1: r2(d1), d2: r2(d2), dist: r2(Number(x.dist)),
              esquina: !!x.esquina, ponta: d2 - d1 < 0.5 && (f2 < 1e-6 || f1 > 1 - 1e-6), geometria: x.geometria };
   });
+  await juntarEdificacoes(ibge, lotes);
   return { lotes, limite, comprimento: comp };
+}
+/** Põe em cada lote as suas edificações (unidades): id, unidade, inscrição e o número predial que consta hoje. Sem a tabela, fica vazio. */
+async function juntarEdificacoes(ibge, lotes) {
+  lotes.forEach(l => { l.edificacoes = []; });
+  if (!lotes.length) return;
+  try {
+    const r = await db.query(
+      `SELECT l.id AS lote_id, e.id, e.unidade, e.inscricao, e.numero_predial, e.situacao
+         FROM cad_lotes l JOIN cad_edificacoes e ON e.cod_ibge = l.cod_ibge AND e.geom OPERATOR(extensions.&&) l.geom
+              AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom))
+        WHERE l.cod_ibge = $1 AND l.id = ANY($2::bigint[])
+        ORDER BY l.id, e.unidade NULLS LAST, e.id`, [ibge, lotes.map(l => l.id)]);
+    const por = new Map(lotes.map(l => [l.id, l]));
+    r.rows.forEach(x => { const l = por.get(Number(x.lote_id)); if (l && l.edificacoes.length < N.MAX_EDIF_POR_LOTE) l.edificacoes.push({ id: Number(x.id), unidade: x.unidade, inscricao: x.inscricao, numero_predial: x.numero_predial, situacao: x.situacao }); });
+  } catch (e) { if (!(e && e.code === '42P01')) throw e; }
 }
 
 /* GET /:ibge/numeracao/eixo?lat=&lon=&alcance= */
@@ -206,20 +222,30 @@ router.get('/:ibge/numeracao/:nid', exigirLogin, async (req, res) => {
          FROM cad_numeracoes WHERE cod_ibge = $1 AND id = $2`, [ibge, nid]);
     const x = r.rows[0]; if (!x) return res.status(404).json({ erro: 'numeração não encontrada' });
     const itens = x.itens || [], ids = itens.map(i => Number(i.lote_id));
-    const [atuais, vivos] = await Promise.all([
+    const idsEd = itens.flatMap(i => (i.edificacoes || []).map(e => Number(e.id)));
+    const [atuais, vivos, eds] = await Promise.all([
       numerosAtuais(ibge, ids),
       db.query(`SELECT id, extensions.ST_AsGeoJSON(geom, 7)::json AS g FROM cad_lotes WHERE cod_ibge = $1 AND id = ANY($2::bigint[])`, [ibge, ids]),
+      idsEd.length ? db.query(`SELECT id, numero_predial FROM cad_edificacoes WHERE cod_ibge = $1 AND id = ANY($2::bigint[])`, [ibge, idsEd]).catch(e => { if (e && e.code === '42P01') return { rows: [] }; throw e; }) : { rows: [] },
     ]);
+    const edAtual = new Map(eds.rows.map(e => [Number(e.id), e.numero_predial == null || String(e.numero_predial).trim() === '' ? null : String(e.numero_predial).trim()]));
+    const resumoEd = { iguais: 0, diferentes: 0, sem_numero_atual: 0, edificacao_retirada: 0 };
+    const compararEd = e => {
+      const id = Number(e.id), existe = edAtual.has(id), atual = existe ? edAtual.get(id) : null;
+      const situacao = !existe ? 'edificacao_retirada' : atual == null ? 'sem_numero_atual' : (/^\d+$/.test(atual) && parseInt(atual, 10) === Number(e.numero) ? 'igual' : 'diferente');
+      resumoEd[situacao === 'igual' ? 'iguais' : situacao === 'diferente' ? 'diferentes' : situacao]++;
+      return Object.assign({}, e, { atual, situacao });
+    };
     const geo = new Map(vivos.rows.map(v => [Number(v.id), v.g]));
     const resumo = { iguais: 0, diferentes: 0, sem_numero_atual: 0, lote_retirado: 0 };
     const saida = itens.map(i => {
       const id = Number(i.lote_id), atual = atuais.valores.get(id) || null, existe = geo.has(id);
       const situacao = !existe ? 'lote_retirado' : atual == null ? 'sem_numero_atual' : (/^\d+$/.test(atual) && parseInt(atual, 10) === Number(i.numero) ? 'igual' : 'diferente');
       resumo[situacao === 'igual' ? 'iguais' : situacao === 'diferente' ? 'diferentes' : situacao]++;
-      return Object.assign({}, i, { atual, situacao, geometria: geo.get(id) || null });
+      return Object.assign({}, i, { atual, situacao, geometria: geo.get(id) || null, edificacoes: (i.edificacoes || []).map(compararEd) });
     });
     res.json({ id: Number(x.id), logradouro: x.logradouro, tipo: x.tipo, comprimento_m: Number(x.comprimento_m), eixo: x.eixo, parametros: x.parametros, itens: saida, excluidos: x.excluidos || [],
-      observacao: x.observacao, criado_por: x.criado_por_email, criado_em: x.criado_em, comparacao: { campo_no_cadastro: atuais.campo, resumo } });
+      observacao: x.observacao, criado_por: x.criado_por_email, criado_em: x.criado_em, comparacao: { campo_no_cadastro: atuais.campo, resumo, edificacoes: idsEd.length ? resumoEd : null } });
   } catch (e) { falha(res, e); }
 });
 
