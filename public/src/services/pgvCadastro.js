@@ -8,7 +8,8 @@
  *   tendência, espúrias pelo resíduo padronizado, descartar/restaurar com recálculo automático, valor de cada seção
  *   (face de quadra) do setor, mapa das faces por classe de valor, relatório (CSV e impressão/PDF), cálculo salvo e
  *   aplicação ao valor do m² das seções (só administrador, com motivo, histórico e desfazer).
- * Nada de CUB, depreciação ou fatores: tudo sai das amostras cadastradas. Servidor: server/routes/pgv.js e server/pgv.js.
+ * • Etapa 2: homogeneização das amostras antes da regressão (fórmula salva ou trocada só no cálculo) e as abas Parâmetros
+ *   e Simulação de IPTU (window.PgvParametros, pgvParametros.js). Servidor: server/routes/pgv.js, pgvParametros.js e server/pgv.js.
  */
 window.PgvCadastro = {
   SIT: { validada: ['Validada', '#00936e'], pendente: ['Pendente', '#c98a00'], reprovada: ['Reprovada', '#d63a3a'] },
@@ -60,8 +61,9 @@ window.PgvCadastro = {
     this._s = Object.assign(this._s || { filtro: { situacao: '' }, calc: { forma: 'linear', limite_z: 2, situacoes: ['validada'], descartar: [] } }, { polos, adm, aba: aba || (this._s && this._s.aba) || 'amostras' });
     let d = document.getElementById('pgv-modal'); if (d) d.remove();
     d = document.createElement('div'); d.id = 'pgv-modal'; d.className = 'cdt-modal'; document.body.appendChild(d);
-    d.innerHTML = '<div class="cdt-jan"><div class="cdt-barra"><b>Planta de valores — amostras, polos e cálculo</b><span style="flex:1"></span><button class="cdt-b" id="pgv-fechar">Fechar</button></div><div class="cdt-folha">' +
-      '<div class="pgv-abas"><button class="cdt-b" data-aba="amostras">Amostras</button><button class="cdt-b" data-aba="polos">Polos valorizantes</button><button class="cdt-b" data-aba="calculo">Cálculo</button></div>' +
+    d.innerHTML = '<div class="cdt-jan"><div class="cdt-barra"><b>Planta de valores — amostras, polos, cálculo, parâmetros e IPTU</b><span style="flex:1"></span><button class="cdt-b" id="pgv-fechar">Fechar</button></div><div class="cdt-folha">' +
+      '<div class="pgv-abas"><button class="cdt-b" data-aba="amostras">Amostras</button><button class="cdt-b" data-aba="polos">Polos valorizantes</button><button class="cdt-b" data-aba="calculo">Cálculo</button>' +
+      (window.PgvParametros ? '<button class="cdt-b" data-aba="parametros">Parâmetros</button><button class="cdt-b" data-aba="iptu">Simulação de IPTU</button>' : '') + '</div>' +
       '<div class="rl-msg" id="pgv-msg" style="font-size:12.5px;min-height:16px"></div><div id="pgv-corpo"></div></div></div>';
     d.querySelector('#pgv-fechar').onclick = () => this.fechar();
     d.querySelectorAll('[data-aba]').forEach(b => { b.onclick = () => this._aba(b.dataset.aba); });
@@ -75,6 +77,8 @@ window.PgvCadastro = {
     document.querySelectorAll('#pgv-modal [data-aba]').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
     if (a === 'amostras') return this._abaAmostras();
     if (a === 'polos') return this._abaPolos();
+    if (a === 'parametros' && window.PgvParametros) return PgvParametros.abaParametros();
+    if (a === 'iptu' && window.PgvParametros) return PgvParametros.abaIptu();
     return this._abaCalculo();
   },
 
@@ -221,7 +225,9 @@ window.PgvCadastro = {
   async _abaCalculo() {
     const s = this._s, c = s.calc, E = x => this.esc(x), el = document.getElementById('pgv-corpo');
     if (!s.setores) { try { s.setores = (await this._cad('GET', '/entidades/setores?por=200')).itens; } catch (_) { s.setores = []; } }
+    if (!s.homs) { try { s.homs = (await this._req('GET', '/homogeneizacoes')).itens; } catch (_) { s.homs = null; } }
     if (c.polo_id == null && s.polos.length) c.polo_id = s.polos[0].id;
+    const homs = s.homs || [], hsel = c.hom || '', homF = c.hom_formula != null ? c.hom_formula : ((homs.find(h => String(h.id) === hsel) || {}).formula || '');
     el.innerHTML = '<div class="pgv-caixa">' + (s.polos.length ? '' : '<div class="cdt-aviso">Cadastre antes um polo valorizante (aba Polos).</div>') +
       '<div class="pgv-lin"><label>Polo <select id="pgv-cpolo">' + s.polos.map(p => '<option value="' + p.id + '"' + (c.polo_id === p.id ? ' selected' : '') + '>' + E(p.nome) + '</option>').join('') + '</select></label>' +
       '<label>Setor <select id="pgv-csetor"><option value="">todo o município</option>' + s.setores.map(x => '<option value="' + x.id + '"' + (c.setor_id === x.id ? ' selected' : '') + '>' + E((x.codigo ? x.codigo + ' — ' : '') + (x.nome || '')) + '</option>').join('') + '</select></label>' +
@@ -231,7 +237,16 @@ window.PgvCadastro = {
       '<div class="pgv-lin"><span>Amostras:</span>' + Object.keys(this.SIT).map(k => '<label><input type="checkbox" data-csit="' + k + '"' + (c.situacoes.includes(k) ? ' checked' : '') + '> ' + this.SIT[k][0].toLowerCase() + 's</label>').join('') +
       '<label>de <input type="date" id="pgv-cde" value="' + E(c.de || '') + '"></label><label>até <input type="date" id="pgv-cate" value="' + E(c.ate || '') + '"></label><label>tipo <input type="text" id="pgv-ctipo" list="pgv-tipos" style="width:110px" value="' + E(c.tipo || '') + '"></label>' +
       '<datalist id="pgv-tipos">' + this.TIPOS.map(t => '<option value="' + t + '">').join('') + '</datalist></div>' +
+      (s.homs ? '<div class="pgv-lin"><label>Homogeneização <select id="pgv-chom"><option value="">sem homogeneização</option>' + homs.map(h => '<option value="' + h.id + '"' + (hsel === String(h.id) ? ' selected' : '') + '>' + E(h.nome) + '</option>').join('') +
+        '<option value="_"' + (hsel === '_' ? ' selected' : '') + '>fórmula só neste cálculo</option></select></label><label id="pgv-chaltl"' + (hsel && hsel !== '_' ? '' : ' style="display:none"') + '><input type="checkbox" id="pgv-chalt"' + (c.hom_alt ? ' checked' : '') + '> mudar a fórmula só neste cálculo</label></div>' +
+        '<div id="pgv-cformw"' + (hsel === '_' || (hsel && c.hom_alt) ? '' : ' style="display:none"') + '><textarea id="pgv-cform" rows="2" maxlength="1000" style="width:100%;font:13px ui-monospace,Consolas,monospace" placeholder="ex.: vu × (p_testada ÷ testada)^0,25">' + E(homF) + '</textarea></div>' : '') +
       '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-calc"' + (s.polos.length ? '' : ' disabled') + '>Calcular</button><button class="cdt-b" id="pgv-mods">Cálculos salvos</button></div></div><div id="pgv-res"></div>';
+    const hs = el.querySelector('#pgv-chom');
+    if (hs) {
+      const mostra = () => { const v = hs.value, alt = el.querySelector('#pgv-chalt').checked; el.querySelector('#pgv-chaltl').style.display = v && v !== '_' ? '' : 'none'; el.querySelector('#pgv-cformw').style.display = v === '_' || (v && alt) ? '' : 'none'; };
+      hs.onchange = () => { c.hom_extra = null; const h = homs.find(x => String(x.id) === hs.value); el.querySelector('#pgv-cform').value = h ? h.formula : ''; el.querySelector('#pgv-chalt').checked = false; mostra(); };
+      el.querySelector('#pgv-chalt').onchange = mostra;
+    }
     el.querySelector('#pgv-calc').onclick = () => { c.descartar = []; this.calcular(); };
     el.querySelector('#pgv-mods').onclick = () => this._modelos();
     if (s.res && s.res._chave === JSON.stringify(this._corpo())) this._mostrar(s.res);
@@ -241,10 +256,17 @@ window.PgvCadastro = {
     c.polo_id = q('pgv-cpolo').value ? +q('pgv-cpolo').value : null; c.setor_id = q('pgv-csetor').value ? +q('pgv-csetor').value : null; c.so_no_setor = q('pgv-cso').checked;
     c.forma = (document.querySelector('input[name=pgv-forma]:checked') || {}).value || 'linear'; c.limite_z = q('pgv-cz').value;
     c.situacoes = [...document.querySelectorAll('[data-csit]')].filter(i => i.checked).map(i => i.dataset.csit); c.de = q('pgv-cde').value; c.ate = q('pgv-cate').value; c.tipo = q('pgv-ctipo').value.trim();
+    if (q('pgv-chom')) { c.hom = q('pgv-chom').value; c.hom_alt = q('pgv-chalt').checked; c.hom_formula = q('pgv-cform').value; }
+  },
+  /** homogeneização pedida: a salva, a salva com a fórmula trocada, ou só uma fórmula (com as tabelas de um cálculo salvo, se houver) */
+  _homCorpo() {
+    const c = this._s.calc; if (!c.hom) return undefined;
+    if (c.hom === '_') return String(c.hom_formula || '').trim() ? Object.assign({ formula: c.hom_formula }, c.hom_extra || {}) : undefined;
+    return c.hom_alt && String(c.hom_formula || '').trim() ? { id: +c.hom, formula: c.hom_formula } : { id: +c.hom };
   },
   _corpo() {
     const c = this._s.calc;
-    return { polo_id: c.polo_id, setor_id: c.setor_id, forma: c.forma, limite_z: c.limite_z, descartar: c.descartar,
+    return { polo_id: c.polo_id, setor_id: c.setor_id, forma: c.forma, limite_z: c.limite_z, descartar: c.descartar, homogeneizacao: this._homCorpo(),
              filtros: { situacoes: c.situacoes, de: c.de || undefined, ate: c.ate || undefined, tipos: c.tipo ? [c.tipo] : undefined, so_no_setor: !!c.so_no_setor } };
   },
   async calcular() {
@@ -258,14 +280,18 @@ window.PgvCadastro = {
   _mostrar(r) {
     const s = this._s, E = x => this.esc(x), el = document.getElementById('pgv-res'); if (!el) return;
     const m = r.modelo, fs = r.faces, com = fs.filter(f => f.valor != null), vs = com.map(f => f.valor);
-    const extrap = fs.filter(f => f.valor != null && f.aviso).length;
-    el.innerHTML = (m ? '<div class="pgv-caixa" id="pgv-eq"><div class="pgv-eq">' + E(m.equacao) + '</div><div>d = distância ao polo “' + E(r.polo.nome) + '” (m) · V = valor do m² (R$) · ' +
+    const extrap = fs.filter(f => f.valor != null && f.aviso).length, h = r.homogeneizacao;
+    const motivos = h ? [...new Set(r.amostras.filter(a => a.erro_homogeneizacao).map(a => a.erro_homogeneizacao))] : [];
+    el.innerHTML = (h ? '<div class="pgv-caixa" id="pgv-hom"><b>Homogeneização: ' + E(h.nome) + '</b><div class="pgv-eq" style="font-weight:400">' + E(h.formula) + '</div><div>' + h.homogeneizadas + ' amostra(s) homogeneizada(s)' +
+        (h.com_erro ? ' · <span class="pgv-esp">' + h.com_erro + ' fora do cálculo</span>: ' + E(motivos.slice(0, 5).join('; ')) + (motivos.length > 5 ? '…' : '') : '') + ' · a equação usa o valor do m² homogeneizado</div></div>' : '') +
+      (m ? '<div class="pgv-caixa" id="pgv-eq"><div class="pgv-eq">' + E(m.equacao) + '</div><div>d = distância ao polo “' + E(r.polo.nome) + '” (m) · V = valor do m² (R$) · ' +
         'R² = ' + this._n(m.r2, 4) + ' · r = ' + this._n(m.r, 4) + ' · erro padrão = ' + this._n(m.s, 2) + ' · ' + m.n + ' amostras usadas, de ' + this._n(m.x_min, 0) + ' a ' + this._n(m.x_max, 0) + ' m do polo' +
         (r.espurias.length ? ' · <span class="pgv-esp">' + r.espurias.length + ' espúria(s) acima do limite: descarte e recalcule, ou mantenha</span>' : '') + '</div>' + this._grafico(r) + '</div>'
       : '<div class="cdt-aviso">' + E(r.aviso) + '</div>') +
-      '<div class="pgv-caixa"><b>Amostras (' + r.amostras.length + ')</b> <span class="cdt-cinza">desmarque para descartar; o cálculo é refeito na hora</span><div class="pgv-rol"><table class="pgv-t" id="pgv-tab-calc"><thead><tr><th>Usar</th><th>Nº</th><th>Tipo</th><th>Data</th><th>Distância (m)</th><th>R$/m²</th><th>Previsto</th><th>Resíduo padr.</th><th></th></tr></thead><tbody>' +
-      r.amostras.map(a => '<tr data-id="' + a.id + '"><td><input type="checkbox" data-usar="' + a.id + '"' + (a.descartada ? '' : ' checked') + '></td><td class="n">' + a.id + '</td><td>' + E(a.tipo) + '</td><td>' + E(a.data.split('-').reverse().join('/')) + '</td><td class="n">' + this._n(a.dist, 1) +
-        '</td><td class="n">' + this._n(a.valor_unitario) + '</td><td class="n">' + this._n(a.previsto) + '</td><td class="n">' + this._n(a.z, 2) + '</td><td>' + (a.espuria ? '<span class="pgv-esp">⚠ espúria</span>' : a.descartada ? '<span class="cdt-cinza">descartada</span>' : '') + '</td></tr>').join('') +
+      '<div class="pgv-caixa"><b>Amostras (' + r.amostras.length + ')</b> <span class="cdt-cinza">desmarque para descartar; o cálculo é refeito na hora</span><div class="pgv-rol"><table class="pgv-t" id="pgv-tab-calc"><thead><tr><th>Usar</th><th>Nº</th><th>Tipo</th><th>Data</th><th>Distância (m)</th><th>R$/m²</th>' + (h ? '<th>R$/m² homog.</th>' : '') + '<th>Previsto</th><th>Resíduo padr.</th><th></th></tr></thead><tbody>' +
+      r.amostras.map(a => '<tr data-id="' + a.id + '"><td><input type="checkbox" data-usar="' + a.id + '"' + (a.descartada || a.fora ? '' : ' checked') + (a.fora ? ' disabled' : '') + '></td><td class="n">' + a.id + '</td><td>' + E(a.tipo) + '</td><td>' + E(a.data.split('-').reverse().join('/')) + '</td><td class="n">' + this._n(a.dist, 1) +
+        '</td><td class="n">' + this._n(a.valor_unitario) + '</td>' + (h ? '<td class="n">' + this._n(a.valor_homogeneizado) + '</td>' : '') + '<td class="n">' + this._n(a.previsto) + '</td><td class="n">' + this._n(a.z, 2) + '</td><td>' +
+        (a.fora ? '<span class="cdt-cinza">fora: ' + E(a.erro_homogeneizacao || '') + '</span>' : a.espuria ? '<span class="pgv-esp">⚠ espúria</span>' : a.descartada ? '<span class="cdt-cinza">descartada</span>' : '') + '</td></tr>').join('') +
       '</tbody></table></div></div>' +
       (r.secoes_habilitadas ? '<div class="pgv-caixa"><b>Seções (faces de quadra)' + (r.setor ? ' do setor ' + E(r.setor.nome || r.setor.codigo) : ' do município') + ': ' + fs.length + '</b>' +
         (fs.length ? ' · com valor: ' + com.length + (vs.length ? ' (R$ ' + this._n(Math.min(...vs)) + ' a R$ ' + this._n(Math.max(...vs)) + '/m²)' : '') + (extrap ? ' · ' + extrap + ' por extrapolação' : '') + (fs.length - com.length ? ' · ' + (fs.length - com.length) + ' sem valor' : '') : '') +
@@ -287,7 +313,8 @@ window.PgvCadastro = {
   },
   /** gráfico de dispersão (distância × R$/m²) com a linha de tendência; um eixo por grandeza */
   _grafico(r, larg = 640, alt = 280) {
-    const m = r.modelo, as = r.amostras.filter(a => isFinite(a.dist) && isFinite(a.valor_unitario)); if (!as.length) return '';
+    const yv = a => (a.valor_calculo != null ? a.valor_calculo : a.fora ? null : a.valor_unitario);
+    const m = r.modelo, as = r.amostras.filter(a => isFinite(a.dist) && yv(a) != null && isFinite(yv(a))).map(a => Object.assign({}, a, { valor_unitario: yv(a) })); if (!as.length) return '';
     const pad = { e: 64, d: 16, t: 12, b: 40 }, W = larg - pad.e - pad.d, H = alt - pad.t - pad.b;
     const xs = as.map(a => a.dist), ys = as.map(a => a.valor_unitario).concat(m ? [m.a + m.b * (m.forma === 'logaritmica' ? Math.log(Math.max(1, Math.min(...xs))) : Math.min(...xs))] : []);
     const x0 = 0, x1 = Math.max(...xs) * 1.05 || 1, y0 = Math.min(0, Math.min(...ys)), y1 = Math.max(...ys) * 1.08 || 1;
@@ -297,7 +324,7 @@ window.PgvCadastro = {
     ticks(y0, y1, 5).forEach(v => { svg += '<line x1="' + pad.e + '" x2="' + (pad.e + W) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#e3e7e5"/><text x="' + (pad.e - 6) + '" y="' + (Y(v) + 4) + '" text-anchor="end" fill="#555">' + this._n(v, 0) + '</text>'; });
     ticks(x0, x1, 6).forEach(v => { svg += '<text x="' + X(v) + '" y="' + (pad.t + H + 16) + '" text-anchor="middle" fill="#555">' + this._n(v, 0) + '</text>'; });
     svg += '<line x1="' + pad.e + '" x2="' + (pad.e + W) + '" y1="' + (pad.t + H) + '" y2="' + (pad.t + H) + '" stroke="#888"/><text x="' + (pad.e + W / 2) + '" y="' + (alt - 4) + '" text-anchor="middle" fill="#333">distância ao polo (m)</text>' +
-      '<text transform="translate(12 ' + (pad.t + H / 2) + ') rotate(-90)" text-anchor="middle" fill="#333">R$/m²</text>';
+      '<text transform="translate(12 ' + (pad.t + H / 2) + ') rotate(-90)" text-anchor="middle" fill="#333">' + (r.homogeneizacao ? 'R$/m² homogeneizado' : 'R$/m²') + '</text>';
     if (m) { const pts = []; for (let i = 0; i <= 60; i++) { const x = Math.max(1, x0 + (x1 - x0) * i / 60), y = m.a + m.b * (m.forma === 'logaritmica' ? Math.log(x) : x); if (y >= y0 && y <= y1) pts.push(X(x).toFixed(1) + ',' + Y(y).toFixed(1)); } svg += '<polyline points="' + pts.join(' ') + '" fill="none" stroke="#1d2a24" stroke-width="2"/>'; }
     as.forEach(a => {
       const t = '<title>Amostra nº ' + a.id + ' — ' + this._n(a.dist, 0) + ' m, R$ ' + this._n(a.valor_unitario) + '/m²' + (a.z != null ? ', resíduo padronizado ' + this._n(a.z, 2) : '') + (a.espuria ? ' (espúria)' : a.descartada ? ' (descartada)' : '') + '</title>';
@@ -329,7 +356,7 @@ window.PgvCadastro = {
   _csvFaces(r) {
     const m = r.modelo;
     const lin = [['secao', 'logradouro', 'quadra', 'distancia_ao_polo_m', 'valor_atual_m2', 'valor_calculado_m2', 'aviso']].concat(r.faces.map(f => [f.codigo, f.logradouro || '', f.quadra || '', this._dec(f.dist_m), this._dec(f.valor_atual), this._dec(f.valor), f.aviso || '']));
-    if (m) lin.push(['# ' + m.equacao + ' · R² ' + String(Math.round(m.r2 * 1e4) / 1e4).replace('.', ',') + ' · n ' + m.n + ' · polo ' + r.polo.nome + (r.setor ? ' · setor ' + (r.setor.nome || r.setor.codigo) : '')]);
+    if (m) lin.push(['# ' + m.equacao + ' · R² ' + String(Math.round(m.r2 * 1e4) / 1e4).replace('.', ',') + ' · n ' + m.n + ' · polo ' + r.polo.nome + (r.setor ? ' · setor ' + (r.setor.nome || r.setor.codigo) : '') + (r.homogeneizacao ? ' · homogeneização ' + r.homogeneizacao.nome + ': ' + r.homogeneizacao.formula : '')]);
     this._baixar(lin, 'pgv_faces_' + this._C()._ibge + '.csv');
   },
   _relatorio(r) {
@@ -338,13 +365,16 @@ window.PgvCadastro = {
     const html = '<div class="doc"><h1>PLANTA GENÉRICA DE VALORES — VALOR DO M² DAS FACES DE QUADRA</h1>' +
       '<h2>Modelo</h2><table><tr><th>Polo valorizante</th><td>' + E(r.polo.nome) + '</td></tr><tr><th>Setor</th><td>' + E(r.setor ? (r.setor.codigo ? r.setor.codigo + ' — ' : '') + (r.setor.nome || '') : 'todo o município') + '</td></tr>' +
       '<tr><th>Equação</th><td><b>' + E(m.equacao) + '</b> (d em metros; V em R$/m²)</td></tr><tr><th>Ajuste</th><td>R² = ' + this._n(m.r2, 4) + ' · r = ' + this._n(m.r, 4) + ' · erro padrão = ' + this._n(m.s, 2) + ' · ' + m.n + ' amostras usadas · distâncias de ' + this._n(m.x_min, 0) + ' a ' + this._n(m.x_max, 0) + ' m</td></tr>' +
-      '<tr><th>Amostras</th><td>situações: ' + E(r.filtros.situacoes.join(', ')) + (r.filtros.de ? ' · desde ' + E(r.filtros.de) : '') + (r.filtros.ate ? ' · até ' + E(r.filtros.ate) : '') + ' · espúria se |resíduo padronizado| > ' + this._n(r.limite_z, 1) + ' · ' + desc.length + ' descartada(s)</td></tr></table>' +
+      '<tr><th>Amostras</th><td>situações: ' + E(r.filtros.situacoes.join(', ')) + (r.filtros.de ? ' · desde ' + E(r.filtros.de) : '') + (r.filtros.ate ? ' · até ' + E(r.filtros.ate) : '') + ' · espúria se |resíduo padronizado| > ' + this._n(r.limite_z, 1) + ' · ' + desc.length + ' descartada(s)</td></tr>' +
+      (r.homogeneizacao ? '<tr><th>Homogeneização</th><td>' + E(r.homogeneizacao.nome) + ': ' + E(r.homogeneizacao.formula) + (Object.keys(r.homogeneizacao.paradigma || {}).length ? ' · lote paradigma: ' + E(Object.keys(r.homogeneizacao.paradigma).map(k => k + ' ' + r.homogeneizacao.paradigma[k]).join(', ')) : '') +
+        ' · ' + r.homogeneizacao.homogeneizadas + ' homogeneizada(s), ' + r.homogeneizacao.com_erro + ' fora do cálculo</td></tr>' : '') + '</table>' +
       this._grafico(r, 640, 260) +
-      '<h2>Amostras</h2><table><tr><th>Nº</th><th>Tipo</th><th>Data</th><th>Distância (m)</th><th>R$/m²</th><th>Previsto</th><th>Resíduo padr.</th><th>Situação no cálculo</th></tr>' +
-      r.amostras.map(a => '<tr><td>' + a.id + '</td><td>' + E(a.tipo) + '</td><td>' + E(a.data.split('-').reverse().join('/')) + '</td><td>' + this._n(a.dist, 1) + '</td><td>' + this._n(a.valor_unitario) + '</td><td>' + this._n(a.previsto) + '</td><td>' + this._n(a.z, 2) + '</td><td>' + (a.descartada ? 'descartada' : a.espuria ? 'usada (espúria)' : 'usada') + '</td></tr>').join('') + '</table>' +
+      '<h2>Amostras</h2><table><tr><th>Nº</th><th>Tipo</th><th>Data</th><th>Distância (m)</th><th>R$/m²</th>' + (r.homogeneizacao ? '<th>R$/m² homog.</th>' : '') + '<th>Previsto</th><th>Resíduo padr.</th><th>Situação no cálculo</th></tr>' +
+      r.amostras.map(a => '<tr><td>' + a.id + '</td><td>' + E(a.tipo) + '</td><td>' + E(a.data.split('-').reverse().join('/')) + '</td><td>' + this._n(a.dist, 1) + '</td><td>' + this._n(a.valor_unitario) + '</td>' + (r.homogeneizacao ? '<td>' + this._n(a.valor_homogeneizado) + '</td>' : '') + '<td>' + this._n(a.previsto) + '</td><td>' + this._n(a.z, 2) + '</td><td>' +
+        (a.fora ? 'fora: ' + E(a.erro_homogeneizacao || '') : a.descartada ? 'descartada' : a.espuria ? 'usada (espúria)' : 'usada') + '</td></tr>').join('') + '</table>' +
       '<h2>Valor das seções (faces de quadra)</h2><table><tr><th>Seção</th><th>Logradouro</th><th>Distância ao polo (m)</th><th>Valor do m² (R$)</th><th>Observação</th></tr>' +
       r.faces.map(f => '<tr><td>' + E(f.codigo) + '</td><td>' + E(f.logradouro || '—') + '</td><td>' + this._n(f.dist_m, 1) + '</td><td><b>' + this._n(f.valor) + '</b></td><td>' + E(f.aviso || '') + '</td></tr>').join('') + '</table>' +
-      '<p style="font-size:10.5px;color:#444;margin-top:10px">Cálculo por mínimos quadrados com as amostras cadastradas no SGA, sem fatores de homogeneização, CUB ou depreciação. Distâncias medidas no plano UTM (SIRGAS 2000, EPSG:' + r.epsg + '), da amostra e do ponto da linha de cada seção até o polo. ' + usadas.length + ' amostra(s) no cálculo. Emitido em ' + new Date().toLocaleString('pt-BR') + '.</p></div>';
+      '<p style="font-size:10.5px;color:#444;margin-top:10px">Cálculo por mínimos quadrados com as amostras cadastradas no SGA' + (r.homogeneizacao ? ', homogeneizadas pela fórmula acima (fatores e paradigma informados pelo administrador)' : ', sem homogeneização') + '. Distâncias medidas no plano UTM (SIRGAS 2000, EPSG:' + r.epsg + '), da amostra e do ponto da linha de cada seção até o polo. ' + usadas.length + ' amostra(s) listada(s). Emitido em ' + new Date().toLocaleString('pt-BR') + '.</p></div>';
     const antigo = document.getElementById('cad-print'); if (antigo) antigo.remove();
     const fr = document.createElement('iframe'); fr.id = 'cad-print'; fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'; document.body.appendChild(fr);
     const doc = fr.contentWindow.document; doc.open();
@@ -397,6 +427,10 @@ window.PgvCadastro = {
       el.querySelectorAll('[data-abrir]').forEach(b => { b.onclick = async () => {
         const x = ms.find(y => y.id === +b.dataset.abrir), f = x.filtros || {};
         Object.assign(s.calc, { polo_id: x.polo_id, setor_id: x.setor_id, forma: x.forma, limite_z: x.limite_z, descartar: x.descartadas, situacoes: f.situacoes || ['validada'], de: f.de || '', ate: f.ate || '', tipo: (f.tipos || [])[0] || '', so_no_setor: !!f.so_no_setor });
+        const hh = x.parametros && x.parametros.homogeneizacao;
+        Object.assign(s.calc, !hh ? { hom: '', hom_alt: false, hom_formula: null, hom_extra: null }
+          : hh.id ? { hom: String(hh.id), hom_alt: !!hh.alterada, hom_formula: hh.formula, hom_extra: null }
+          : { hom: '_', hom_alt: false, hom_formula: hh.formula, hom_extra: { fatores: hh.fatores, paradigma: hh.paradigma } });
         s.res = null; await this._abaCalculo(); const d = s.calc.descartar; await this.calcular(); s.calc.descartar = d;
       }; });
     } catch (e) { this._msg(e.message, true); }

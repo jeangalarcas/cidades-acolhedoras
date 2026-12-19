@@ -37,6 +37,7 @@ app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
 app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (ortofotos, WMS, GeoTIFF) do município
 app.use('/api/pgv',          require('./routes/pgv'));         // planta genérica de valores: amostras, polos, cálculo e modelos salvos
+app.use('/api/pgv',          require('./routes/pgvParametros')); // etapa 2: CUB, depreciação, homogeneização, configuração e simulação de IPTU
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
