@@ -268,12 +268,13 @@ const CadastroMapa = {
           '<button class="cdt-b" id="cdt-zoom">🔍 Aproximar</button>' +
           '<button class="cdt-b" id="cdt-sv" title="Abre o Street View do Google no ponto central do lote, em outra janela">🚶 Street View</button>' +
           '<button class="cdt-b" id="cdt-hist" title="Alterações registradas deste lote">🕘 Histórico</button>' +
-        '</div><div id="cdt-adm"></div><div id="cdt-anexos"></div>';
+        '</div><div id="cdt-adm"></div><div id="cdt-bic"></div><div id="cdt-anexos"></div>';
       p.querySelector('.cdt-x').onclick = () => this.fecharFicha();
       p.querySelector('#cdt-zoom').onclick = () => m.fitBounds(this._sel.getBounds(), { maxZoom: 20, padding: [60, 60] });
       p.querySelector('#cdt-mem').onclick = () => this.abrirMemorial(f.id);
       p.querySelector('#cdt-sv').onclick = () => this.streetView(f.centro.lat, f.centro.lon);
       p.querySelector('#cdt-hist').onclick = () => this.abrirHistorico({ camada: 'lotes', id: f.id, titulo: 'Lote ' + (f.cod_lote || f.id) });
+      if (window.BicCadastro) BicCadastro.naFicha(p.querySelector('#cdt-bic'), f.id);
       if (window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#cdt-anexos'), 'lotes', f.id);
       this._admin().then(adm => { const a = document.getElementById('cdt-adm'); if (!a || !adm || !this._ficha || this._ficha.id !== f.id) return;
         a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="cdt-corr">✎ Corrigir dados</button><button class="cdt-b" id="cdt-exc">🗑 Excluir do cadastro</button></div><div id="cdt-form"></div>';
