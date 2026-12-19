@@ -40,7 +40,13 @@ const base = () => ({
 test('conferir: aceita e limpa a numeração', () => {
   const d = N.conferir(base());
   assert.strictEqual(d.logradouro, 'Rua das Flores'); assert.strictEqual(d.comprimento_m, 300.46); assert.strictEqual(d.observacao, 'teste');
-  assert.deepStrictEqual(d.itens[0], { lote_id: 10, inscricao: '123', cod_lote: '0001', lado: 'par', posicao_m: 12.35, testada_m: 12, faixa: [8, 18], numero: 12, escolhido: false, fora_da_faixa: false });
+  assert.deepStrictEqual(d.itens[0], { lote_id: 10, inscricao: '123', cod_lote: '0001', lado: 'par', posicao_m: 12.35, testada_m: 12, faixa: [8, 18], numero: 12, escolhido: false, fora_da_faixa: false, edificacoes: [] });
+  // edificações do lote: cada uma com o seu número, na paridade do lado
+  const ce = base(); ce.itens[0].edificacoes = [{ id: 5, unidade: ' A ', numero: 12 }, { id: 6, numero: 14 }];
+  assert.deepStrictEqual(N.conferir(ce).itens[0].edificacoes, [{ id: 5, unidade: 'A', inscricao: null, numero: 12 }, { id: 6, unidade: null, inscricao: null, numero: 14 }]);
+  for (const ruim of [[{ id: 5, numero: 13 }], [{ id: 5, numero: 12 }, { id: 5, numero: 14 }], [{ id: 0, numero: 12 }], 'x', Array.from({ length: N.MAX_EDIF_POR_LOTE + 1 }, (_, i) => ({ id: i + 1, numero: 12 }))]) {
+    const b = base(); b.itens[0].edificacoes = ruim; assert.throws(() => N.conferir(b), e => e.status === 400, JSON.stringify(ruim).slice(0, 60));
+  }
   assert.strictEqual(d.itens[1].fora_da_faixa, true, 'número escolhido fora da faixa é aceito, mas fica marcado');
   assert.deepStrictEqual(d.excluidos, [12], 'excluídos: sem repetição, sem lote que está na numeração, sem lixo');
   assert.deepStrictEqual(d.repetidos, []);
@@ -144,7 +150,7 @@ test('numeração salva: lista, abre com a comparação contra o número atual d
   const a = await chamar('GET', '/numeracao/7', 'tok-comum');
   assert.strictEqual(a.status, 200);
   assert.deepStrictEqual(a.corpo.itens.map(i => [i.lote_id, i.numero, i.atual, i.situacao]), [[10, 12, '12', 'igual'], [11, 41, '45-A', 'diferente'], [14, 50, null, 'sem_numero_atual'], [15, 60, null, 'lote_retirado']]);
-  assert.deepStrictEqual(a.corpo.comparacao, { campo_no_cadastro: true, resumo: { iguais: 1, diferentes: 1, sem_numero_atual: 1, lote_retirado: 1 } });
+  assert.deepStrictEqual(a.corpo.comparacao, { campo_no_cadastro: true, resumo: { iguais: 1, diferentes: 1, sem_numero_atual: 1, lote_retirado: 1 }, edificacoes: null });
   assert.strictEqual((await chamar('GET', '/numeracao/8', 'tok-comum')).status, 404);
   assert.strictEqual((await chamar('DELETE', '/numeracao/8', 'tok-admin')).status, 404);
   assert.deepStrictEqual((await chamar('DELETE', '/numeracao/7', 'tok-admin')).corpo, { excluida: 7 });
