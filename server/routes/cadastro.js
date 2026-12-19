@@ -28,17 +28,25 @@ const CAMADAS = {
                    if (c.pavimentos != null && !/^[1-9][0-9]?$/.test(c.pavimentos)) throw Object.assign(new Error('número de pavimentos inválido (1 a 99)'), { status: 400 });
                    return c;
                  } },
+  // zoneamento: tabela da migração 2026-12-19_zoneamento_viabilidade.sql; os parâmetros de cada zona ficam em cad_zona_regras (routes/viabilidade.js)
+  zonas:       { tabela: 'cad_zonas', campos: ['sigla', 'nome'], extrai: 3, limite: 3000,
+                 confere(c) {
+                   if (c.sigla == null || c.sigla.length > 20) throw Object.assign(new Error('informe a sigla da zona (até 20 caracteres)'), { status: 400 });
+                   c.sigla = c.sigla.toUpperCase(); return c;
+                 } },
 };
 const SITUACOES_EDIF = ['regular', 'irregular', 'em_regularizacao'];
-const NOMES_CAMADAS = 'lotes, quadras, logradouros ou edificacoes';
-/** A tabela de edificações já existe neste banco? (confirmado uma vez, vale para sempre; enquanto não existe, confere de novo a cada minuto) */
-let _temEdif = { sim: false, ate: 0 };
-async function temEdificacoes() {
-  if (_temEdif.sim || _temEdif.ate > Date.now()) return _temEdif.sim;
-  try { const r = await db.query(`SELECT to_regclass('public.cad_edificacoes') IS NOT NULL AS tem`); _temEdif = { sim: !!(r.rows[0] && r.rows[0].tem), ate: Date.now() + 60000 }; }
-  catch (_) { _temEdif = { sim: false, ate: Date.now() + 60000 }; }
-  return _temEdif.sim;
+const NOMES_CAMADAS = 'lotes, quadras, logradouros, edificacoes ou zonas';
+/** A tabela (de uma migração mais nova) já existe neste banco? Confirmado uma vez, vale para sempre; enquanto não existe, confere de novo a cada minuto. */
+const _tem = {};
+async function temTabela(nome) {
+  const c = _tem[nome] || (_tem[nome] = { sim: false, ate: 0 });
+  if (c.sim || c.ate > Date.now()) return c.sim;
+  try { const r = await db.query(`SELECT to_regclass('public.${nome}') IS NOT NULL AS tem`); c.sim = !!(r.rows[0] && r.rows[0].tem); } catch (_) { c.sim = false; }
+  c.ate = Date.now() + 60000;
+  return c.sim;
 }
+const temEdificacoes = () => temTabela('cad_edificacoes'), temZonas = () => temTabela('cad_zonas');
 const SRC_ACEITOS = new Set([4674, 4326, 31978, 31979, 31980, 31981, 31982, 31983, 31984, 31985]);
 const MAX_FEICOES_POR_ENVIO = 5000;
 const SEM_ACENTO = "translate(lower(%s), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')";
@@ -54,6 +62,7 @@ function ibgeDe(req, res) {
 function falha(res, e) {
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
   if (e && e.code === '42P01' && /"cad_edificacoes"/.test(e.message || '')) return res.status(503).json({ erro: 'as edificações ainda não foram habilitadas neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"cad_zona/.test(e.message || '')) return res.status(503).json({ erro: 'o zoneamento ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_(lotes|quadras|logradouros)"/.test(e.message || '')) return res.status(503).json({ erro: 'cadastro imobiliário ainda não instalado neste ambiente' });
   console.error('[cadastro]', e && e.message);
   res.status(500).json({ erro: 'falha ao consultar o cadastro' });
@@ -81,11 +90,13 @@ router.get('/:ibge/resumo', async (req, res) => {
     const m = /BOX\(([-\d.]+) ([-\d.]+),([-\d.]+) ([-\d.]+)\)/.exec(r.caixa || '');
     let edif = null;                                                       // null = edificações ainda não habilitadas neste banco
     if (await temEdificacoes()) { try { edif = (await db.query(`SELECT count(*)::int AS n FROM cad_edificacoes WHERE cod_ibge = $1`, [ibge])).rows[0].n; } catch (_) { edif = null; } }
+    let zonas = null;                                                      // null = zoneamento ainda não habilitado neste banco
+    if (await temZonas()) { try { zonas = (await db.query(`SELECT count(*)::int AS n FROM cad_zonas WHERE cod_ibge = $1`, [ibge])).rows[0].n; } catch (_) { zonas = null; } }
     const dados = {
       disponivel: !!(r.lotes || r.quadras || r.logradouros),
-      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif,
+      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif, zonas,
       bbox: m ? [+m[1], +m[2], +m[3], +m[4]] : null,
-      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17 },
+      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17, zonas: 12 },
     };
     _resumo.set(ibge, { ate: Date.now() + TTL_RESUMO, dados });
     res.json(dados);
@@ -380,7 +391,7 @@ router.post('/:ibge/importar', exigirAdmin, express.json({ limit: '8mb' }), asyn
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const c = req.body || {};
   const def = CAMADAS[c.camada];
-  if (!def) return res.status(400).json({ erro: 'camada inválida (lotes, quadras ou logradouros)' });
+  if (!def) return res.status(400).json({ erro: 'camada inválida (' + NOMES_CAMADAS + ')' });
   const src = parseInt(c.src || 4674, 10);
   if (!SRC_ACEITOS.has(src)) return res.status(400).json({ erro: 'sistema de coordenadas não aceito (EPSG ' + [...SRC_ACEITOS].join(', ') + ')' });
   if (!Array.isArray(c.feicoes) || !c.feicoes.length) return res.status(400).json({ erro: 'nenhuma feição enviada' });
@@ -588,7 +599,7 @@ router.get('/:ibge/historico', exigirLogin, async (req, res) => {
   const camada = CAMADAS[req.query.camada] ? req.query.camada : null, id = parseInt(req.query.id, 10) || null;
   const limite = Math.min(200, Math.max(1, parseInt(req.query.limite, 10) || 50));
   try {
-    const edif = await temEdificacoes();          // a consulta só cita a tabela de edificações quando ela existe
+    const edif = await temEdificacoes(), zon = await temZonas();          // a consulta só cita as tabelas mais novas quando elas existem
     const { rows } = await db.query(
       `SELECT h.id, h.camada, h.feicao_id, h.operacao, h.motivo, h.usuario_email, h.feito_em, h.grupo,
               coalesce(h.depois, h.antes) - 'geom' - 'atributos' AS dados,
@@ -596,6 +607,7 @@ router.get('/:ibge/historico', exigirLogin, async (req, res) => {
               CASE h.camada WHEN 'lotes'   THEN EXISTS (SELECT 1 FROM cad_lotes x       WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
                             WHEN 'quadras' THEN EXISTS (SELECT 1 FROM cad_quadras x     WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
                             ${edif ? "WHEN 'edificacoes' THEN EXISTS (SELECT 1 FROM cad_edificacoes x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)" : ''}
+                            ${zon ? "WHEN 'zonas' THEN EXISTS (SELECT 1 FROM cad_zonas x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)" : ''}
                             ELSE                EXISTS (SELECT 1 FROM cad_logradouros x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id) END AS existe
          FROM cad_historico h
         WHERE h.cod_ibge = $1 AND ($2::text IS NULL OR h.camada = $2) AND ($3::bigint IS NULL OR h.feicao_id = $3)
@@ -831,4 +843,4 @@ router.post('/:ibge/consulta/lotes', exigirLogin, async (req, res) => {
 module.exports = router;
 module.exports._resumo = _resumo;
 module.exports.CAMADAS = CAMADAS;
-module.exports._reiniciarEdif = () => { _temEdif = { sim: false, ate: 0 }; };   // só para os testes
+module.exports._reiniciarEdif = () => { Object.keys(_tem).forEach(k => delete _tem[k]); };   // só para os testes
