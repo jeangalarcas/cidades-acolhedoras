@@ -131,4 +131,20 @@ const MODELO_LOTE = [
   { rotulo: 'Observações', grupo: 'Vistoria', tipo: 'texto' },
 ];
 
-module.exports = { soDoc, cpfValido, cnpjValido, formatarDoc, conferirPessoa, conferirCampos, conferirValores, semSensiveis, chaveDe, ENTIDADES, TIPOS, MAX_CAMPOS, MODELO_LOTE };
+/** Modelo sugerido de BIC da edificação (unidade imobiliária): dados prediais usuais. O administrador pode mudar tudo. */
+const MODELO_EDIFICACAO = [
+  { rotulo: 'Área construída (m²)', grupo: 'Medidas', tipo: 'numero' },
+  { rotulo: 'Ano de construção', grupo: 'Construção', tipo: 'numero' },
+  { rotulo: 'Tipo de construção', grupo: 'Construção', tipo: 'lista', opcoes: ['Alvenaria', 'Madeira', 'Mista', 'Metálica', 'Pré-moldado'] },
+  { rotulo: 'Padrão construtivo', grupo: 'Construção', tipo: 'lista', opcoes: ['Alto', 'Normal', 'Baixo', 'Popular'] },
+  { rotulo: 'Estado de conservação', grupo: 'Construção', tipo: 'lista', opcoes: ['Ótimo', 'Bom', 'Regular', 'Ruim'] },
+  { rotulo: 'Cobertura', grupo: 'Construção', tipo: 'lista', opcoes: ['Telha cerâmica', 'Fibrocimento', 'Metálica', 'Laje', 'Outra'] },
+  { rotulo: 'Uso', grupo: 'Uso', tipo: 'lista', opcoes: ['Residencial', 'Comercial', 'Industrial', 'Serviços', 'Misto', 'Institucional', 'Sem uso'] },
+  { rotulo: 'Ocupação', grupo: 'Uso', tipo: 'lista', opcoes: ['Própria', 'Alugada', 'Cedida', 'Vaga'] },
+  { rotulo: 'Habite-se', grupo: 'Licenciamento', tipo: 'simnao' },
+  { rotulo: 'Alvará de construção', grupo: 'Licenciamento', tipo: 'texto' },
+  { rotulo: 'Data da vistoria', grupo: 'Vistoria', tipo: 'data' },
+  { rotulo: 'Observações', grupo: 'Vistoria', tipo: 'texto' },
+];
+
+module.exports = { soDoc, cpfValido, cnpjValido, formatarDoc, conferirPessoa, conferirCampos, conferirValores, semSensiveis, chaveDe, ENTIDADES, TIPOS, MAX_CAMPOS, MODELO_LOTE, MODELO_EDIFICACAO };

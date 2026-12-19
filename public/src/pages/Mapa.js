@@ -62,6 +62,8 @@ const MapaPage = {
         <button class="layer-btn" onclick="ConsultaCadastro.abrir()" title="Lotes no entorno de um ponto, de um lote ou do desenho, e por quadra, logradouro, inscrição ou área; resultado no mapa e em tabela, com exportação em XLSX, CSV, XML e PDF">📋 Consultar / relatório</button>
         <button class="layer-btn" onclick="AnexosCadastro.abrirArquivos()" title="Arquivos do município: gerais (em pastas) e anexados a lotes e quadras, guardados em local privado">📁 Arquivos</button>
         <button class="layer-btn" onclick="BicCadastro.abrirGestao()" title="Campos do Boletim de Informação Cadastral, técnicos responsáveis (quem pode ver dados pessoais) e registro das consultas">🗂 BIC e acesso</button>
+        <button id="cad-edif" class="layer-btn" onclick="EdificacoesCadastro.toggle()" title="Edificações (unidades imobiliárias) do cadastro, pintadas pela situação; a partir do zoom 17. Clique numa edificação para abrir a ficha. Para registrar uma, desenhe o contorno em Editar / desenhar e grave na camada Edificações">🏠 Edificações</button>
+        <button class="layer-btn" onclick="EdificacoesCadastro.abrirGestao()" title="Lista das edificações do município por situação (irregulares, em regularização, regulares), com ficha, carta de notificação e CSV">📋 Lista de edificações</button>
         <button id="cad-numeracao" class="layer-btn" onclick="NumeracaoPredial.abrir()" title="Numeração predial por logradouro: clique no eixo; o sistema acha os lotes de frente e o lado par ou ímpar; ajuste a extremidade inicial, os lados, os números iniciais e os lotes; salve para comparar com o cadastro">🔢 Numeração predial</button>
         <span id="cad-status" style="font-size:11px;color:var(--text-2)"></span>
       </div>

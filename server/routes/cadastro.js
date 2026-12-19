@@ -21,7 +21,24 @@ const CAMADAS = {
   lotes:       { tabela: 'cad_lotes',       campos: ['inscricao', 'cod_lote'],        extrai: 3, limite: 6000 },
   quadras:     { tabela: 'cad_quadras',     campos: ['nome', 'situacao'],             extrai: 3, limite: 3000 },
   logradouros: { tabela: 'cad_logradouros', campos: ['nome', 'tipo', 'situacao'],     extrai: 2, limite: 6000 },
+  // edificações (unidades imobiliárias): tabela da migração 2026-12-19_edificacoes.sql; sem ela, a camada responde 503
+  edificacoes: { tabela: 'cad_edificacoes', campos: ['inscricao', 'cadastro', 'unidade', 'face_quadra', 'numero_predial', 'situacao', 'pavimentos', 'observacao'], extrai: 3, limite: 8000,
+                 confere(c) {
+                   if (c.situacao != null && !SITUACOES_EDIF.includes(c.situacao)) throw Object.assign(new Error('situação inválida (regular, irregular ou em_regularizacao)'), { status: 400 });
+                   if (c.pavimentos != null && !/^[1-9][0-9]?$/.test(c.pavimentos)) throw Object.assign(new Error('número de pavimentos inválido (1 a 99)'), { status: 400 });
+                   return c;
+                 } },
 };
+const SITUACOES_EDIF = ['regular', 'irregular', 'em_regularizacao'];
+const NOMES_CAMADAS = 'lotes, quadras, logradouros ou edificacoes';
+/** A tabela de edificações já existe neste banco? (confirmado uma vez, vale para sempre; enquanto não existe, confere de novo a cada minuto) */
+let _temEdif = { sim: false, ate: 0 };
+async function temEdificacoes() {
+  if (_temEdif.sim || _temEdif.ate > Date.now()) return _temEdif.sim;
+  try { const r = await db.query(`SELECT to_regclass('public.cad_edificacoes') IS NOT NULL AS tem`); _temEdif = { sim: !!(r.rows[0] && r.rows[0].tem), ate: Date.now() + 60000 }; }
+  catch (_) { _temEdif = { sim: false, ate: Date.now() + 60000 }; }
+  return _temEdif.sim;
+}
 const SRC_ACEITOS = new Set([4674, 4326, 31978, 31979, 31980, 31981, 31982, 31983, 31984, 31985]);
 const MAX_FEICOES_POR_ENVIO = 5000;
 const SEM_ACENTO = "translate(lower(%s), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')";
@@ -35,6 +52,8 @@ function ibgeDe(req, res) {
   return parseInt(s, 10);
 }
 function falha(res, e) {
+  if (e && e.status) return res.status(e.status).json({ erro: e.message });
+  if (e && e.code === '42P01' && /"cad_edificacoes"/.test(e.message || '')) return res.status(503).json({ erro: 'as edificações ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_(lotes|quadras|logradouros)"/.test(e.message || '')) return res.status(503).json({ erro: 'cadastro imobiliário ainda não instalado neste ambiente' });
   console.error('[cadastro]', e && e.message);
   res.status(500).json({ erro: 'falha ao consultar o cadastro' });
@@ -60,11 +79,13 @@ router.get('/:ibge/resumo', async (req, res) => {
                 SELECT geom   FROM cad_logradouros WHERE cod_ibge = $1) t) AS caixa`, [ibge]);
     const r = rows[0] || {};
     const m = /BOX\(([-\d.]+) ([-\d.]+),([-\d.]+) ([-\d.]+)\)/.exec(r.caixa || '');
+    let edif = null;                                                       // null = edificações ainda não habilitadas neste banco
+    if (await temEdificacoes()) { try { edif = (await db.query(`SELECT count(*)::int AS n FROM cad_edificacoes WHERE cod_ibge = $1`, [ibge])).rows[0].n; } catch (_) { edif = null; } }
     const dados = {
       disponivel: !!(r.lotes || r.quadras || r.logradouros),
-      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0,
+      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif,
       bbox: m ? [+m[1], +m[2], +m[3], +m[4]] : null,
-      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14 },
+      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17 },
     };
     _resumo.set(ibge, { ate: Date.now() + TTL_RESUMO, dados });
     res.json(dados);
@@ -474,7 +495,7 @@ const registrar = (q, ibge, camada, id, operacao, motivo, u, grupo, antes, depoi
 router.post('/:ibge/feicoes', exigirAdmin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const c = req.body || {}, def = CAMADAS[c.camada];
-  if (!def) return res.status(400).json({ erro: 'camada inválida (lotes, quadras ou logradouros)' });
+  if (!def) return res.status(400).json({ erro: 'camada inválida (' + NOMES_CAMADAS + ')' });
   const motivo = motivoDe(req, res); if (motivo == null) return;
   if (!Array.isArray(c.feicoes) || !c.feicoes.length || c.feicoes.length > 200) return res.status(400).json({ erro: 'envie de 1 a 200 feições' });
   if (c.feicoes.some(f => !f || !geometriaOk(f.geometry, def))) return res.status(400).json({ erro: 'geometria inválida ou de tipo diferente do da camada (use graus)' });
@@ -484,7 +505,7 @@ router.post('/:ibge/feicoes', exigirAdmin, async (req, res) => {
       await q('SELECT 1 FROM cad_historico LIMIT 1');                       // sem histórico, não grava
       const grupo = crypto.randomUUID(), criadas = [], retiradas = [];
       for (const f of c.feicoes) {
-        const campos = camposDe(def, f.properties);
+        const campos = camposDe(def, f.properties); if (def.confere) def.confere(campos);
         const extras = {}; Object.keys(f.properties || {}).forEach(k => { if (!def.campos.includes(k) && !/^(cad_id|cad_origem|origem)$/.test(k)) extras[k] = f.properties[k]; });
         const ins = await q(
           `INSERT INTO ${def.tabela} AS t (cod_ibge, ${def.campos.join(', ')}, atributos, origem, geom)
@@ -523,6 +544,7 @@ router.put('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
       const a = await q(`SELECT ${estadoSQL(def, 't')} AS estado, extensions.ST_AsGeoJSON(t.geom, 9) AS g9 FROM ${def.tabela} t WHERE t.cod_ibge = $1 AND t.id = $2 FOR UPDATE`, [ibge, id]);
       if (!a.rows[0]) throw erroHttp(404, 'feição não encontrada');
       const antes = a.rows[0].estado, campos = c.properties ? camposDe(def, Object.assign({}, antes, c.properties)) : null;
+      if (campos && def.confere) def.confere(campos);
       const sets = ['atualizado_em = now()'], params = [ibge, id];
       if (campos) def.campos.forEach(k => { params.push(campos[k]); sets.push(k + ' = $' + params.length); });
       if (c.geometry != null) { params.push(JSON.stringify(c.geometry)); sets.push('geom = ' + GEOM_ENTRADA('$' + params.length, def.extrai)); }
@@ -566,12 +588,14 @@ router.get('/:ibge/historico', exigirLogin, async (req, res) => {
   const camada = CAMADAS[req.query.camada] ? req.query.camada : null, id = parseInt(req.query.id, 10) || null;
   const limite = Math.min(200, Math.max(1, parseInt(req.query.limite, 10) || 50));
   try {
+    const edif = await temEdificacoes();          // a consulta só cita a tabela de edificações quando ela existe
     const { rows } = await db.query(
       `SELECT h.id, h.camada, h.feicao_id, h.operacao, h.motivo, h.usuario_email, h.feito_em, h.grupo,
               coalesce(h.depois, h.antes) - 'geom' - 'atributos' AS dados,
               (h.antes IS NOT NULL) AS tem_antes, (h.depois IS NOT NULL) AS tem_depois,
               CASE h.camada WHEN 'lotes'   THEN EXISTS (SELECT 1 FROM cad_lotes x       WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
                             WHEN 'quadras' THEN EXISTS (SELECT 1 FROM cad_quadras x     WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
+                            ${edif ? "WHEN 'edificacoes' THEN EXISTS (SELECT 1 FROM cad_edificacoes x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)" : ''}
                             ELSE                EXISTS (SELECT 1 FROM cad_logradouros x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id) END AS existe
          FROM cad_historico h
         WHERE h.cod_ibge = $1 AND ($2::text IS NULL OR h.camada = $2) AND ($3::bigint IS NULL OR h.feicao_id = $3)
@@ -630,6 +654,89 @@ router.post('/:ibge/historico/:hid/restaurar', exigirAdmin, async (req, res) => 
     _resumo.delete(ibge);
     res.json(r);
   } catch (e) { falhaEdicao(res, e); }
+});
+
+/* ══ EDIFICAÇÕES (unidades imobiliárias) — F134, F135, F136 ═══════════════════
+ * A edificação pertence ao lote que contém o seu ponto interno (ligação espacial; acompanha unificações e desmembramentos).
+ * Medidas no plano UTM do fuso da edificação. Área construída estimada = área de projeção × pavimentos.
+ *   GET /:ibge/edificacao/:id            ficha (login)
+ *   GET /:ibge/lote/:id/edificacoes      edificações de um lote (login)
+ *   GET /:ibge/edificacoes?situacao=     lista para gestão e notificações, sem geometria (login)
+ * Incluir, alterar, excluir e restaurar: rotas gerais /feicoes e /feicao, camada "edificacoes" (admin, com motivo e histórico). */
+const COLS_EDIF = CAMADAS.edificacoes.campos.map(k => 'e.' + k).join(', ');
+const edifSaida = r => {
+  const o = { id: Number(r.id) }; CAMADAS.edificacoes.campos.forEach(k => { o[k] = r[k]; });
+  const pav = r.pavimentos ? parseInt(r.pavimentos, 10) : 1, area = r.area == null ? null : Number(r.area);
+  o.area_projecao_m2 = area == null ? null : Math.round(area * 100) / 100;
+  o.area_construida_estimada_m2 = area == null ? null : Math.round(area * pav * 100) / 100;
+  if (r.lon != null) { o.lon = Number(r.lon); o.lat = Number(r.lat); }
+  return o;
+};
+const loteDaEdif = `(SELECT jsonb_build_object('id', l.id, 'cod_lote', l.cod_lote, 'inscricao', l.inscricao) FROM cad_lotes l
+                      WHERE l.cod_ibge = e.cod_ibge AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom)) ORDER BY extensions.ST_Area(l.geom) LIMIT 1)`;
+
+router.get('/:ibge/edificacao/:id', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const id = parseInt(req.params.id, 10); if (!(id > 0)) return res.status(400).json({ erro: 'edificação inválida' });
+  try {
+    const p = await db.query(`SELECT extensions.ST_X(c) AS lon, extensions.ST_Y(c) AS lat FROM (SELECT extensions.ST_PointOnSurface(geom) AS c FROM cad_edificacoes WHERE cod_ibge = $1 AND id = $2) t`, [ibge, id]);
+    if (!p.rows[0]) return res.status(404).json({ erro: 'edificação não encontrada' });
+    const utm = M.fusoUTM(Number(p.rows[0].lon), Number(p.rows[0].lat));
+    if (!utm) return res.status(422).json({ erro: 'edificação fora dos fusos UTM atendidos (SIRGAS 2000, hemisfério sul)' });
+    const { rows } = await db.query(
+      `SELECT e.id, ${COLS_EDIF}, e.origem, e.criado_em, e.atualizado_em, extensions.ST_Area(g.u) AS area, extensions.ST_Perimeter(g.u) AS perimetro,
+              $4::float8 AS lon, $5::float8 AS lat, ${loteDaEdif} AS lote, extensions.ST_AsGeoJSON(e.geom, 9)::json AS geometria,
+              (SELECT extensions.ST_Area(extensions.ST_Intersection(g.u, extensions.ST_Transform(l.geom, $3::int)))
+                 FROM cad_lotes l WHERE l.cod_ibge = e.cod_ibge AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom)) ORDER BY extensions.ST_Area(l.geom) LIMIT 1) AS area_no_lote
+         FROM cad_edificacoes e, LATERAL (SELECT extensions.ST_Transform(e.geom, $3::int) AS u) g
+        WHERE e.cod_ibge = $1 AND e.id = $2`, [ibge, id, utm.epsg, Number(p.rows[0].lon), Number(p.rows[0].lat)]);
+    const r = rows[0], o = edifSaida(r), lote = r.lote ? { id: Number(r.lote.id), cod_lote: r.lote.cod_lote, inscricao: r.lote.inscricao } : null;
+    const fora = r.area_no_lote == null ? null : Math.max(0, Number(r.area) - Number(r.area_no_lote));
+    res.set('Cache-Control', 'no-store').json(Object.assign(o, {
+      cod_ibge: ibge, municipio: await municipioDe(ibge), origem: r.origem, criado_em: r.criado_em, atualizado_em: r.atualizado_em,
+      perimetro_m: Math.round(Number(r.perimetro) * 100) / 100, lote, quadra: lote ? await quadraDoLote(ibge, lote.id) : null,
+      area_fora_do_lote_m2: fora == null ? null : Math.round(fora * 100) / 100,
+      src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S' }, geometria: r.geometria }));
+  } catch (e) { falha(res, e); }
+});
+
+router.get('/:ibge/lote/:id/edificacoes', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const id = parseInt(req.params.id, 10); if (!(id > 0)) return res.status(400).json({ erro: 'lote inválido' });
+  try {
+    const l = await carregarLote(ibge, id); if (!l) return res.status(404).json({ erro: 'lote não encontrado' });
+    const utm = M.fusoUTM(Number(l.lon), Number(l.lat)); if (!utm) return res.status(422).json({ erro: 'lote fora dos fusos UTM atendidos' });
+    const { rows } = await db.query(
+      `SELECT e.id, ${COLS_EDIF}, extensions.ST_Area(extensions.ST_Transform(e.geom, $3::int)) AS area
+         FROM cad_edificacoes e, cad_lotes l
+        WHERE l.cod_ibge = $1 AND l.id = $2 AND e.cod_ibge = $1 AND e.geom OPERATOR(extensions.&&) l.geom
+          AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom))
+        ORDER BY e.unidade NULLS LAST, e.id LIMIT 500`, [ibge, id, utm.epsg]);
+    const itens = rows.map(edifSaida);
+    res.set('Cache-Control', 'no-store').json({ habilitado: true, lote_id: id, edificacoes: itens,
+      totais: { quantidade: itens.length, area_projecao_m2: Math.round(itens.reduce((s, x) => s + x.area_projecao_m2, 0) * 100) / 100,
+                area_irregular_m2: Math.round(itens.filter(x => x.situacao === 'irregular').reduce((s, x) => s + x.area_construida_estimada_m2, 0) * 100) / 100 } });
+  } catch (e) { falha(res, e); }
+});
+
+router.get('/:ibge/edificacoes', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const sit = req.query.situacao ? String(req.query.situacao) : null;
+  if (sit && sit !== 'sem_situacao' && !SITUACOES_EDIF.includes(sit)) return res.status(400).json({ erro: 'situação inválida' });
+  const limite = Math.min(2000, Math.max(1, parseInt(req.query.limite, 10) || 500));
+  try {
+    const utm = await epsgDoMunicipio(ibge); if (!utm) return res.status(422).json({ erro: 'município sem cadastro ou fora dos fusos UTM atendidos' });
+    const { rows } = await db.query(
+      `SELECT e.id, ${COLS_EDIF}, extensions.ST_Area(extensions.ST_Transform(e.geom, $2::int)) AS area,
+              extensions.ST_X(extensions.ST_PointOnSurface(e.geom)) AS lon, extensions.ST_Y(extensions.ST_PointOnSurface(e.geom)) AS lat, ${loteDaEdif} AS lote
+         FROM cad_edificacoes e
+        WHERE e.cod_ibge = $1 AND ($3::text IS NULL OR ($3::text = 'sem_situacao' AND e.situacao IS NULL) OR e.situacao = $3::text)
+        ORDER BY e.atualizado_em DESC, e.id DESC LIMIT $4`, [ibge, utm.epsg, sit, limite + 1]);
+    const cortado = rows.length > limite; if (cortado) rows.length = limite;
+    const tot = await db.query(`SELECT coalesce(situacao, 'sem_situacao') AS s, count(*)::int AS n FROM cad_edificacoes WHERE cod_ibge = $1 GROUP BY 1`, [ibge]);
+    res.set('Cache-Control', 'no-store').json({ habilitado: true, cortado, por_situacao: Object.fromEntries(tot.rows.map(t => [t.s, t.n])),
+      edificacoes: rows.map(r => Object.assign(edifSaida(r), { lote: r.lote ? { id: Number(r.lote.id), cod_lote: r.lote.cod_lote, inscricao: r.lote.inscricao } : null })) });
+  } catch (e) { falha(res, e); }
 });
 
 /* ── consulta de lotes: por entorno (buffer) e por filtros — base da seleção no mapa e dos relatórios ─────────
@@ -724,3 +831,4 @@ router.post('/:ibge/consulta/lotes', exigirLogin, async (req, res) => {
 module.exports = router;
 module.exports._resumo = _resumo;
 module.exports.CAMADAS = CAMADAS;
+module.exports._reiniciarEdif = () => { _temEdif = { sim: false, ate: 0 }; };   // só para os testes

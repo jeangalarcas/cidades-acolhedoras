@@ -41,6 +41,35 @@ const BicCadastro = {
     return C.esc(v);
   },
 
+  /** bloco do BIC (lote ou edificação) */
+  _htmlBic(b, adm, aviso) {
+    const C = this._C(), E = x => C.esc(x), preenchidos = b.campos.filter(c => b.valores[c.chave] != null).length, grupos = [...new Set(b.campos.map(c => c.grupo))];
+    return '<details class="bc-bloco" id="bc-bic"' + (aviso && aviso.onde === 'bic' ? ' open' : '') + '><summary><b>📋 BIC</b> (' + preenchidos + ' de ' + b.campos.length + (b.campos.length === 1 ? ' campo' : ' campos') + ')</summary>' +
+      (b.campos.length ? '<table class="cdt-tab">' + grupos.map(g => '<tr><th colspan="2" class="bc-g">' + E(g) + '</th></tr>' + b.campos.filter(c => c.grupo === g).map(c => '<tr><th>' + E(c.rotulo) + (c.sensivel ? ' 🔒' : '') + '</th><td>' + this._valorTexto(c, b.valores[c.chave]) + '</td></tr>').join('')).join('') + '</table>'
+        : '<div class="cdt-nota">O BIC deste município ainda não tem campos configurados' + (adm ? '.' : '. A configuração é feita pelo administrador.') + '</div>') +
+      (b.restritos ? '<div class="bc-restrito">🔒 ' + b.restritos + (b.restritos === 1 ? ' campo restrito' : ' campos restritos') + ' ao administrador e aos técnicos responsáveis deste município.</div>' : '') +
+      (b.atualizado_em ? '<div class="cdt-nota">Última alteração do BIC: ' + E(new Date(b.atualizado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + (b.atualizado_por_email ? ' · ' + E(b.atualizado_por_email) : '') + '</div>' : '') +
+      '<div class="cdt-acoes">' + (b.podeEditar && b.campos.length ? '<button class="cdt-b" data-bc="editar">✎ Editar BIC</button>' : '') + (adm ? '<button class="cdt-b" data-bc="gestao">⚙ Configurar BIC e técnicos</button>' : '') + '</div>' +
+      '<div class="bc-edicao"></div><div class="bc-msg">' + E(aviso && aviso.onde === 'bic' ? aviso.txt : '') + '</div></details>';
+  },
+  /* ── BIC da edificação (unidade imobiliária): só o bloco do BIC; as pessoas ficam no lote ── */
+  async naEdificacao(el, id, aviso) {
+    if (!el) return; this._css();
+    const C = this._C(), E = x => C.esc(x);
+    let b; try { b = await this._req('GET', '/bic/edificacao/' + id); }
+    catch (e) { el.innerHTML = e.status === 503 ? '' : '<div class="cdt-nota">BIC: ' + E(e.message) + '</div>'; return; }
+    if (!el.isConnected) return;
+    const adm = await C._admin();
+    el.innerHTML = this._htmlBic(b, adm, aviso);
+    const refaz = (onde, txt) => this.naEdificacao(el, id, { onde, txt });
+    el.onclick = ev => {
+      const bt = ev.target.closest('[data-bc]'); if (!bt || !el.contains(bt)) return;
+      const bloco = bt.closest('.bc-bloco'), msg = (t, erro) => { const m = bloco.querySelector('.bc-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); };
+      if (bt.dataset.bc === 'gestao') return this.abrirGestao(null, 'edificacao');
+      if (bt.dataset.bc === 'editar') return this._formBic(bloco.querySelector('.bc-edicao'), b, id, msg, refaz, '/bic/edificacao/' + id);
+    };
+  },
+
   /* ── ficha do lote ─────────────────────────────────────────────────────── */
   async naFicha(el, loteId, aviso) {
     if (!el) return; this._css();
@@ -49,14 +78,8 @@ const BicCadastro = {
     try { [b, p] = await Promise.all([this._req('GET', '/bic/lote/' + loteId), this._req('GET', '/lote/' + loteId + '/pessoas')]); }
     catch (e) { el.innerHTML = e.status === 503 ? '' : '<div class="cdt-nota">BIC: ' + E(e.message) + '</div>'; return; }
     if (!el.isConnected) return;
-    const adm = await C._admin(), preenchidos = b.campos.filter(c => b.valores[c.chave] != null).length, grupos = [...new Set(b.campos.map(c => c.grupo))];
-    const bic = '<details class="bc-bloco" id="bc-bic"' + (aviso && aviso.onde === 'bic' ? ' open' : '') + '><summary><b>📋 BIC</b> (' + preenchidos + ' de ' + b.campos.length + (b.campos.length === 1 ? ' campo' : ' campos') + ')</summary>' +
-      (b.campos.length ? '<table class="cdt-tab">' + grupos.map(g => '<tr><th colspan="2" class="bc-g">' + E(g) + '</th></tr>' + b.campos.filter(c => c.grupo === g).map(c => '<tr><th>' + E(c.rotulo) + (c.sensivel ? ' 🔒' : '') + '</th><td>' + this._valorTexto(c, b.valores[c.chave]) + '</td></tr>').join('')).join('') + '</table>'
-        : '<div class="cdt-nota">O BIC deste município ainda não tem campos configurados' + (adm ? '.' : '. A configuração é feita pelo administrador.') + '</div>') +
-      (b.restritos ? '<div class="bc-restrito">🔒 ' + b.restritos + (b.restritos === 1 ? ' campo restrito' : ' campos restritos') + ' ao administrador e aos técnicos responsáveis deste município.</div>' : '') +
-      (b.atualizado_em ? '<div class="cdt-nota">Última alteração do BIC: ' + E(new Date(b.atualizado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + (b.atualizado_por_email ? ' · ' + E(b.atualizado_por_email) : '') + '</div>' : '') +
-      '<div class="cdt-acoes">' + (b.podeEditar && b.campos.length ? '<button class="cdt-b" data-bc="editar">✎ Editar BIC</button>' : '') + (adm ? '<button class="cdt-b" data-bc="gestao">⚙ Configurar BIC e técnicos</button>' : '') + '</div>' +
-      '<div class="bc-edicao"></div><div class="bc-msg">' + E(aviso && aviso.onde === 'bic' ? aviso.txt : '') + '</div></details>';
+    const adm = await C._admin();
+    const bic = this._htmlBic(b, adm, aviso);
     const pes = '<details class="bc-bloco" id="bc-pes"' + (aviso && aviso.onde === 'pes' ? ' open' : '') + '><summary><b>👤 Proprietários e outras pessoas</b> (' + (p.restrito ? p.quantidade : p.itens.length) + ')</summary>' +
       (p.restrito ? '<div class="bc-restrito">🔒 Dados pessoais: só o administrador e os técnicos responsáveis indicados para este município veem e alteram.' + (p.quantidade ? ' Há ' + p.quantidade + (p.quantidade === 1 ? ' pessoa ligada' : ' pessoas ligadas') + ' a este lote.' : '') + '</div>' +
           (adm ? '<div class="cdt-acoes"><button class="cdt-b" data-bc="gestao">⚙ Indicar técnicos responsáveis</button></div>' : '')
@@ -83,7 +106,7 @@ const BicCadastro = {
       }
     };
   },
-  _formBic(cx, b, loteId, msg, refaz) {
+  _formBic(cx, b, loteId, msg, refaz, caminho) {
     const C = this._C(), E = x => C.esc(x), grupos = [...new Set(b.campos.map(c => c.grupo))];
     const campo = c => { const v = b.valores[c.chave], id = 'bcf-' + c.chave, rot = E(c.rotulo) + (c.obrigatorio ? ' *' : '') + (c.sensivel ? ' 🔒' : '');
       if (c.tipo === 'lista') return '<label>' + rot + '<select data-k="' + E(c.chave) + '" id="' + id + '"><option value=""></option>' + c.opcoes.map(o => '<option' + (o === v ? ' selected' : '') + '>' + E(o) + '</option>').join('') + '</select></label>';
@@ -98,7 +121,7 @@ const BicCadastro = {
       const motivo = cx.querySelector('#bcf-motivo').value.trim();
       if (motivo.length < 5) return msg('Informe o motivo da alteração (pelo menos 5 caracteres).', true);
       const bt = cx.querySelector('#bcf-ok'); bt.disabled = true;
-      try { await this._req('PUT', '/bic/lote/' + loteId, { valores, motivo }); await refaz('bic', 'BIC gravado.'); } catch (e) { bt.disabled = false; msg(e.message, true); }
+      try { await this._req('PUT', caminho || ('/bic/lote/' + loteId), { valores, motivo }); await refaz('bic', 'BIC gravado.'); } catch (e) { bt.disabled = false; msg(e.message, true); }
     };
   },
   _formPessoa(cx, loteId, msg, refaz) {
@@ -134,8 +157,9 @@ const BicCadastro = {
   },
 
   /* ── janela: campos do BIC, técnicos responsáveis e registro das consultas ── */
-  async abrirGestao(aviso) {
+  async abrirGestao(aviso, entidade) {
     const C = this._C(), E = x => C.esc(x); this._css();
+    const ent = this._entGestao = entidade || this._entGestao || 'lote';        // de qual entidade são os campos mostrados (lote ou edificação)
     if (!C._ibge) await C.verificar();
     let d = document.getElementById('bc-modal');
     if (!d) { d = document.createElement('div'); d.id = 'bc-modal'; d.className = 'cdt-modal'; document.body.appendChild(d); }
@@ -145,7 +169,7 @@ const BicCadastro = {
     let eu, campos, tecnicos = null, acessos = null;
     try {
       eu = await this._req('GET', '/permissoes/eu');
-      [campos, tecnicos, acessos] = await Promise.all([this._req('GET', '/bic/campos/lote'), eu.admin ? this._req('GET', '/permissoes') : null, eu.admin ? this._req('GET', '/acessos-pessoais') : null]);
+      [campos, tecnicos, acessos] = await Promise.all([this._req('GET', '/bic/campos/' + ent), eu.admin ? this._req('GET', '/permissoes') : null, eu.admin ? this._req('GET', '/acessos-pessoais') : null]);
     } catch (e) { folha.innerHTML = '<div class="cdt-aviso">' + E(e.status === 503 ? 'O BIC e os proprietários ainda não estão habilitados neste ambiente.' : e.message) + '</div>'; return; }
     const quando = t => E(new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
     const linhaCampo = c => '<tr data-chave="' + E(c.chave || '') + '"' + (c.ativo === false ? ' class="inativo"' : '') + '>' +
@@ -158,7 +182,7 @@ const BicCadastro = {
     folha.innerHTML = '<style>' + C._cssDoc() + '</style><h2 style="margin:0 0 2px;font-size:16px">BIC e acesso a dados pessoais</h2>' +
       '<div class="cdt-nota" style="margin-top:0">Seu acesso neste município: ' + (eu.admin ? '<b>administrador</b>' : 'usuário') + (eu.tecnico ? ' e <b>técnico responsável</b>' : '') + (eu.pessoais ? ' — vê e altera dados pessoais' : ' — sem acesso a dados pessoais') + '.</div>' +
       '<div class="bc-msg" id="bc-gmsg">' + E(aviso || '') + '</div>' +
-      '<h3 class="bc-sec">Campos do BIC do lote</h3>' +
+      '<h3 class="bc-sec">Campos do BIC ' + (ent === 'lote' ? 'do lote' : 'da edificação') + ' <select id="bc-ent" style="font-size:12px;margin-left:8px" title="Cada entidade tem os seus campos"><option value="lote"' + (ent === 'lote' ? ' selected' : '') + '>Lote</option><option value="edificacao"' + (ent === 'edificacao' ? ' selected' : '') + '>Edificação</option></select></h3>' +
       (eu.admin
         ? '<div class="cdt-nota">Marque “Sensível” no campo que guarda dado pessoal: só o administrador e os técnicos responsáveis o veem e alteram. Campo desmarcado em “Ativo” some da ficha, mas o que já foi preenchido fica guardado.</div>' +
           '<div style="overflow:auto"><table class="bc-tab" id="bc-campos"><thead><tr><th></th><th>Campo</th><th>Grupo</th><th>Tipo</th><th>Opções da lista</th><th>Obrigatório</th><th>Sensível 🔒</th><th>Ativo</th></tr></thead><tbody>' +
@@ -178,6 +202,7 @@ const BicCadastro = {
           (acessos.itens.length ? '<div style="max-height:260px;overflow:auto"><table class="bc-tab" id="bc-acessos"><thead><tr><th>Quando</th><th>Quem</th><th>O que fez</th><th>Em</th></tr></thead><tbody>' +
             acessos.itens.map(a => '<tr><td style="white-space:nowrap">' + quando(a.feito_em) + '</td><td>' + E(a.usuario_email || '') + '</td><td>' + E(a.acao) + '</td><td>' + E(a.alvo || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota">Nenhum registro ainda.</div>')
         : '');
+    const selEnt = folha.querySelector('#bc-ent'); if (selEnt) selEnt.onchange = () => this.abrirGestao(null, selEnt.value);
     const gmsg = (t, erro) => { const m = folha.querySelector('#bc-gmsg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); if (erro) m.scrollIntoView({ block: 'nearest' }); };
     if (!eu.admin) return;
     const corpo = folha.querySelector('#bc-campos tbody');
@@ -185,7 +210,7 @@ const BicCadastro = {
       if (b.dataset.mv === '-1' && tr.previousElementSibling) corpo.insertBefore(tr, tr.previousElementSibling); else if (b.dataset.mv === '1' && tr.nextElementSibling) corpo.insertBefore(tr.nextElementSibling, tr); };
     folha.querySelector('#bc-novo').onclick = () => { corpo.insertAdjacentHTML('beforeend', linhaCampo({})); corpo.lastElementChild.querySelector('.bcc-rot').focus(); };
     folha.querySelector('#bc-modelo').onclick = async () => { try {
-        const m = await this._req('GET', '/bic/modelo/lote'), tem = new Set([...corpo.querySelectorAll('tr')].map(tr => tr.dataset.chave).filter(Boolean));
+        const m = await this._req('GET', '/bic/modelo/' + ent), tem = new Set([...corpo.querySelectorAll('tr')].map(tr => tr.dataset.chave).filter(Boolean));
         const novos = m.campos.filter(c => !tem.has(c.chave)); novos.forEach(c => corpo.insertAdjacentHTML('beforeend', linhaCampo(c)));
         gmsg(novos.length ? novos.length + ' campos do modelo acrescentados à lista. Ajuste o que quiser e clique em “Gravar campos”.' : 'Todos os campos do modelo já estão na lista.');
       } catch (e) { gmsg(e.message, true); } };
@@ -193,7 +218,7 @@ const BicCadastro = {
       const lista = [...corpo.querySelectorAll('tr')].map(tr => ({ chave: tr.dataset.chave || undefined, rotulo: tr.querySelector('.bcc-rot').value.trim(), grupo: tr.querySelector('.bcc-grupo').value.trim(), tipo: tr.querySelector('.bcc-tipo').value,
         opcoes: tr.querySelector('.bcc-op').value, obrigatorio: tr.querySelector('.bcc-obr').checked, sensivel: tr.querySelector('.bcc-sens').checked, ativo: tr.querySelector('.bcc-ativo').checked })).filter(c => c.rotulo || c.chave);
       const bt = folha.querySelector('#bc-salvar'); bt.disabled = true;
-      try { const r = await this._req('PUT', '/bic/campos/lote', { campos: lista }); await this.abrirGestao('Campos do BIC gravados: ' + r.campos.filter(c => c.ativo).length + ' ativos.'); } catch (e) { bt.disabled = false; gmsg(e.message, true); }
+      try { const r = await this._req('PUT', '/bic/campos/' + ent, { campos: lista }); await this.abrirGestao('Campos do BIC gravados: ' + r.campos.filter(c => c.ativo).length + ' ativos.'); } catch (e) { bt.disabled = false; gmsg(e.message, true); }
     };
     folha.querySelector('#bc-tindicar').onclick = async () => { const bt = folha.querySelector('#bc-tindicar'); bt.disabled = true;
       try { await this._req('POST', '/permissoes', { email: folha.querySelector('#bc-temail').value.trim(), observacao: folha.querySelector('#bc-tobs').value.trim() }); await this.abrirGestao('Técnico indicado: ele já pode ver e alterar dados pessoais deste município.'); }

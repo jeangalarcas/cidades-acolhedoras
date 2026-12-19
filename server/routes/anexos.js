@@ -17,7 +17,7 @@ const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 const A = require('../armazenamento');
 
-const TABELAS = { lotes: 'cad_lotes', quadras: 'cad_quadras', logradouros: 'cad_logradouros' };
+const TABELAS = { lotes: 'cad_lotes', quadras: 'cad_quadras', logradouros: 'cad_logradouros', edificacoes: 'cad_edificacoes' };
 const MAX_POR_FEICAO = 30;
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 8, fieldSize: 2000 } });
 
