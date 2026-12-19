@@ -24,6 +24,7 @@ app.use('/api/cameras', require('./routes/cameras'));
 app.use('/api/acessos', require('./routes/acessos'));
 app.use('/api/push', require('./routes/push'));
 app.use('/api/cadastro', require('./routes/anexos'));     // anexos antes: o envio de arquivo é multipart, não JSON
+app.use('/api/cadastro', require('./routes/bic'));        // BIC, pessoas e técnicos responsáveis (dados pessoais só para técnico indicado)
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 
