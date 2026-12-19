@@ -843,4 +843,5 @@ router.post('/:ibge/consulta/lotes', exigirLogin, async (req, res) => {
 module.exports = router;
 module.exports._resumo = _resumo;
 module.exports.CAMADAS = CAMADAS;
+module.exports._estadoSQL = estadoSQL;                 // usado pela aplicação da numeração predial (routes/numeracao.js)
 module.exports._reiniciarEdif = () => { Object.keys(_tem).forEach(k => delete _tem[k]); };   // só para os testes
