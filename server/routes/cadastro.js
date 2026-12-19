@@ -34,9 +34,23 @@ const CAMADAS = {
                    if (c.sigla == null || c.sigla.length > 20) throw Object.assign(new Error('informe a sigla da zona (até 20 caracteres)'), { status: 400 });
                    c.sigla = c.sigla.toUpperCase(); return c;
                  } },
+  // divisões territoriais: tabelas da migração 2026-12-19_territorios.sql; a ligação com lotes, quadras e edificações é pela posição (routes/territorios.js)
+  bairros:     { tabela: 'cad_bairros',     campos: ['codigo', 'nome'], extrai: 3, limite: 2000, confere: comNome('do bairro') },
+  distritos:   { tabela: 'cad_distritos',   campos: ['codigo', 'nome'], extrai: 3, limite: 500,  confere: comNome('do distrito') },
+  setores:     { tabela: 'cad_setores',     campos: ['codigo', 'nome'], extrai: 3, limite: 2000, confere: comNome('do setor') },
+  loteamentos: { tabela: 'cad_loteamentos', campos: ['codigo', 'nome', 'situacao', 'ato', 'observacao'], extrai: 3, limite: 2000,
+                 confere(c) {
+                   comNome('do loteamento')(c);
+                   if (c.situacao != null && !SITUACOES_LOTEAMENTO.includes(c.situacao)) throw Object.assign(new Error('situação inválida (regular, em_aprovacao, irregular ou clandestino)'), { status: 400 });
+                   return c;
+                 } },
 };
+const DIVISOES = ['bairros', 'distritos', 'setores', 'loteamentos'], SITUACOES_LOTEAMENTO = ['regular', 'em_aprovacao', 'irregular', 'clandestino'];
+function comNome(deQue) { return c => { if (c.nome == null || c.nome.length > 120) throw Object.assign(new Error('informe o nome ' + deQue + ' (até 120 caracteres)'), { status: 400 }); return c; }; }
+/** camadas cujas tabelas vieram em migrações posteriores à primeira: só entram nas consultas quando a tabela existe */
+const CAMADAS_NOVAS = ['edificacoes', 'zonas'].concat(DIVISOES);
 const SITUACOES_EDIF = ['regular', 'irregular', 'em_regularizacao'];
-const NOMES_CAMADAS = 'lotes, quadras, logradouros, edificacoes ou zonas';
+const NOMES_CAMADAS = 'lotes, quadras, logradouros, edificacoes, zonas, bairros, distritos, setores ou loteamentos';
 /** A tabela (de uma migração mais nova) já existe neste banco? Confirmado uma vez, vale para sempre; enquanto não existe, confere de novo a cada minuto. */
 const _tem = {};
 async function temTabela(nome) {
@@ -63,6 +77,7 @@ function falha(res, e) {
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
   if (e && e.code === '42P01' && /"cad_edificacoes"/.test(e.message || '')) return res.status(503).json({ erro: 'as edificações ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_zona/.test(e.message || '')) return res.status(503).json({ erro: 'o zoneamento ainda não foi habilitado neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"cad_(bairros|distritos|setores|loteamentos)"/.test(e.message || '')) return res.status(503).json({ erro: 'as divisões territoriais (bairros, distritos, setores e loteamentos) ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_(lotes|quadras|logradouros)"/.test(e.message || '')) return res.status(503).json({ erro: 'cadastro imobiliário ainda não instalado neste ambiente' });
   console.error('[cadastro]', e && e.message);
   res.status(500).json({ erro: 'falha ao consultar o cadastro' });
@@ -92,11 +107,13 @@ router.get('/:ibge/resumo', async (req, res) => {
     if (await temEdificacoes()) { try { edif = (await db.query(`SELECT count(*)::int AS n FROM cad_edificacoes WHERE cod_ibge = $1`, [ibge])).rows[0].n; } catch (_) { edif = null; } }
     let zonas = null;                                                      // null = zoneamento ainda não habilitado neste banco
     if (await temZonas()) { try { zonas = (await db.query(`SELECT count(*)::int AS n FROM cad_zonas WHERE cod_ibge = $1`, [ibge])).rows[0].n; } catch (_) { zonas = null; } }
+    let divisoes = null;                                                   // null = divisões territoriais ainda não habilitadas neste banco
+    if (await temTabela('cad_loteamentos')) { try { divisoes = (await db.query(`SELECT ${DIVISOES.map(d => `(SELECT count(*) FROM ${CAMADAS[d].tabela} WHERE cod_ibge = $1)::int AS ${d}`).join(', ')}`, [ibge])).rows[0]; } catch (_) { divisoes = null; } }
     const dados = {
       disponivel: !!(r.lotes || r.quadras || r.logradouros),
-      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif, zonas,
+      lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif, zonas, divisoes,
       bbox: m ? [+m[1], +m[2], +m[3], +m[4]] : null,
-      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17, zonas: 12 },
+      zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17, zonas: 12, bairros: 12, distritos: 10, setores: 12, loteamentos: 13 },
     };
     _resumo.set(ibge, { ate: Date.now() + TTL_RESUMO, dados });
     res.json(dados);
@@ -599,15 +616,14 @@ router.get('/:ibge/historico', exigirLogin, async (req, res) => {
   const camada = CAMADAS[req.query.camada] ? req.query.camada : null, id = parseInt(req.query.id, 10) || null;
   const limite = Math.min(200, Math.max(1, parseInt(req.query.limite, 10) || 50));
   try {
-    const edif = await temEdificacoes(), zon = await temZonas();          // a consulta só cita as tabelas mais novas quando elas existem
+    const novas = []; for (const k of CAMADAS_NOVAS) if (await temTabela(CAMADAS[k].tabela)) novas.push(k);   // a consulta só cita as tabelas mais novas quando elas existem
     const { rows } = await db.query(
       `SELECT h.id, h.camada, h.feicao_id, h.operacao, h.motivo, h.usuario_email, h.feito_em, h.grupo,
               coalesce(h.depois, h.antes) - 'geom' - 'atributos' AS dados,
               (h.antes IS NOT NULL) AS tem_antes, (h.depois IS NOT NULL) AS tem_depois,
               CASE h.camada WHEN 'lotes'   THEN EXISTS (SELECT 1 FROM cad_lotes x       WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
                             WHEN 'quadras' THEN EXISTS (SELECT 1 FROM cad_quadras x     WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)
-                            ${edif ? "WHEN 'edificacoes' THEN EXISTS (SELECT 1 FROM cad_edificacoes x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)" : ''}
-                            ${zon ? "WHEN 'zonas' THEN EXISTS (SELECT 1 FROM cad_zonas x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)" : ''}
+                            ${novas.map(k => `WHEN '${k}' THEN EXISTS (SELECT 1 FROM ${CAMADAS[k].tabela} x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id)`).join(' ')}
                             ELSE                EXISTS (SELECT 1 FROM cad_logradouros x WHERE x.cod_ibge = h.cod_ibge AND x.id = h.feicao_id) END AS existe
          FROM cad_historico h
         WHERE h.cod_ibge = $1 AND ($2::text IS NULL OR h.camada = $2) AND ($3::bigint IS NULL OR h.feicao_id = $3)
@@ -843,5 +859,9 @@ router.post('/:ibge/consulta/lotes', exigirLogin, async (req, res) => {
 module.exports = router;
 module.exports._resumo = _resumo;
 module.exports.CAMADAS = CAMADAS;
+module.exports.DIVISOES = DIVISOES;
+module.exports._temTabela = temTabela;
+module.exports._epsgDoMunicipio = epsgDoMunicipio;
+module.exports._falha = falha;
 module.exports._estadoSQL = estadoSQL;                 // usado pela aplicação da numeração predial (routes/numeracao.js)
 module.exports._reiniciarEdif = () => { Object.keys(_tem).forEach(k => delete _tem[k]); };   // só para os testes
