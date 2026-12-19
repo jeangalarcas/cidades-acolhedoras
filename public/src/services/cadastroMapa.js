@@ -268,12 +268,14 @@ const CadastroMapa = {
           '<button class="cdt-b" id="cdt-zoom">🔍 Aproximar</button>' +
           '<button class="cdt-b" id="cdt-sv" title="Abre o Street View do Google no ponto central do lote, em outra janela">🚶 Street View</button>' +
           '<button class="cdt-b" id="cdt-hist" title="Alterações registradas deste lote">🕘 Histórico</button>' +
+          (window.ViabilidadeCadastro && ViabilidadeCadastro.habilitado() ? '<button class="cdt-b" id="cdt-viab" title="Consulta de viabilidade deste lote pelo zoneamento: edificação, parcelamento e atividades (CNAE), com a consulta prévia para imprimir">✅ Viabilidade</button>' : '') +
         '</div><div id="cdt-adm"></div><div id="cdt-edif"></div><div id="cdt-bic"></div><div id="cdt-anexos"></div>';
       p.querySelector('.cdt-x').onclick = () => this.fecharFicha();
       p.querySelector('#cdt-zoom').onclick = () => m.fitBounds(this._sel.getBounds(), { maxZoom: 20, padding: [60, 60] });
       p.querySelector('#cdt-mem').onclick = () => this.abrirMemorial(f.id);
       p.querySelector('#cdt-sv').onclick = () => this.streetView(f.centro.lat, f.centro.lon);
       p.querySelector('#cdt-hist').onclick = () => this.abrirHistorico({ camada: 'lotes', id: f.id, titulo: 'Lote ' + (f.cod_lote || f.id) });
+      if (p.querySelector('#cdt-viab')) p.querySelector('#cdt-viab').onclick = () => ViabilidadeCadastro.abrirConsulta(f.id);
       if (window.EdificacoesCadastro) EdificacoesCadastro.naFichaDoLote(p.querySelector('#cdt-edif'), f.id);
       if (window.BicCadastro) BicCadastro.naFicha(p.querySelector('#cdt-bic'), f.id);
       if (window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#cdt-anexos'), 'lotes', f.id);
@@ -656,7 +658,7 @@ const CadastroMapa = {
     try {
       const [r, adm] = await Promise.all([this._get('/historico?limite=100' + (filtro.camada ? '&camada=' + filtro.camada : '') + (filtro.id ? '&id=' + filtro.id : '')), this._admin()]);
       if (!r.instalado) { folha.innerHTML = '<div class="cdt-aviso">O histórico do cadastro ainda não foi instalado no banco.</div>'; return; }
-      const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro' };
+      const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro', edificacoes: 'Edificação', zonas: 'Zona' };
       // Restaurar só aparece onde tem efeito. Restaurar = voltar ao estado de ANTES do registro:
       //   sem "antes" (o registro criou a feição)   → retira a feição: só se ela ainda estiver no cadastro;
       //   sem "depois" (o registro retirou a feição) → traz a feição de volta: só se ela estiver fora;
@@ -667,7 +669,7 @@ const CadastroMapa = {
       const aviso = this._histAviso ? '<div class="cdt-ok">' + E(this._histAviso) + '</div>' : ''; this._histAviso = '';
       folha.innerHTML = '<style>' + this._cssDoc() + '</style><div class="doc">' + aviso + (r.itens.length ? '<table class="v hist"><thead><tr><th>Nº</th><th>Data</th><th>Operação</th><th>Feição</th><th class="oc">Usuário</th><th>Motivo</th><th></th></tr></thead><tbody>' +
         r.itens.map(h => '<tr><td class="nu">' + h.id + '</td><td>' + E(new Date(h.feito_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td class="op">' + E(nomeOp[h.operacao] || h.operacao) + '</td>' +
-          '<td>' + E(nomeCam[h.camada] || h.camada) + ' ' + E((h.dados && (h.dados.cod_lote || h.dados.nome)) || '') + ' <span style="color:#777">(id ' + h.feicao_id + ')</span></td><td class="oc">' + E(h.usuario_email || '') + '</td><td class="mo">' + E(h.motivo) + '</td>' +
+          '<td>' + E(nomeCam[h.camada] || h.camada) + ' ' + E((h.dados && (h.dados.cod_lote || h.dados.sigla || h.dados.nome || h.dados.unidade)) || '') + ' <span style="color:#777">(id ' + h.feicao_id + ')</span></td><td class="oc">' + E(h.usuario_email || '') + '</td><td class="mo">' + E(h.motivo) + '</td>' +
           '<td class="bt"><button class="cdt-b" data-ver="' + h.id + '">Antes e depois</button>' + (podeRest(h) ? '<button class="cdt-b" data-rest="' + h.id + '" title="Volta a feição ao estado anterior a esta alteração">Restaurar</button>' : semRest(h)) + '</td></tr>').join('') +
         '</tbody></table>' : '<p>Nenhuma alteração registrada.</p>') + '<div id="cdh-det"></div></div>';
       folha.querySelectorAll('[data-ver]').forEach(b => { b.onclick = () => this._verHistorico(+b.dataset.ver); });
@@ -704,7 +706,8 @@ const CadastroMapa = {
       try {
         const r = await this._enviar('POST', '/historico/' + hid + '/restaurar', { motivo });
         this._histAviso = 'Restauração feita (registro nº ' + hid + '): a feição id ' + r.id + (r.existe ? ' voltou ao estado anterior.' : ' saiu do cadastro.');
-        this.recarregar(); this.fecharFicha(); await this.abrirHistorico(this._histFiltro);
+        this.recarregar(); this.fecharFicha(); if (window.ViabilidadeCadastro) ViabilidadeCadastro.recarregar();
+        await this.abrirHistorico(this._histFiltro);
       } catch (e) { b.disabled = false; b.textContent = 'Confirmar a restauração'; diz('Não foi possível restaurar: ' + e.message); }
     };
     det.scrollIntoView({ block: 'nearest' }); const fo = document.getElementById('cdh-folha'); if (fo) fo.scrollLeft = 0;
