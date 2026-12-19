@@ -9,6 +9,8 @@
  *   GET    /api/cadastro/:ibge/numeracao/:nid                      login · uma numeração salva, com o número atual do cadastro para comparar
  *   POST   /api/cadastro/:ibge/numeracoes                          admin · salva a numeração definida na tela (não altera o cadastro)
  *   DELETE /api/cadastro/:ibge/numeracao/:nid                      admin
+ *   POST   /api/cadastro/:ibge/numeracao/:nid/aplicar              admin · { motivo } — grava no cadastro os números da numeração salva
+ *   POST   /api/cadastro/:ibge/numeracao/:nid/desfazer             admin · { motivo } — volta ao que havia antes da última aplicação
  *
  * COMO OS LOTES SÃO IDENTIFICADOS (tudo medido em metros, no plano UTM SIRGAS 2000 do fuso do ponto):
  *   1. Entram os lotes a até `alcance` metros do eixo (padrão 25 m) cuja ligação até o eixo, tirada em frente ao meio da testada,
@@ -19,6 +21,11 @@
  *      distância que o separa deste eixo) vem marcado (esquina): quem decide é o usuário.
  * A numeração em si (lado par/ímpar, extremidade inicial, números iniciais) é montada na tela.
  * Sem a migração 2026-12-19_numeracao_predial.sql, salvar e listar respondem 503; gerar funciona.
+ *
+ * APLICAR AO CADASTRO: o número de cada lote vai para o campo "Número predial" do BIC do lote (só se o município tem esse
+ * campo ativo, não restrito e de texto ou número; o sistema não cria o campo) e o de cada edificação para o número predial
+ * dela. Só muda o que está diferente; tudo numa transação, com motivo, registrado no histórico do BIC e no do cadastro.
+ * O que havia antes fica guardado na numeração, para o administrador poder desfazer.
  */
 const express = require('express');
 const router = express.Router();
@@ -194,10 +201,10 @@ router.get('/:ibge/numeracoes', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   try {
     const r = await db.query(
-      `SELECT id, logradouro, tipo, comprimento_m, qtd_itens, observacao, criado_por_email, criado_em
+      `SELECT id, logradouro, tipo, comprimento_m, qtd_itens, observacao, criado_por_email, criado_em, parametros->'aplicada'->>'em' AS aplicada_em
          FROM cad_numeracoes WHERE cod_ibge = $1 ORDER BY criado_em DESC, id DESC LIMIT 300`, [ibge]);
     res.json({ habilitado: true, numeracoes: r.rows.map(x => ({ id: Number(x.id), logradouro: x.logradouro, tipo: x.tipo, comprimento_m: Number(x.comprimento_m), qtd_itens: x.qtd_itens,
-      observacao: x.observacao, criado_por: x.criado_por_email, criado_em: x.criado_em })) });
+      observacao: x.observacao, criado_por: x.criado_por_email, criado_em: x.criado_em, aplicada_em: x.aplicada_em || null })) });
   } catch (e) { falha(res, e); }
 });
 
@@ -244,7 +251,9 @@ router.get('/:ibge/numeracao/:nid', exigirLogin, async (req, res) => {
       resumo[situacao === 'igual' ? 'iguais' : situacao === 'diferente' ? 'diferentes' : situacao]++;
       return Object.assign({}, i, { atual, situacao, geometria: geo.get(id) || null, edificacoes: (i.edificacoes || []).map(compararEd) });
     });
-    res.json({ id: Number(x.id), logradouro: x.logradouro, tipo: x.tipo, comprimento_m: Number(x.comprimento_m), eixo: x.eixo, parametros: x.parametros, itens: saida, excluidos: x.excluidos || [],
+    const pr = Object.assign({}, x.parametros), ap = pr.aplicada, df = pr.desfeita; delete pr.aplicada; delete pr.desfeita;
+    res.json({ id: Number(x.id), logradouro: x.logradouro, tipo: x.tipo, comprimento_m: Number(x.comprimento_m), eixo: x.eixo, parametros: pr, itens: saida, excluidos: x.excluidos || [],
+      aplicada: ap ? { em: ap.em, por: ap.por, motivo: ap.motivo, lotes: (ap.lotes || []).length, edificacoes: (ap.edificacoes || []).length } : null, desfeita: df || null,
       observacao: x.observacao, criado_por: x.criado_por_email, criado_em: x.criado_em, comparacao: { campo_no_cadastro: atuais.campo, resumo, edificacoes: idsEd.length ? resumoEd : null } });
   } catch (e) { falha(res, e); }
 });
@@ -277,6 +286,93 @@ router.delete('/:ibge/numeracao/:nid', exigirAdmin, async (req, res) => {
     res.json({ excluida: Number(r.rows[0].id) });
   } catch (e) { falha(res, e); }
 });
+
+/* ── aplicar ao cadastro e desfazer ──────────────────────────────────────── */
+const crypto = require('node:crypto');
+async function transacao(fn) {
+  const cli = db.connect ? await db.connect() : null;
+  const q = (sql, params) => (cli || db).query(sql, params);
+  try { await q('BEGIN'); const r = await fn(q); await q('COMMIT'); return r; }
+  catch (e) { try { await q('ROLLBACK'); } catch (_) {} throw e; }
+  finally { if (cli) cli.release(); }
+}
+const motivoDe = req => String((req.body && req.body.motivo) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+/** estado do cadastro para os itens de uma numeração, lido dentro da transação (com as linhas travadas) */
+async function estadoAtual(q, ibge, itens, tem) {
+  const ids = itens.map(i => Number(i.lote_id)), idsEd = itens.flatMap(i => (i.edificacoes || []).map(e => Number(e.id)));
+  let campo = null;                                    // tipo do campo "Número predial" do BIC, se o município o usa
+  if (tem.bic) { const c = await q(`SELECT tipo FROM cad_bic_campos WHERE cod_ibge = $1 AND entidade = 'lote' AND chave = 'numero_predial' AND ativo AND NOT sensivel LIMIT 1`, [ibge]); campo = c.rows[0] ? c.rows[0].tipo : null; }
+  const serve = campo === 'texto' || campo === 'numero';
+  let lotes = null;
+  if (serve) {
+    const [v, b] = [await q(`SELECT id FROM cad_lotes WHERE cod_ibge = $1 AND id = ANY($2::bigint[])`, [ibge, ids]),
+                    await q(`SELECT feicao_id, valores->'numero_predial' AS n FROM cad_bic WHERE cod_ibge = $1 AND entidade = 'lote' AND feicao_id = ANY($2::bigint[]) FOR UPDATE`, [ibge, ids])];
+    const at = new Map(b.rows.map(x => [Number(x.feicao_id), x.n]));
+    lotes = new Map(v.rows.map(x => [Number(x.id), at.has(Number(x.id)) ? at.get(Number(x.id)) : null]));
+  }
+  let eds = new Map();
+  if (tem.edif && idsEd.length) { const e = await q(`SELECT id, numero_predial FROM cad_edificacoes WHERE cod_ibge = $1 AND id = ANY($2::bigint[]) FOR UPDATE`, [ibge, idsEd]); eds = new Map(e.rows.map(x => [Number(x.id), x.numero_predial])); }
+  return { campo, serve, lotes, eds };
+}
+/** grava no BIC dos lotes ({ id, v }: v nulo retira o campo) e registra no histórico do BIC */
+const gravarLotes = (q, ibge, lista, motivo, u) => q(
+  `WITH x AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS x(id bigint, v jsonb)),
+        antes AS (SELECT x.id, b.valores FROM x LEFT JOIN cad_bic b ON b.cod_ibge = $1 AND b.entidade = 'lote' AND b.feicao_id = x.id),
+        up AS (INSERT INTO cad_bic (cod_ibge, entidade, feicao_id, valores, atualizado_por_email)
+               SELECT $1, 'lote', x.id, CASE WHEN x.v IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('numero_predial', x.v) END, $3 FROM x
+               ON CONFLICT (cod_ibge, entidade, feicao_id) DO UPDATE
+                 SET valores = CASE WHEN excluded.valores = '{}'::jsonb THEN cad_bic.valores - 'numero_predial' ELSE cad_bic.valores || excluded.valores END,
+                     atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()
+               RETURNING feicao_id AS id, valores)
+   INSERT INTO cad_bic_historico (cod_ibge, entidade, feicao_id, motivo, usuario_id, usuario_email, antes, depois)
+   SELECT $1, 'lote', u.id, $4, $5, $3, a.valores, u.valores FROM up u JOIN antes a ON a.id = u.id`,
+  [ibge, JSON.stringify(lista), u.email || null, motivo, u.id == null ? null : String(u.id)]);
+/** grava o número predial das edificações ({ id, n }: n nulo limpa) e registra no histórico do cadastro, numa mesma ação */
+const gravarEdificacoes = (q, ibge, lista, motivo, u) => {
+  const def = require('./cadastro').CAMADAS.edificacoes, estado = a => require('./cadastro')._estadoSQL(def, a);
+  return q(
+    `WITH x AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS x(id bigint, n text)),
+          antes AS (SELECT t.id, ${estado('t')} AS estado FROM cad_edificacoes t JOIN x ON x.id = t.id WHERE t.cod_ibge = $1),
+          up AS (UPDATE cad_edificacoes AS t SET numero_predial = x.n, atualizado_em = now() FROM x WHERE t.cod_ibge = $1 AND t.id = x.id RETURNING t.id, ${estado('t')} AS estado)
+     INSERT INTO cad_historico (cod_ibge, camada, feicao_id, operacao, motivo, usuario_id, usuario_email, grupo, antes, depois)
+     SELECT $1, 'edificacoes', u.id, 'alteracao', $3, $4, $5, $6, a.estado, u.estado FROM up u JOIN antes a ON a.id = u.id`,
+    [ibge, JSON.stringify(lista), motivo, u.id == null ? null : String(u.id), u.email || null, crypto.randomUUID()]);
+};
+const tabelas = async () => { const r = await db.query(`SELECT to_regclass('public.cad_bic_campos') IS NOT NULL AS bic, to_regclass('public.cad_edificacoes') IS NOT NULL AS edif, to_regclass('public.cad_historico') IS NOT NULL AS hist`); return r.rows[0] || {}; };
+
+for (const ACAO of ['aplicar', 'desfazer']) {
+  router.post('/:ibge/numeracao/:nid/' + ACAO, exigirAdmin, async (req, res) => {
+    const ibge = ibgeDe(req, res); if (ibge == null) return;
+    const nid = idDe(req.params.nid); if (!nid) return res.status(400).json({ erro: 'numeração inválida' });
+    const motivo = motivoDe(req); if (motivo.length < 5) return res.status(400).json({ erro: 'informe o motivo (pelo menos 5 caracteres)' });
+    try {
+      const tem = await tabelas();
+      const r = await transacao(async q => {
+        const n = await q(`SELECT id, logradouro, parametros, itens FROM cad_numeracoes WHERE cod_ibge = $1 AND id = $2 FOR UPDATE`, [ibge, nid]);
+        const x = n.rows[0]; if (!x) throw erroHttp(404, 'numeração não encontrada');
+        const feita = x.parametros && x.parametros.aplicada;
+        if (ACAO === 'aplicar' && feita) throw erroHttp(409, 'esta numeração já foi aplicada ao cadastro em ' + new Date(feita.em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + '; desfaça antes de aplicar de novo');
+        if (ACAO === 'desfazer' && !feita) throw erroHttp(409, 'esta numeração não tem aplicação a desfazer');
+        const at = await estadoAtual(q, ibge, x.itens || [], tem);
+        const plano = ACAO === 'aplicar' ? N.planoAplicar(x.itens || [], at.lotes, at.eds) : N.planoDesfazer(feita, at.lotes, at.eds);
+        if (!plano.lotes.length && !plano.edificacoes.length) throw erroHttp(409, ACAO === 'aplicar'
+          ? (at.serve || plano.resumo.edificacoes.iguais ? 'nada a aplicar: os números do cadastro já são os desta numeração' : 'nada a aplicar: o município não tem o campo “Número predial” no BIC do lote (ativo, não restrito, de texto ou número) e a numeração não tem edificações')
+          : 'nada a desfazer: os números aplicados já foram alterados depois ou os lotes e edificações saíram do cadastro');
+        if (plano.edificacoes.length && !tem.hist) throw erroHttp(503, 'o histórico do cadastro ainda não foi instalado neste ambiente; nada foi gravado');
+        const valor = v => (v == null ? null : at.campo === 'numero' ? Number(v) : String(v));
+        if (plano.lotes.length) await gravarLotes(q, ibge, plano.lotes.map(l => ({ id: l.id, v: ACAO === 'aplicar' ? valor(l.numero) : l.antes })), motivo, req.usuario);
+        if (plano.edificacoes.length) await gravarEdificacoes(q, ibge, plano.edificacoes.map(e => ({ id: e.id, n: ACAO === 'aplicar' ? String(e.numero) : e.antes })), motivo, req.usuario);
+        const agora = new Date().toISOString(), quem = req.usuario.email || null;
+        if (ACAO === 'aplicar') await q(`UPDATE cad_numeracoes SET parametros = (parametros - 'desfeita') || jsonb_build_object('aplicada', $3::jsonb) WHERE cod_ibge = $1 AND id = $2`,
+          [ibge, nid, JSON.stringify({ em: agora, por: quem, motivo, lotes: plano.lotes.map(l => [l.id, l.numero, l.antes]), edificacoes: plano.edificacoes.map(e => [e.id, e.numero, e.antes]) })]);
+        else await q(`UPDATE cad_numeracoes SET parametros = (parametros - 'aplicada') || jsonb_build_object('desfeita', $3::jsonb) WHERE cod_ibge = $1 AND id = $2`, [ibge, nid, JSON.stringify({ em: agora, por: quem, motivo })]);
+        return { resumo: plano.resumo, campo: at.campo, serve: at.serve };
+      });
+      console.log('[numeracao]', ACAO, nid, ibge, 'por', req.usuario.email, JSON.stringify(r.resumo));
+      res.json({ ok: true, acao: ACAO, numeracao: nid, campo_no_cadastro: r.serve, tipo_do_campo: r.campo, resumo: r.resumo });
+    } catch (e) { falha(res, e); }
+  });
+}
 
 module.exports = router;
 module.exports.medirLotes = medirLotes;

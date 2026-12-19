@@ -105,4 +105,54 @@ function conferir(c) {
   };
 }
 
-module.exports = { MAX_EDIF_POR_LOTE, encadear, conferir, comprimento, ALCANCE_PADRAO_M, ALCANCE_MIN_M, ALCANCE_MAX_M, FAIXA_FRENTE_M, TOL_EMENDA_M, BUSCA_EIXO_M, MAX_ITENS, NUM_MAX };
+/* ── aplicar ao cadastro ─────────────────────────────────────────────────── */
+/** o número que consta hoje é o mesmo inteiro que o definido? ("0123" e 123 são o mesmo; "123A" não) */
+function mesmoNumero(atual, n) { const s = atual == null ? '' : String(atual).trim(); return /^\d+$/.test(s) && parseInt(s, 10) === Number(n); }
+const vazio = v => v == null || String(v).trim() === '';
+/**
+ * O que a aplicação de uma numeração salva muda no cadastro. Só entra o que está diferente; o que já está igual não é tocado.
+ *   itens      os da numeração salva
+ *   lotes      Map(id do lote → valor atual do campo "Número predial" no BIC, ou null) só com os lotes que ainda estão no
+ *              cadastro; null inteiro = o município não tem o campo (ou ele não serve): os lotes não entram
+ *   eds        Map(id da edificação → número predial atual, ou null) só com as que ainda estão no cadastro
+ * Devolve { lotes: [{ id, numero, antes }], edificacoes: [{ id, numero, antes }], resumo }.
+ */
+function planoAplicar(itens, lotes, eds) {
+  const o = { lotes: [], edificacoes: [], resumo: { lotes: { gravar: 0, iguais: 0, retirados: 0 }, edificacoes: { gravar: 0, iguais: 0, retiradas: 0 } } };
+  for (const it of itens || []) {
+    const id = Number(it.lote_id);
+    if (lotes) {
+      if (!lotes.has(id)) o.resumo.lotes.retirados++;
+      else if (mesmoNumero(lotes.get(id), it.numero)) o.resumo.lotes.iguais++;
+      else { const a = lotes.get(id); o.lotes.push({ id, numero: Number(it.numero), antes: vazio(a) ? null : a }); o.resumo.lotes.gravar++; }
+    }
+    for (const e of it.edificacoes || []) {
+      const eid = Number(e.id);
+      if (!eds.has(eid)) o.resumo.edificacoes.retiradas++;
+      else if (mesmoNumero(eds.get(eid), e.numero)) o.resumo.edificacoes.iguais++;
+      else { const a = eds.get(eid); o.edificacoes.push({ id: eid, numero: Number(e.numero), antes: vazio(a) ? null : String(a).trim() }); o.resumo.edificacoes.gravar++; }
+    }
+  }
+  return o;
+}
+/**
+ * O que desfazer da última aplicação: só volta ao valor anterior o que ainda está com o número aplicado.
+ * O que foi alterado depois, ou saiu do cadastro, fica como está e é contado à parte.
+ *   aplicada   { lotes: [[id, numero, antes]], edificacoes: [[id, numero, antes]] }   lotes/eds: como em planoAplicar
+ */
+function planoDesfazer(aplicada, lotes, eds) {
+  const o = { lotes: [], edificacoes: [], resumo: { lotes: { voltar: 0, alterados_depois: 0, retirados: 0 }, edificacoes: { voltar: 0, alterados_depois: 0, retiradas: 0 } } };
+  for (const [id, numero, antes] of (aplicada && aplicada.lotes) || []) {
+    if (!lotes || !lotes.has(id)) o.resumo.lotes.retirados++;
+    else if (!mesmoNumero(lotes.get(id), numero)) o.resumo.lotes.alterados_depois++;
+    else { o.lotes.push({ id, numero, antes: antes == null ? null : antes }); o.resumo.lotes.voltar++; }
+  }
+  for (const [id, numero, antes] of (aplicada && aplicada.edificacoes) || []) {
+    if (!eds.has(id)) o.resumo.edificacoes.retiradas++;
+    else if (!mesmoNumero(eds.get(id), numero)) o.resumo.edificacoes.alterados_depois++;
+    else { o.edificacoes.push({ id, numero, antes: antes == null ? null : String(antes) }); o.resumo.edificacoes.voltar++; }
+  }
+  return o;
+}
+
+module.exports = { mesmoNumero, planoAplicar, planoDesfazer, MAX_EDIF_POR_LOTE, encadear, conferir, comprimento, ALCANCE_PADRAO_M, ALCANCE_MIN_M, ALCANCE_MAX_M, FAIXA_FRENTE_M, TOL_EMENDA_M, BUSCA_EIXO_M, MAX_ITENS, NUM_MAX };

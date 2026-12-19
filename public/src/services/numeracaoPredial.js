@@ -74,7 +74,7 @@ const NumeracaoPredial = {
       '#np-painel table{border-collapse:collapse;width:100%}#np-painel th{position:sticky;top:-9px;background:#f3f5f4;text-align:left;font-weight:600;color:#444;padding:4px 6px;white-space:nowrap}#np-painel td{padding:3px 6px;border-bottom:1px solid #eee;font-variant-numeric:tabular-nums;color:#222;vertical-align:middle}' +
       '#np-painel tr.np-l{cursor:pointer}#np-painel tr.np-l:hover td{background:#f4f8fd}#np-painel tr.np-sel td{background:#fff3cd}#np-painel tr.np-ed td{background:#fafbfa;color:#444;font-size:11.5px}#np-painel tr.np-fora td{color:#777}#np-painel td .np-n{width:62px;padding:2px 4px;border:1px solid #bbb;border-radius:4px;font:inherit;font-weight:600;color:#222;background:#fff}' +
       '#np-painel td .np-n.ruim{outline:2px solid #d9480f;outline-offset:1px}#np-painel details>summary{cursor:pointer;font-weight:600;color:#222;margin:0 0 6px}#np-painel .np-tag{display:inline-block;border:1px solid #c9cfcc;border-radius:9px;padding:0 6px;font-size:10.5px;color:#444;margin:1px 2px 1px 0;white-space:nowrap}#np-painel .np-tag.av{border-color:#b23b00;color:#8f2f00}' +
-      '#np-painel .np-lado{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}#np-painel .np-bts{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#np-painel .cdt-b.on{background:#222;color:#fff;border-color:#222}' +
+      '#np-painel .np-lado{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}#np-painel .np-bts{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#np-painel .np-apl{margin:0 0 6px;padding:7px 9px;background:#f4f6f5;border:1px solid #d5dbd8;border-radius:6px}#np-painel .np-apl input{padding:3px 5px;border:1px solid #bbb;border-radius:4px;font:inherit}#np-painel .cdt-b.on{background:#222;color:#fff;border-color:#222}' +
       '.np-rot{background:#fff;border:1px solid #222;border-radius:3px;padding:0 4px;font:700 11px Inter,system-ui,sans-serif;color:#222;white-space:nowrap}.np-ponta{background:#222;color:#fff;border:2px solid #fff;border-radius:11px;padding:1px 8px;font:700 11px Inter,system-ui,sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.4)}.np-ponta.ini{background:#0a7d32}';
     document.head.appendChild(st);
   },
@@ -298,7 +298,7 @@ const NumeracaoPredial = {
     catch (e) { corpo.innerHTML = '<div class="np-msg erro" id="np-msg">' + E(e.status === 503 ? 'Salvar e consultar numerações ainda não foi habilitado neste ambiente.' : e.message) + '</div><div class="np-bts"><button class="cdt-b" id="np-volta">Voltar</button></div>'; document.getElementById('np-volta').onclick = () => (this._S ? this._montar() : this._escolherLogradouro()); return; }
     const quando = t => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
     corpo.innerHTML = '<div class="np-bts"><button class="cdt-b" id="np-volta">Voltar</button></div><div class="np-msg" id="np-msg"></div>' + (r.numeracoes.length
-      ? '<table><thead><tr><th>Nº</th><th>Logradouro</th><th>Lotes</th><th>Salva em</th><th></th></tr></thead><tbody>' + r.numeracoes.map(n => '<tr><td>' + n.id + '</td><td>' + E(n.logradouro) + (n.observacao ? '<div style="color:#666">' + E(n.observacao) + '</div>' : '') + '</td><td>' + n.qtd_itens + '</td><td>' + E(quando(n.criado_em)) + '<div style="color:#666">' + E(n.criado_por || '') + '</div></td>' +
+      ? '<table><thead><tr><th>Nº</th><th>Logradouro</th><th>Lotes</th><th>Salva em</th><th></th></tr></thead><tbody>' + r.numeracoes.map(n => '<tr><td>' + n.id + '</td><td>' + E(n.logradouro) + (n.observacao ? '<div style="color:#666">' + E(n.observacao) + '</div>' : '') + (n.aplicada_em ? '<div><span class="np-tag">✔ aplicada ao cadastro em ' + E(quando(n.aplicada_em)) + '</span></div>' : '') + '</td><td>' + n.qtd_itens + '</td><td>' + E(quando(n.criado_em)) + '<div style="color:#666">' + E(n.criado_por || '') + '</div></td>' +
           '<td><button class="cdt-b" data-abrir="' + n.id + '">Abrir e comparar</button>' + (this._admin ? ' <button class="cdt-b" data-excl="' + n.id + '">Excluir</button>' : '') + '</td></tr>').join('') + '</tbody></table>'
       : '<p>Nenhuma numeração salva neste município.</p>');
     document.getElementById('np-volta').onclick = () => (this._S ? (this._montar(), this._desenhar(false)) : this._escolherLogradouro());
@@ -311,7 +311,24 @@ const NumeracaoPredial = {
       }
     };
   },
-  async _abrirSalva(id) {
+  /** bloco "Aplicar ao cadastro" de uma numeração salva: o que vai mudar, e o botão para o administrador */
+  _htmlAplicar(n) {
+    const E = x => this._esc(x), c = n.comparacao, quando = t => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    const motivo = '<label style="display:block;margin:4px 0">' + (n.aplicada ? 'Motivo para desfazer' : 'Motivo') + ' <input type="text" id="np-motivo" maxlength="300" style="width:min(100%,330px)" placeholder="obrigatório, pelo menos 5 caracteres"></label>';
+    if (n.aplicada) return '<div class="np-apl" id="np-apl"><b>✔ Aplicada ao cadastro</b> em ' + E(quando(n.aplicada.em)) + (n.aplicada.por ? ' por ' + E(n.aplicada.por) : '') + ': ' + n.aplicada.lotes + ' lote(s) e ' + n.aplicada.edificacoes + ' edificação(ões) gravados. Motivo: ' + E(n.aplicada.motivo) + '.' +
+      (this._admin ? motivo + '<div class="np-bts" style="margin:0"><button class="cdt-b" id="np-desfazer" title="Volta ao número anterior o que ainda está com o número aplicado; fica no histórico">↩ Desfazer a aplicação</button></div>' : '') + '</div>';
+    const lotes = c.campo_no_cadastro ? c.resumo.diferentes + c.resumo.sem_numero_atual : 0, eds = c.edificacoes ? c.edificacoes.diferentes + c.edificacoes.sem_numero_atual : 0;
+    const desf = n.desfeita ? ' A aplicação anterior foi desfeita em ' + E(quando(n.desfeita.em)) + '.' : '';
+    if (!this._admin) return '<div class="np-apl" id="np-apl">Esta numeração ainda não foi aplicada ao cadastro (só o administrador aplica).' + desf + '</div>';
+    if (!lotes && !eds) return '<div class="np-apl" id="np-apl"><b>Aplicar ao cadastro:</b> ' + (c.campo_no_cadastro || c.edificacoes ? 'nada a aplicar, os números do cadastro já são os desta numeração.'
+      : 'não há onde gravar. O BIC do município não tem o campo “Número predial” (ativo e não restrito) e a numeração não tem edificações.') + desf + '</div>';
+    return '<div class="np-apl" id="np-apl"><b>Aplicar ao cadastro:</b> grava o número definido ' +
+      [lotes ? 'no campo “Número predial” do BIC de <b>' + lotes + '</b> lote(s)' : '', eds ? 'no número predial de <b>' + eds + '</b> edificação(ões)' : ''].filter(Boolean).join(' e ') +
+      '. O que já está igual não é alterado. Fica no histórico, com o motivo, e pode ser desfeito aqui.' +
+      (!c.campo_no_cadastro ? ' <span style="color:#8f2f00">Os lotes não entram: o BIC do município não tem o campo “Número predial” ativo e não restrito.</span>' : '') + desf +
+      motivo + '<div class="np-bts" style="margin:0"><button class="cdt-b cdt-pri" id="np-aplicar">✅ Aplicar ao cadastro</button></div></div>';
+  },
+  async _abrirSalva(id, aviso) {
     const corpo = document.getElementById('np-corpo'), E = x => this._esc(x), N = (v, c) => this._num(v, c), COR = this.COR;
     this._msg('Carregando…');
     let n; try { n = await this._req('GET', '/numeracao/' + id); } catch (e) { return this._msg(e.message, true); }
@@ -325,6 +342,7 @@ const NumeracaoPredial = {
         ? '<p style="margin:0 0 6px"><b>Comparação com o cadastro</b> (campo “Número predial” do BIC): <b>' + r.iguais + '</b> igual(is), <b>' + r.diferentes + '</b> diferente(s), <b>' + r.sem_numero_atual + '</b> sem número no cadastro' + (r.lote_retirado ? ', <b>' + r.lote_retirado + '</b> de lote retirado' : '') + '.</p>'
         : '<p style="margin:0 0 6px;color:#8f2f00">O cadastro deste município ainda não tem o campo “Número predial” no BIC (ou ele é restrito); por isso não há número atual para comparar. Crie o campo em “BIC e acesso”.</p>') +
       (n.comparacao.edificacoes ? '<p style="margin:0 0 6px"><b>Edificações</b> (número predial de cada unidade): <b>' + n.comparacao.edificacoes.iguais + '</b> igual(is), <b>' + n.comparacao.edificacoes.diferentes + '</b> diferente(s), <b>' + n.comparacao.edificacoes.sem_numero_atual + '</b> sem número' + (n.comparacao.edificacoes.edificacao_retirada ? ', <b>' + n.comparacao.edificacoes.edificacao_retirada + '</b> retirada(s)' : '') + '.</p>' : '') +
+      this._htmlAplicar(n) +
       '<div class="np-msg" id="np-msg"></div><table><thead><tr><th>Lote</th><th>Lado</th><th>Posição</th><th>Faixa</th><th>Definido</th><th>No cadastro</th><th>Situação</th></tr></thead><tbody id="np-linhas">' +
       n.itens.map(i => '<tr class="np-l" data-id="' + i.lote_id + '"><td title="' + (i.inscricao ? 'Inscrição ' + E(i.inscricao) : '') + '">' + E(i.cod_lote || ('id ' + i.lote_id)) + '</td><td><span class="np-lado" style="background:' + COR[i.lado] + '"></span>' + (i.lado === 'par' ? 'par' : 'ímpar') + '</td><td>' + N(i.posicao_m, 1) + ' m</td>' +
         '<td>' + (i.faixa[0] === i.faixa[1] ? i.faixa[0] : i.faixa[0] + ' a ' + i.faixa[1]) + '</td><td><b>' + i.numero + '</b></td><td>' + (i.atual == null ? '—' : E(i.atual)) + '</td><td>' + (i.situacao === 'diferente' || i.situacao === 'lote_retirado' ? '<span class="np-tag av">' + SIT[i.situacao] + '</span>' : SIT[i.situacao]) + '</td></tr>' +
@@ -338,6 +356,24 @@ const NumeracaoPredial = {
     const eixo = L.geoJSON(n.eixo, { style: { color: COR.eixo, weight: 4, opacity: 0.85 }, interactive: false }).addTo(g);
     m.fitBounds(eixo.getBounds().pad(0.15), { paddingBottomRight: [Math.min(490, m.getSize().x / 2), 0], animate: false });
     document.getElementById('np-volta').onclick = () => { g.clearLayers(); this._S = this._guard || null; this._guard = null; this._listarSalvas(); };
+    if (aviso) this._msg(aviso);
+    // aplicar ao cadastro e desfazer (administrador): sempre com motivo; a tela é remontada com o resultado
+    const plural = (q, um, varios) => q + ' ' + (q === 1 ? um : varios);
+    const acao = (botao, caminho, pergunta, feito) => { const b = document.getElementById(botao); if (!b) return; b.onclick = async () => {
+      const motivo = (document.getElementById('np-motivo').value || '').trim();
+      if (motivo.length < 5) return this._msg('Informe o motivo (pelo menos 5 caracteres).', true);
+      if (!window.confirm(pergunta)) return;
+      b.disabled = true; this._msg('Gravando…');
+      try { const o = await this._req('POST', '/numeracao/' + n.id + '/' + caminho, { motivo }); await this._abrirSalva(n.id, feito(o.resumo)); if (window.EdificacoesCadastro) EdificacoesCadastro.recarregar(); }
+      catch (er) { b.disabled = false; this._msg(er.message.charAt(0).toUpperCase() + er.message.slice(1) + '.', true); }
+    }; };
+    acao('np-aplicar', 'aplicar', 'Gravar no cadastro os números desta numeração? Só muda o que está diferente; fica no histórico e pode ser desfeito aqui.',
+      s => 'Aplicado ao cadastro: ' + plural(s.lotes.gravar, 'lote gravado', 'lotes gravados') + ' e ' + plural(s.edificacoes.gravar, 'edificação gravada', 'edificações gravadas') + '; ' + (s.lotes.iguais + s.edificacoes.iguais) + ' já estavam iguais' +
+        (s.lotes.retirados + s.edificacoes.retiradas ? '; ' + (s.lotes.retirados + s.edificacoes.retiradas) + ' fora do cadastro' : '') + '.');
+    acao('np-desfazer', 'desfazer', 'Desfazer a aplicação desta numeração? Volta ao número anterior só o que ainda está com o número aplicado.',
+      s => 'Aplicação desfeita: ' + plural(s.lotes.voltar, 'lote voltou', 'lotes voltaram') + ' e ' + plural(s.edificacoes.voltar, 'edificação voltou', 'edificações voltaram') + ' ao número anterior' +
+        (s.lotes.alterados_depois + s.edificacoes.alterados_depois ? '; ' + (s.lotes.alterados_depois + s.edificacoes.alterados_depois) + ' não voltaram porque foram alterados depois' : '') +
+        (s.lotes.retirados + s.edificacoes.retiradas ? '; ' + (s.lotes.retirados + s.edificacoes.retiradas) + ' não estão mais no cadastro (ou o campo do BIC mudou)' : '') + '.');
     document.getElementById('np-linhas').onclick = e => { const tr = e.target.closest('tr[data-id]'); if (!tr) return; const c = cam.get(Number(tr.dataset.id)); if (!c) return this._msg('Este lote não está mais no cadastro.', true);
       document.querySelectorAll('#np-linhas tr.np-sel').forEach(x => x.classList.remove('np-sel')); tr.classList.add('np-sel');
       cam.forEach(x => x.setStyle({ color: '#fff', weight: 1.5 })); c.setStyle({ color: '#111', weight: 3 }); c.bringToFront();
