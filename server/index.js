@@ -30,6 +30,7 @@ app.use('/api/cadastro', require('./routes/numeracao'));  // numeração predial
 app.use('/api/cadastro', require('./routes/viabilidade')); // zoneamento e consulta de viabilidade
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
+app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
