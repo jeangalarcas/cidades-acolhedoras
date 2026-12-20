@@ -63,13 +63,13 @@ window.ProcessoDigital = {
     let d = document.getElementById('prc-modal'); if (d) d.remove();
     d = document.createElement('div'); d.id = 'prc-modal'; d.className = 'cdt-modal'; document.body.appendChild(d);
     d.innerHTML = '<div class="cdt-jan"><div class="cdt-barra"><b>Processo digital e fluxos</b><span style="flex:1"></span><button class="cdt-b" id="prc-fechar">Fechar</button></div><div class="cdt-folha">' +
-      '<div class="prc-abas">' + [['fluxos', 'Fluxos (BPMN)'], ['formularios', 'Formulários'], ['grupos', 'Grupos de perguntas'], ['categorias', 'Categorias'], ['equipes', 'Equipes']].map(([k, t]) => '<button class="cdt-b" data-aba="' + k + '">' + t + '</button>').join('') + '</div>' +
+      '<div class="prc-abas">' + [['solicitacoes', 'Solicitações'], ['fluxos', 'Fluxos (BPMN)'], ['formularios', 'Formulários'], ['grupos', 'Grupos de perguntas'], ['categorias', 'Categorias'], ['equipes', 'Equipes']].map(([k, t]) => '<button class="cdt-b" data-aba="' + k + '">' + t + '</button>').join('') + '</div>' +
       '<div id="prc-msg" style="font-size:12.5px;min-height:16px"></div><div id="prc-corpo"></div></div></div>';
     d.querySelector('#prc-fechar').onclick = () => this.fechar();
     d.querySelectorAll('[data-aba]').forEach(b => { b.onclick = () => this._aba(b.dataset.aba); });
     await this._aba(this._s.aba);
   },
-  fechar() { this._fimMapa(); this._destruir(); const d = document.getElementById('prc-modal'); if (d) d.remove(); },
+  fechar() { this._fimMapa(); this._destruir(); if (this._fimMapaSol) this._fimMapaSol(true); const d = document.getElementById('prc-modal'); if (d) d.remove(); },
   _ocultar(on) { const d = document.getElementById('prc-modal'); if (d) d.style.display = on ? 'none' : ''; },
   _destruir() { if (this._modeler) { try { this._modeler.destroy(); } catch (_) {} this._modeler = null; } },
   async _aba(a) {
@@ -79,7 +79,7 @@ window.ProcessoDigital = {
       const [eq, cat, gr, fo] = await Promise.all(['/equipes', '/categorias', '/grupos', '/formularios'].map(c => this._req('GET', c)));
       Object.assign(this._s, { equipes: eq.itens, categorias: cat.itens, grupos: gr.itens, formularios: fo.itens });
     } catch (e) { return this._msg(e.message, true); }
-    return ({ fluxos: () => this._abaFluxos(), formularios: () => this._abaFormularios(), grupos: () => this._abaGrupos(), categorias: () => this._abaCategorias(), equipes: () => this._abaEquipes() })[a]();
+    return ({ solicitacoes: () => this._abaSolicitacoes(), fluxos: () => this._abaFluxos(), formularios: () => this._abaFormularios(), grupos: () => this._abaGrupos(), categorias: () => this._abaCategorias(), equipes: () => this._abaEquipes() })[a]();
   },
   _corpo() { return document.getElementById('prc-corpo'); },
 

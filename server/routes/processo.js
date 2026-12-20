@@ -316,3 +316,5 @@ router.delete('/:ibge/fluxo/:id', exigirAdmin, rota(async (req, res, ibge, id) =
 }));
 
 module.exports = router;
+module.exports.formularioDe = formularioDe;   // usados pelas solicitações (routes/solicitacoes.js)
+module.exports.gruposDe = gruposDe;
