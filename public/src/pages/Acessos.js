@@ -2,6 +2,7 @@
  * SGA — Acessos e Uso (só perfil admin).
  * Lê /api/acessos/resumo, que o servidor só entrega a quem tem perfil admin.
  * Esconder o item do menu é conveniência; a proteção está no servidor.
+ * Abaixo, a auditoria de requisições (src/pages/Auditoria.js).
  */
 const AcessosPage = {
   _dias: 30,
@@ -36,6 +37,7 @@ const AcessosPage = {
       <div class="page-body" id="ac-corpo">
         <div class="card"><div style="padding:18px;text-align:center;font-size:12px;color:var(--text-3)">Abra esta página para carregar.</div></div>
       </div>
+      <div class="page-body" id="ac-aud" style="padding-top:0"></div>
     </div>`;
   },
 
@@ -56,7 +58,9 @@ const AcessosPage = {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       d = await r.json();
     } catch (err) {
-      return this._aviso('Relatório indisponível no momento (' + e(err.message) + ').', 'var(--amber)');
+      this._aviso('Relatório indisponível no momento (' + e(err.message) + ').', 'var(--amber)');
+      if (window.AuditoriaRequisicoes) AuditoriaRequisicoes.montar();   // a auditoria de requisições não depende do relatório de acessos
+      return;
     }
 
     var th = 'text-align:left;padding:8px 12px;font-size:10px;letter-spacing:.5px;color:var(--text-3);border-bottom:1px solid var(--border)';
@@ -106,6 +110,7 @@ const AcessosPage = {
           'Nenhuma consulta no período.') + '</div>';
     var sub = document.getElementById('ac-sub');
     if (sub) sub.textContent = 'Últimos ' + d.dias + ' dias · registro iniciado na implantação desta tela · visível só para o perfil admin';
+    if (window.AuditoriaRequisicoes) AuditoriaRequisicoes.montar();   // F026: requisições à API, exportação e prazo de guarda
   },
 
   async csv() {
