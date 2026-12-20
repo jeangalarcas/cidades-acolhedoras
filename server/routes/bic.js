@@ -319,6 +319,12 @@ router.delete('/:ibge/pessoas/:pid', exigirTecnico, async (req, res) => {
   try {
     const v = await db.query(`SELECT count(*)::int AS n FROM cad_lote_pessoas WHERE pessoa_id = $1::bigint AND cod_ibge = $2::int AND encerrado_em IS NULL`, [pid, ibge]);
     if (v.rows[0].n > 0) return res.status(409).json({ erro: 'a pessoa ainda está ligada a ' + v.rows[0].n + (v.rows[0].n === 1 ? ' lote' : ' lotes') + ': retire os vínculos antes' });
+    // imóveis rurais (routes/rural.js) usam as mesmas pessoas; a tabela só existe depois da migração do cadastro rural
+    const tr = await db.query(`SELECT to_regclass('public.rur_imovel_pessoas') IS NOT NULL AS t`);
+    if (tr.rows[0].t) {
+      const n = (await db.query(`SELECT count(*)::int AS n FROM rur_imovel_pessoas WHERE pessoa_id = $1::bigint AND cod_ibge = $2::int AND encerrado_em IS NULL`, [pid, ibge])).rows[0].n;
+      if (n > 0) return res.status(409).json({ erro: 'a pessoa ainda está ligada a ' + n + (n === 1 ? ' imóvel rural' : ' imóveis rurais') + ': retire os vínculos antes' });
+    }
     const r = await db.query(`UPDATE cad_pessoas SET excluido_em = now(), excluido_por_email = $3 WHERE id = $1::bigint AND cod_ibge = $2::int AND excluido_em IS NULL RETURNING id`, [pid, ibge, req.usuario.email]);
     if (!r.rows.length) return res.status(404).json({ erro: 'pessoa não encontrada neste município' });
     await anotar(null, ibge, req.usuario, 'excluiu pessoa', 'pessoa ' + pid);
@@ -329,3 +335,9 @@ router.delete('/:ibge/pessoas/:pid', exigirTecnico, async (req, res) => {
 module.exports = router;
 module.exports.ehTecnico = ehTecnico;
 module.exports.vePessoais = vePessoais;
+// usados pelo cadastro rural (routes/rural.js): proprietários dos imóveis rurais com as mesmas pessoas e as mesmas regras
+module.exports.exigirTecnico = exigirTecnico;
+module.exports.anotar = anotar;
+module.exports.PAPEIS = PAPEIS;
+module.exports.COLS_PESSOA = COLS_PESSOA;
+module.exports.comDoc = comDoc;
