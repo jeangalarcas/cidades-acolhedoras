@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Consulta pública — SGA Cidades Acolhedoras</title>
+  <link rel="icon" type="image/png" href="/app/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <!-- Consulta pública do mapa por URL (F008; Luiziana nº 13 e 14): só o que o município abriu ao público, depois do aceite dos termos de uso -->
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1b2a22; background: #f4f7f5; }
+    #topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: #1d3b2f; color: #fff; }
+    #topo b { font-size: 15px; } #topo .sub { font-size: 12px; opacity: .8; }
+    #topo .esp { flex: 1; }
+    #busca-box { display: flex; gap: 6px; }
+    #busca { padding: 6px 8px; border-radius: 6px; border: 0; width: 220px; font-size: 13px; }
+    button { font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 6px; border: 1px solid #c9d3ce; background: #fff; color: #1b2a22; cursor: pointer; }
+    button.pri { background: #1d6b4a; border-color: #1d6b4a; color: #fff; } button:disabled { opacity: .5; cursor: default; }
+    #mapa { position: absolute; top: 52px; left: 0; right: 0; bottom: 26px; }
+    #rodape { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; display: flex; gap: 12px; align-items: center; padding: 0 12px; font-size: 11.5px; background: #fff; border-top: 1px solid #dde4e0; }
+    #rodape a { color: #1d6b4a; cursor: pointer; text-decoration: underline; }
+    #status { flex: 1; color: #556; }
+    #resultados { position: absolute; top: 56px; right: 12px; z-index: 1000; background: #fff; border: 1px solid #c9d3ce; border-radius: 6px; max-width: 320px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+    #resultados div { padding: 6px 10px; border-top: 1px solid #eef2ef; cursor: pointer; } #resultados div:first-child { border-top: 0; } #resultados div:hover { background: #eef5f1; }
+    #aviso { position: absolute; inset: 52px 0 26px 0; display: none; align-items: center; justify-content: center; padding: 20px; text-align: center; font-size: 15px; background: #f4f7f5; z-index: 900; }
+    #termos { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(10,25,18,.55); z-index: 2000; padding: 12px; }
+    #termos .caixa { background: #fff; border-radius: 10px; max-width: 640px; width: 100%; max-height: 92vh; display: flex; flex-direction: column; padding: 16px; gap: 10px; }
+    #termos h2 { margin: 0; font-size: 17px; }
+    #termos-texto { white-space: pre-wrap; overflow: auto; border: 1px solid #dde4e0; border-radius: 6px; padding: 10px; font-size: 13px; line-height: 1.45; flex: 1; min-height: 120px; }
+    #termos .nota { font-size: 11.5px; color: #556; }
+    #termos label { font-size: 13px; display: flex; gap: 6px; align-items: flex-start; }
+    #termos .acoes { display: flex; gap: 8px; justify-content: flex-end; }
+    #termos-erro { color: #b23b00; font-size: 12px; min-height: 14px; }
+    .ficha table { border-collapse: collapse; font-size: 12px; } .ficha th, .ficha td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #eee; vertical-align: top; } .ficha th { color: #556; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div id="topo">
+    <img src="/app/icon-192.png" alt="" style="width:28px;height:28px;border-radius:6px">
+    <div><b id="titulo">Consulta pública</b><div class="sub" id="subtitulo">SGA · Cidades Acolhedoras</div></div>
+    <span class="esp"></span>
+    <div id="busca-box" style="display:none">
+      <input id="busca" type="search" placeholder="inscrição ou código do lote" autocomplete="off">
+      <button id="buscar">Pesquisar</button>
+    </div>
+  </div>
+  <div id="mapa"></div>
+  <div id="resultados" style="display:none"></div>
+  <div id="aviso"></div>
+  <div id="rodape"><span id="status"></span><a id="ver-termos" style="display:none">Termos de uso</a><a href="login.html">Entrar no sistema</a></div>
+
+  <div id="termos" role="dialog" aria-modal="true" aria-labelledby="termos-titulo">
+    <div class="caixa">
+      <h2 id="termos-titulo">Termos de uso da consulta pública</h2>
+      <div id="termos-versao" class="nota"></div>
+      <div id="termos-texto"></div>
+      <div id="termos-guardado" class="nota"></div>
+      <label id="termos-li-box"><input type="checkbox" id="termos-li"> Li e aceito os termos de uso.</label>
+      <div id="termos-erro"></div>
+      <div class="acoes"><button id="termos-fechar" style="display:none">Fechar</button><button class="pri" id="termos-aceitar" disabled>Aceitar e consultar</button></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+  (function () {
+    const API = 'https://sga-api-1705.onrender.com';
+    const q = new URLSearchParams(location.search), m = q.get('m') || '';
+    const IBGE = /^\d{7}$/.test(m) ? m : null;
+    const $ = id => document.getElementById(id);
+    let info = null, mapa = null, camada = null, carregando = 0;
+    const status = t => { $('status').textContent = t || ''; };
+    const aviso = t => { $('aviso').textContent = t; $('aviso').style.display = 'flex'; };
+    function token() {
+      try { const s = JSON.parse(localStorage.getItem('sga_session') || 'null'); return s && s.access_token && s.expires_at && s.expires_at * 1000 > Date.now() ? s.access_token : null; } catch (_) { return null; }
+    }
+    function aceite() { try { return JSON.parse(localStorage.getItem('sga_aceite_' + IBGE) || 'null'); } catch (_) { return null; } }
+    function cab() {
+      const h = {}, t = token(), a = aceite();
+      if (t) h.Authorization = 'Bearer ' + t;
+      if (a && info && info.termos && a.versao === info.termos.versao) h['X-Aceite-Termos'] = a.chave;
+      return h;
+    }
+    async function pedir(url, opcoes) {
+      const r = await fetch(API + url, Object.assign({ headers: cab(), signal: AbortSignal.timeout(30000) }, opcoes || {}));
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 403 && j.aceite === false) {          // versão nova dos termos ou aceite que não vale mais
+        try { localStorage.removeItem('sga_aceite_' + IBGE); } catch (_) {}
+        const n = await fetch(API + '/api/publico/' + IBGE, { headers: cab() }).then(x => x.json()).catch(() => null);
+        if (n) info = n;
+        mostrarTermos(false);
+      }
+      if (!r.ok) { const e = new Error(j.erro || ('erro ' + r.status)); e.status = r.status; throw e; }
+      return j;
+    }
+    const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function mostrarTermos(soLer) {
+      if (!info || !info.termos) return;
+      $('termos-versao').textContent = 'Versão ' + info.termos.versao + ', publicada em ' + new Date(info.termos.publicado_em).toLocaleDateString('pt-BR') + '.';
+      $('termos-texto').textContent = info.termos.texto;                   // texto do município, mostrado como texto (nunca como HTML)
+      $('termos-guardado').textContent = info.guardado;
+      $('termos-li-box').style.display = soLer ? 'none' : 'flex';
+      $('termos-aceitar').style.display = soLer ? 'none' : '';
+      $('termos-fechar').style.display = soLer ? '' : 'none';
+      $('termos-li').checked = false; $('termos-aceitar').disabled = true; $('termos-erro').textContent = '';
+      $('termos').style.display = 'flex';
+    }
+    $('termos-li').onchange = () => { $('termos-aceitar').disabled = !$('termos-li').checked; };
+    $('termos-fechar').onclick = () => { $('termos').style.display = 'none'; };
+    $('ver-termos').onclick = () => mostrarTermos(true);
+    $('termos-aceitar').onclick = async () => {
+      const bt = $('termos-aceitar'); bt.disabled = true; $('termos-erro').textContent = '';
+      try {
+        const r = await fetch(API + '/api/publico/' + IBGE + '/aceite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versao: info.termos.versao }), signal: AbortSignal.timeout(30000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.erro || ('erro ' + r.status));
+        localStorage.setItem('sga_aceite_' + IBGE, JSON.stringify({ versao: j.versao, chave: j.chave }));
+        $('termos').style.display = 'none';
+        iniciarMapa();
+      } catch (e) { $('termos-erro').textContent = 'Não foi possível registrar o aceite: ' + e.message; bt.disabled = !$('termos-li').checked; }
+    };
+
+    function iniciarMapa() {
+      if (mapa) { carregar(); return; }
+      $('busca-box').style.display = 'flex';
+      mapa = L.map('mapa', { zoomControl: true });
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '&copy; colaboradores do OpenStreetMap' }).addTo(mapa);
+      const c = info.caixa;
+      if (c) mapa.fitBounds([[c[1], c[0]], [c[3], c[2]]]); else mapa.setView([-29.7, -53.2], 7);
+      mapa.on('moveend', carregar);
+      carregar();
+    }
+    async function carregar() {
+      if (!mapa) return;
+      const b = mapa.getBounds(), w = b.getWest(), s = b.getSouth(), l = b.getEast(), n = b.getNorth();
+      if (mapa.getZoom() < 16 || l - w > 0.03 || n - s > 0.03) { if (camada) { camada.remove(); camada = null; } status('Aproxime o mapa para ver os lotes.'); return; }
+      const minha = ++carregando; status('Carregando os lotes…');
+      try {
+        const g = await pedir('/api/publico/' + IBGE + '/lotes?bbox=' + [w, s, l, n].map(x => x.toFixed(6)).join(','));
+        if (minha !== carregando) return;
+        if (camada) camada.remove();
+        camada = L.geoJSON(g, { style: { color: '#c2410c', weight: 1, fillOpacity: 0.08 }, onEachFeature: (f, ly) => ly.on('click', ev => ficha(f.properties.id, ev.latlng)) }).addTo(mapa);
+        status(g.excesso ? 'Muitos lotes nesta área: aproxime o mapa.' : g.features.length + ' lote(s) nesta área. Clique num lote para ver a ficha.');
+      } catch (e) { if (minha === carregando) status(e.message); }
+    }
+    async function ficha(id, onde) {
+      const p = L.popup({ maxWidth: 340 }).setLatLng(onde).setContent('Carregando…').openOn(mapa);
+      try {
+        const j = await pedir('/api/cadastro/' + IBGE + '/publico/lote/' + id);
+        p.setContent('<div class="ficha"><b>Lote nº ' + esc(j.id) + '</b><table>' +
+          (j.campos.length ? j.campos.map(x => '<tr><th>' + esc(x.rotulo) + '</th><td>' + esc(x.valor == null || x.valor === '' ? '—' : x.valor) + '</td></tr>').join('')
+                           : '<tr><td>Nenhuma informação deste lote está aberta ao público.</td></tr>') + '</table></div>');
+      } catch (e) { p.setContent(esc(e.message)); }
+    }
+    async function buscar() {
+      const t = $('busca').value.trim(), box = $('resultados');
+      if (!t) return;
+      try {
+        const j = await pedir('/api/publico/' + IBGE + '/busca?q=' + encodeURIComponent(t));
+        box.innerHTML = j.lotes.length ? j.lotes.map((l, i) => '<div data-i="' + i + '">Lote nº ' + esc(l.id) + (l.inscricao ? ' · inscrição ' + esc(l.inscricao) : '') + (l.cod_lote ? ' · código ' + esc(l.cod_lote) : '') + '</div>').join('')
+                                       : '<div>Nenhum lote encontrado.</div>';
+        box.style.display = 'block';
+        box.querySelectorAll('[data-i]').forEach(d => { d.onclick = () => { const l = j.lotes[+d.dataset.i]; box.style.display = 'none'; mapa.setView([l.centro[1], l.centro[0]], 18); ficha(l.id, L.latLng(l.centro[1], l.centro[0])); }; });
+      } catch (e) { box.innerHTML = '<div>' + esc(e.message) + '</div>'; box.style.display = 'block'; }
+    }
+    $('buscar').onclick = buscar;
+    $('busca').onkeydown = e => { if (e.key === 'Enter') buscar(); };
+
+    async function iniciar() {
+      if (!IBGE) return aviso('Endereço incompleto: falta o município (m=código IBGE).');
+      try {
+        const r = await fetch(API + '/api/publico/' + IBGE, { headers: cab(), signal: AbortSignal.timeout(30000) });
+        info = await r.json().catch(() => null);
+        if (!r.ok || !info) throw new Error((info && info.erro) || ('erro ' + r.status));
+      } catch (e) { return aviso('Consulta indisponível: ' + e.message); }
+      const nome = info.nome || ('Município ' + IBGE);
+      $('titulo').textContent = 'Consulta pública · ' + nome; document.title = 'Consulta pública — ' + nome;
+      if (info.dispensado) { $('subtitulo').textContent = 'Você está logado e autorizado neste município: não precisa aceitar os termos.'; return iniciarMapa(); }
+      if (!info.aberta) return aviso('A consulta pública deste município não está aberta.');
+      $('ver-termos').style.display = '';
+      const a = aceite();
+      if (a && a.versao === info.termos.versao) return iniciarMapa();
+      mostrarTermos(false);
+    }
+    iniciar();
+  })();
+  </script>
+</body>
+</html>
