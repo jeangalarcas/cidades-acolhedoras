@@ -68,3 +68,42 @@ test('requerente, pesquisa por qualquer campo, máscara e código', () => {
   assert.deepStrictEqual(['2026-000012', '12', ' 000012 ', 'abc', '2026-'].map(S.idDoCodigo), [12, 12, 12, null, null]);
   assert.strictEqual(P.cpfValido('529.982.247-25'), true);
 });
+
+test('etapa 3: cidadão, parecer, chave do aplicativo', () => {
+  const cid = { cidadao: true };
+  assert.strictEqual(S.podeAbrir(['cidadao'], cid), true); assert.strictEqual(S.podeAbrir(['usuario', 'tecnico'], cid), false);
+  assert.strictEqual(S.podePreencher({ preencher: ['perfil:cidadao'] }, cid), true); assert.strictEqual(S.podePreencher({ preencher: ['perfil:usuario'] }, cid), false);
+  assert.strictEqual(S.podePreencher({ preencher: [] }, cid), true);
+  const sol = { situacao: 'andamento' };
+  assert.strictEqual(S.podeCorrigir(sol, { situacao: 'reprovado' }), true);
+  assert.deepStrictEqual([{ situacao: 'aprovado' }, { situacao: 'corrigido' }, null].map(p => S.podeCorrigir(sol, p)), [false, false, false]);
+  assert.strictEqual(S.podeCorrigir({ situacao: 'encerrada' }, { situacao: 'reprovado' }), false);
+  assert.deepStrictEqual(S.ultimoParecer([{ situacao: 'reprovado' }, { situacao: 'corrigido' }]), { situacao: 'corrigido' }); assert.strictEqual(S.ultimoParecer([]), null);
+  const vistas = new Set(); for (let i = 0; i < 200; i++) { const c = S.novaChave(); assert.match(c, /^[A-HJKMNP-Z2-9]{10}$/); vistas.add(c); } assert.strictEqual(vistas.size, 200);
+  const c = S.novaChave(), h = S.resumoChave(c);
+  assert.match(h, /^[0-9a-f]{64}$/); assert.strictEqual(S.chaveConfere(c, h), true);
+  assert.strictEqual(S.chaveConfere(c.toLowerCase().slice(0, 5) + '-' + c.toLowerCase().slice(5), h), true);   // digitada em minúsculas, com traço
+  assert.strictEqual(S.chaveConfere(c.slice(0, 9) + (c[9] === 'A' ? 'B' : 'A'), h), false);
+  assert.strictEqual(S.chaveConfere(c, 'zz'), false); assert.strictEqual(S.chaveConfere('', h), false);
+  assert.strictEqual(S.chaveConfere('ABC', S.resumoChave('ABC')), false);   // só chave de 10 caracteres
+});
+
+test('etapa 3: tempo nas etapas, entre etapas, estatísticas e contagem das opções', () => {
+  const ev = [{ tipo: 'abertura', para_etapa: 'Analise', em: '2026-12-01T08:00:00Z' }, { tipo: 'envio', para_etapa: 'Analise', em: '2026-12-01T10:00:00Z' },
+    { tipo: 'assumiu', para_etapa: 'Analise', em: '2026-12-01T11:00:00Z' }, { tipo: 'tramitacao', de_etapa: 'Analise', para_etapa: 'Vistoria', em: '2026-12-02T10:00:00Z' },
+    { tipo: 'temporizador', de_etapa: 'Vistoria', para_etapa: 'Analise', em: '2026-12-02T16:30:00Z' }, { tipo: 'encerramento', de_etapa: 'Analise', para_etapa: 'Deferido', em: '2026-12-03T16:30:00Z' }];
+  assert.deepStrictEqual(S.permanencias(ev).map(p => [p.etapa, p.horas]), [['Analise', 24], ['Vistoria', 6.5], ['Analise', 24]]);
+  // reaberta à mão depois do encerramento: o tempo parado no encerramento não conta
+  const ev2 = ev.concat([{ tipo: 'fase_manual', de_etapa: 'Deferido', para_etapa: 'Analise', em: '2026-12-05T16:30:00Z' }, { tipo: 'tramitacao', de_etapa: 'Analise', para_etapa: 'Vistoria', em: '2026-12-05T18:30:00Z' }]);
+  assert.deepStrictEqual(S.permanencias(ev2).map(p => [p.etapa, p.horas]), [['Analise', 24], ['Vistoria', 6.5], ['Analise', 24], ['Analise', 2]]);
+  assert.deepStrictEqual(S.entreEtapas(ev, 'Analise', 'Deferido'), { de: '2026-12-01T10:00:00.000Z', ate: '2026-12-03T16:30:00.000Z', horas: 54.5 });
+  assert.deepStrictEqual(S.entreEtapas(ev, 'Vistoria', 'Deferido').horas, 30.5);
+  assert.deepStrictEqual(S.entreEtapas(ev, 'Deferido', 'Analise'), { de: '2026-12-03T16:30:00.000Z', ate: null, horas: null });
+  assert.strictEqual(S.entreEtapas(ev, 'Nunca', 'Analise'), null);
+  assert.deepStrictEqual(S.estat([24, 6.5, 24, 1]), { n: 4, media: 13.88, mediana: 15.25, min: 1, max: 24 });
+  assert.deepStrictEqual(S.estat([]), { n: 0, media: null, mediana: null, min: null, max: null });
+  const campos = [{ chave: 'servico', rotulo: 'Serviço', tipo: 'unica', opcoes: ['Poda', 'Remoção'] }, { chave: 'itens', rotulo: 'Itens', tipo: 'multipla', opcoes: ['A', 'B'] }, { chave: 'obs', tipo: 'texto' }];
+  assert.deepStrictEqual(S.contarOpcoes(campos, [{ servico: 'Poda', itens: ['A', 'B'] }, { servico: 'Poda' }, { servico: 'Remoção', itens: [] }, { servico: 'Outra' }, null]), [
+    { chave: 'servico', rotulo: 'Serviço', tipo: 'unica', respostas: 4, contagem: [{ opcao: 'Poda', n: 2 }, { opcao: 'Remoção', n: 1 }] },
+    { chave: 'itens', rotulo: 'Itens', tipo: 'multipla', respostas: 1, contagem: [{ opcao: 'A', n: 1 }, { opcao: 'B', n: 1 }] }]);
+});

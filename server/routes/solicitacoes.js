@@ -253,6 +253,24 @@ router.get('/:ibge/solicitacoes', exigirLogin, rota(async (req, res, ibge) => {
             'Cache-Control': 'no-store', 'Access-Control-Expose-Headers': 'Content-Disposition' }).send(buf);
 }));
 
+/**
+ * imóveis escolhidos: cadastro principal (número do lote no cadastro do SGA), identificação do lote (código) e inscrição
+ * imobiliária (Planalto nº 109); com dados pessoais (administrador e técnico), também os proprietários (nº 110)
+ */
+async function imoveisDe(req, ibge, ids, comDono, alvo) {
+  const out = {}; if (!ids.length) return out;
+  (await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND id = ANY($2::bigint[])`, [ibge, ids])).rows
+    .forEach(l => { out[Number(l.id)] = { cadastro: Number(l.id), identificacao: l.cod_lote, inscricao: l.inscricao, cod_lote: l.cod_lote, proprietarios: comDono ? [] : null }; });
+  if (!comDono) return out;
+  try {
+    const r = await db.query(`SELECT v.lote_id, p.nome, v.papel, v.percentual FROM cad_lote_pessoas v JOIN cad_pessoas p ON p.id = v.pessoa_id
+                               WHERE v.cod_ibge = $1 AND v.lote_id = ANY($2::bigint[]) AND v.encerrado_em IS NULL AND p.excluido_em IS NULL AND v.papel IN ('proprietario', 'coproprietario')
+                               ORDER BY (v.papel = 'proprietario') DESC, v.id`, [ibge, ids]);
+    r.rows.forEach(x => { const i = out[Number(x.lote_id)]; if (i) i.proprietarios.push({ nome: x.nome, papel: x.papel, percentual: x.percentual == null ? null : Number(x.percentual) }); });
+    if (r.rows.length && !req.usuario.admin) await require('./bic').anotar(null, ibge, req.usuario, 'consultou o proprietário do imóvel', alvo);
+  } catch (e) { if (e.code !== '42P01') throw e; }
+  return out;
+}
 /* ── detalhe ──────────────────────────────────────────────────────────── */
 router.get('/:ibge/solicitacao/:id', exigirLogin, rota(async (req, res, ibge, id) => {
   const c = await contexto(req, ibge, id), { sol, ver, quem, props, pe, pessoais } = c;
@@ -270,7 +288,11 @@ router.get('/:ibge/solicitacao/:id', exigirLogin, rota(async (req, res, ibge, id
     .forEach(x => { if (visiveis.has(x.etapa_id)) arquivos.push(Object.assign(x, { id: Number(x.id) })); });
   // imóveis escolhidos: inscrição e código do lote
   const lotes = new Set(); respostas.forEach(r => (r.campos || []).forEach(cp => { if (cp.tipo === 'imovel' && r.valores && r.valores[cp.chave]) lotes.add(Number(r.valores[cp.chave].lote_id)); }));
-  const imoveis = {}; if (lotes.size) (await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND id = ANY($2::bigint[])`, [ibge, [...lotes]])).rows.forEach(l => { imoveis[Number(l.id)] = { inscricao: l.inscricao, cod_lote: l.cod_lote }; });
+  const imoveis = await imoveisDe(req, ibge, [...lotes], quem.admin || quem.tecnico, 'solicitação ' + S.codigo(sol.aberta_em, sol.id));
+  const pareceres = await pareceresDe(sol.id), ultimo = S.ultimoParecer(pareceres), ini = S.etapaInicial(ver.modelo);
+  const abriu = quem.admin || minusc(sol.aberta_por_email) === quem.email, corrigivel = S.podeCorrigir(sol, ultimo) && abriu;
+  let correcao = null;
+  if (corrigivel) { const f = await formEtapa(ibge, ver, ini), r = (await respostasDe(sol.id, ini))[0]; if (f) correcao = { etapa_id: ini, nome: f.nome, campos: f.campos, obrigatorios: f.obrigatorios, valores: r ? r.valores : {}, parecer: ultimo }; }
   const ev = (await db.query(`SELECT tipo, de_etapa, para_etapa, de_analista, para_analista, texto, por_email, em FROM proc_solic_eventos WHERE solicitacao_id = $1 ORDER BY id`, [sol.id])).rows;
   const atua = S.atuaNaEtapa(sol, quem), comigo = !sol.analista_email || quem.admin || minusc(sol.analista_email) === quem.email;
   let membros = []; if (atua && sol.equipe_id != null) { const m = await db.query(`SELECT membros FROM proc_equipes WHERE id = $1 AND excluido_em IS NULL`, [sol.equipe_id]); membros = (m.rows[0] && m.rows[0].membros) || []; }
@@ -292,31 +314,66 @@ router.get('/:ibge/solicitacao/:id', exigirLogin, rota(async (req, res, ibge, id
     membros, historico: ev.map(e => Object.assign(e, { de_nome: e.de_etapa ? nomeNo(ver, e.de_etapa) : null, para_nome: e.para_etapa ? nomeNo(ver, e.para_etapa) : null })),
     pode: { atuar: atua && comigo, assumir: atua && minusc(sol.analista_email) !== quem.email, encaminhar: atua && comigo && sol.equipe_id != null, liberar: atua && comigo && !!sol.analista_email,
             enviar: sol.situacao === 'rascunho' && (quem.admin || minusc(sol.aberta_por_email) === quem.email), responder: podeResponder(c, fAtual),
-            mudar_fase: quem.admin && sol.situacao !== 'rascunho', admin: quem.admin },
+            mudar_fase: quem.admin && sol.situacao !== 'rascunho', admin: quem.admin, corrigir: corrigivel,
+            parecer: atua && comigo && sol.situacao === 'andamento' && !!ini && respostas.some(r => r.etapa_id === ini) },
+    pareceres, parecer: ultimo, etapa_requerente: ini, correcao,
     pessoais,
   });
 }));
 
 /* ── respostas da etapa ───────────────────────────────────────────────── */
-router.put('/:ibge/solicitacao/:id/respostas', exigirLogin, rota(async (req, res, ibge, id) => {
-  const c = await contexto(req, ibge, id), { sol, ver, quem } = c, b = req.body || {};
-  if (sol.situacao === 'encerrada') throw erroHttp(409, 'a solicitação está encerrada');
-  const f = await formEtapa(ibge, ver, sol.etapa_id);
-  if (!podeResponder(c, f)) throw erroHttp(403, 'você não pode preencher esta etapa');
-  if (b.observacoes !== undefined) await db.query(`UPDATE proc_solicitacoes SET observacoes = $2, atualizada_em = now() WHERE id = $1`, [sol.id, texto(b.observacoes, 2000)]);
-  if (!f) return res.json({ ok: true, erros: {} });
+/** grava as respostas de uma etapa: confere os tipos (e a obrigatoriedade, quando pedido) e atualiza a pesquisa e a posição */
+async function gravarRespostas(ibge, sol, etapaId, f, valores, comObrigatorios, por) {
   // CPF e telefone escondidos (•••) para quem não vê dados pessoais: fica o que já estava gravado
-  const vin = Object.assign({}, b.valores && typeof b.valores === 'object' ? b.valores : {}), atual = (await respostasDe(sol.id, sol.etapa_id))[0];
+  const vin = Object.assign({}, valores && typeof valores === 'object' ? valores : {}), atual = (await respostasDe(sol.id, etapaId))[0];
   f.campos.filter(S.sensivel).forEach(cp => { if (vin[cp.chave] === '•••') { if (atual && atual.valores[cp.chave] != null) vin[cp.chave] = atual.valores[cp.chave]; else delete vin[cp.chave]; } });
-  const r = await conferirRespostas(ibge, sol.id, sol.etapa_id, f, vin, false);
+  const r = await conferirRespostas(ibge, sol.id, etapaId, f, vin, comObrigatorios);
   if (Object.keys(r.erros).length) throw erroHttp(400, Object.keys(r.erros).length + ' resposta(s) com problema', { erros: r.erros });
   const bt = S.textosBusca(f.campos, r.valores, r.extras);
   await db.query(`INSERT INTO proc_solic_respostas (solicitacao_id, etapa_id, formulario_id, valores, busca, busca_pessoal, enviado_por_email) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)
                   ON CONFLICT (solicitacao_id, etapa_id) DO UPDATE SET formulario_id = EXCLUDED.formulario_id, valores = EXCLUDED.valores, busca = EXCLUDED.busca, busca_pessoal = EXCLUDED.busca_pessoal,
-                     enviado_por_email = EXCLUDED.enviado_por_email, atualizado_em = now()`, [sol.id, sol.etapa_id, f.id, JSON.stringify(r.valores), bt.busca, bt.busca_pessoal, quem.email]);
+                     enviado_por_email = EXCLUDED.enviado_por_email, atualizado_em = now()`, [sol.id, etapaId, f.id, JSON.stringify(r.valores), bt.busca, bt.busca_pessoal, por]);
   await db.query(`UPDATE proc_solicitacoes SET atualizada_em = now() WHERE id = $1`, [sol.id]);
   await atualizarPosicao(ibge, sol.id);
+}
+async function pareceresDe(sid) {
+  return (await db.query(`SELECT etapa_id, situacao, texto, por_email, em FROM proc_solic_pareceres WHERE solicitacao_id = $1 ORDER BY id`, [sid])).rows;
+}
+/** a correção do formulário do requerente (o da primeira etapa), com o parecer reprovado: grava conferindo a obrigatoriedade e marca "corrigido" */
+async function corrigir(ibge, sol, ver, valores, por, rotulo) {
+  const ini = S.etapaInicial(ver.modelo), f = ini ? await formEtapa(ibge, ver, ini) : null;
+  if (!f) throw erroHttp(400, 'o fluxo não tem formulário do requerente');
+  if (!S.podeCorrigir(sol, S.ultimoParecer(await pareceresDe(sol.id)))) throw erroHttp(409, 'o formulário só pode ser corrigido quando o parecer está reprovado');
+  await gravarRespostas(ibge, sol, ini, f, valores, true, por);
+  await db.query(`INSERT INTO proc_solic_pareceres (solicitacao_id, etapa_id, situacao, texto, por_email) VALUES ($1, $2, 'corrigido', $3, $4)`, [sol.id, ini, 'corrigido pelo requerente', por]);
+  await evento(sol.id, 'correcao', { para_etapa: sol.etapa_id, texto: 'o requerente corrigiu o formulário ' + f.nome + (rotulo ? ' (' + rotulo + ')' : ''), por });
+}
+router.put('/:ibge/solicitacao/:id/respostas', exigirLogin, rota(async (req, res, ibge, id) => {
+  const c = await contexto(req, ibge, id), { sol, ver, quem } = c, b = req.body || {};
+  if (sol.situacao === 'encerrada') throw erroHttp(409, 'a solicitação está encerrada');
+  if (b.corrigir === true) {   // quem abriu corrige o formulário reprovado (Planalto nº 111)
+    if (!(quem.admin || minusc(sol.aberta_por_email) === quem.email)) throw erroHttp(403, 'só quem abriu a solicitação corrige o formulário dele');
+    await corrigir(ibge, sol, ver, b.valores, quem.email);
+    return res.json({ ok: true, erros: {} });
+  }
+  const f = await formEtapa(ibge, ver, sol.etapa_id);
+  if (!podeResponder(c, f)) throw erroHttp(403, 'você não pode preencher esta etapa');
+  if (b.observacoes !== undefined) await db.query(`UPDATE proc_solicitacoes SET observacoes = $2, atualizada_em = now() WHERE id = $1`, [sol.id, texto(b.observacoes, 2000)]);
+  if (!f) return res.json({ ok: true, erros: {} });
+  await gravarRespostas(ibge, sol, sol.etapa_id, f, b.valores, false, quem.email);
   res.json({ ok: true, erros: {} });
+}));
+/** parecer do analista sobre o formulário do requerente: aprovado ou reprovado, com o motivo (Planalto nº 111) */
+router.post('/:ibge/solicitacao/:id/parecer', exigirLogin, rota(async (req, res, ibge, id) => {
+  const c = await contexto(req, ibge, id), { sol, ver, quem } = c, b = req.body || {};
+  exigirAtuar(c, true);
+  const sit = String(b.situacao || ''); if (sit !== 'aprovado' && sit !== 'reprovado') throw erroHttp(400, 'o parecer é aprovado ou reprovado');
+  const t = texto(b.texto, 1000); if (sit === 'reprovado' && (!t || t.length < 5)) throw erroHttp(400, 'diga o que precisa ser corrigido (pelo menos 5 caracteres)');
+  const ini = S.etapaInicial(ver.modelo); if (!ini || !(await respostasDe(sol.id, ini)).length) throw erroHttp(400, 'o requerente ainda não respondeu o formulário');
+  await db.query(`INSERT INTO proc_solic_pareceres (solicitacao_id, etapa_id, situacao, texto, por_email) VALUES ($1, $2, $3, $4, $5)`, [sol.id, ini, sit, t, quem.email]);
+  await db.query(`UPDATE proc_solicitacoes SET atualizada_em = now() WHERE id = $1`, [sol.id]);
+  await evento(sol.id, 'parecer', { para_etapa: sol.etapa_id, texto: 'formulário do requerente ' + sit + (t ? ': ' + t : ''), por: quem.email });
+  res.json({ ok: true, situacao: sit });
 }));
 
 /* ── arquivo de um campo (PDF ou JPEG) ────────────────────────────────── */
@@ -325,11 +382,8 @@ const receber = (req, res, next) => upload.single('arquivo')(req, res, e => {
   if (!e) return next();
   res.status(e.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ erro: e.code === 'LIMIT_FILE_SIZE' ? 'arquivo maior que 10 MB' : 'envio inválido' });
 });
-router.post('/:ibge/solicitacao/:id/arquivo', exigirLogin, receber, rota(async (req, res, ibge, id) => {
-  const c = await contexto(req, ibge, id), { sol, ver, quem } = c;
-  if (sol.situacao === 'encerrada') throw erroHttp(409, 'a solicitação está encerrada');
-  const f = await formEtapa(ibge, ver, sol.etapa_id); if (!f) throw erroHttp(400, 'esta etapa não tem formulário');
-  if (!podeResponder(c, f)) throw erroHttp(403, 'você não pode preencher esta etapa');
+/** recebe o arquivo de um campo do formulário da etapa: PDF ou JPEG pelo conteúdo, até 10 MB, no bucket privado */
+async function receberArquivo(ibge, sol, etapaId, f, req, por) {
   const campo = String((req.body && req.body.campo) || ''), cp = f.campos.find(x => x.chave === campo && x.tipo === 'arquivo');
   if (!cp) throw erroHttp(400, 'campo de arquivo não encontrado no formulário da etapa');
   const arq = req.file; if (!arq || !arq.buffer || !arq.buffer.length) throw erroHttp(400, 'envie o arquivo');
@@ -338,9 +392,22 @@ router.post('/:ibge/solicitacao/:id/arquivo', exigirLogin, receber, rota(async (
   const nome = A.nomeLimpo(A.nomeDoEnvio(arq.originalname), tipo), caminho = A.caminhoNovo(ibge, 'processo', sol.id, tipo);
   await A.enviar(caminho, arq.buffer, tipo);
   const { rows } = await db.query(`INSERT INTO proc_solic_arquivos (solicitacao_id, cod_ibge, etapa_id, campo, nome, tipo, tamanho, caminho, enviado_por_email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-    [sol.id, ibge, sol.etapa_id, campo, nome, tipo, arq.buffer.length, caminho, quem.email]);
-  await evento(sol.id, 'arquivo', { para_etapa: sol.etapa_id, texto: 'arquivo ' + nome + ' no campo ' + cp.rotulo, por: quem.email });
-  res.status(201).json({ id: Number(rows[0].id), nome, tipo, tamanho: arq.buffer.length });
+    [sol.id, ibge, etapaId, campo, nome, tipo, arq.buffer.length, caminho, por]);
+  await evento(sol.id, 'arquivo', { para_etapa: sol.etapa_id, texto: 'arquivo ' + nome + ' no campo ' + cp.rotulo, por });
+  return { id: Number(rows[0].id), nome, tipo, tamanho: arq.buffer.length };
+}
+router.post('/:ibge/solicitacao/:id/arquivo', exigirLogin, receber, rota(async (req, res, ibge, id) => {
+  const c = await contexto(req, ibge, id), { sol, ver, quem } = c;
+  if (sol.situacao === 'encerrada') throw erroHttp(409, 'a solicitação está encerrada');
+  if (req.body && req.body.corrigir === '1') {   // arquivo da correção do formulário reprovado
+    if (!(quem.admin || minusc(sol.aberta_por_email) === quem.email)) throw erroHttp(403, 'só quem abriu a solicitação corrige o formulário dele');
+    if (!S.podeCorrigir(sol, S.ultimoParecer(await pareceresDe(sol.id)))) throw erroHttp(409, 'o formulário só pode ser corrigido quando o parecer está reprovado');
+    const ini = S.etapaInicial(ver.modelo), f = ini && await formEtapa(ibge, ver, ini); if (!f) throw erroHttp(400, 'o fluxo não tem formulário do requerente');
+    return res.status(201).json(await receberArquivo(ibge, sol, ini, f, req, quem.email));
+  }
+  const f = await formEtapa(ibge, ver, sol.etapa_id); if (!f) throw erroHttp(400, 'esta etapa não tem formulário');
+  if (!podeResponder(c, f)) throw erroHttp(403, 'você não pode preencher esta etapa');
+  res.status(201).json(await receberArquivo(ibge, sol, sol.etapa_id, f, req, quem.email));
 }));
 router.get('/:ibge/solicitacao/:id/arquivo/:aid/link', exigirLogin, rota(async (req, res, ibge, id) => {
   const aid = idDe(req.params.aid); if (!aid) throw erroHttp(400, 'identificador inválido');
@@ -439,6 +506,195 @@ router.post('/:ibge/solicitacoes/transferir', exigirAdmin, rota(async (req, res,
   const { rows } = await db.query(`UPDATE proc_solicitacoes SET analista_email = $3, atualizada_em = now() WHERE cod_ibge = $1 AND situacao = 'andamento' AND lower(analista_email) = $2 RETURNING id, etapa_id`, [ibge, de, para]);
   for (const r of rows) await evento(r.id, 'transferencia', { para_etapa: r.etapa_id, de_analista: de, para_analista: para, texto: 'transferência pelo administrador · motivo: ' + motivo, por: minusc(req.usuario.email) });
   res.json({ ok: true, transferidas: rows.length, ids: rows.map(r => Number(r.id)) });
+}));
+
+/* ── indicadores de gestão e relatório entre etapas (Planalto nº 105 e 106) ── */
+async function baseIndicadores(req, ibge) {
+  const quem = await quemE(req, ibge); if (!S.ehAnalista(quem)) throw erroHttp(403, 'indicadores restritos aos analistas, técnicos e administrador');
+  await vencidos(ibge);
+  const q = req.query, w = ['s.cod_ibge = $1'], a = [ibge], p = v => { a.push(v); return '$' + a.length; };
+  if (q.fluxo_id) { const f = idDe(q.fluxo_id); if (!f) throw erroHttp(400, 'fluxo inválido'); w.push('s.fluxo_id = ' + p(f)); }
+  if (q.categoria_id) { const c = idDe(q.categoria_id); if (!c) throw erroHttp(400, 'categoria inválida'); w.push(`s.categoria_id IN (SELECT id FROM proc_categorias WHERE cod_ibge = $1 AND (id = ${p(c)} OR pai_id = $${a.length}))`); }
+  const data = (v, nome) => { if (v == null || v === '') return null; if (!P.dataValida(v)) throw erroHttp(400, 'data inválida em ' + nome); return v; };
+  const d1 = data(q.criada_de, 'criação'), d2 = data(q.criada_ate, 'criação');
+  if (d1) w.push(`s.aberta_em >= (${p(d1)}::date)::timestamp AT TIME ZONE 'America/Sao_Paulo'`); if (d2) w.push(`s.aberta_em < ((${p(d2)}::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo')`);
+  const { rows } = await db.query(`SELECT s.id, s.fluxo_id, s.versao, s.situacao, s.resultado, s.etapa_id, s.categoria_id, c.nome AS categoria, s.aberta_em, s.encerrada_em, v.nome AS fluxo, v.modelo, v.propriedades
+                                     FROM proc_solicitacoes s JOIN proc_fluxo_versoes v ON v.fluxo_id = s.fluxo_id AND v.versao = s.versao LEFT JOIN proc_categorias c ON c.id = s.categoria_id
+                                    WHERE ${w.join(' AND ')} ORDER BY s.id LIMIT 5000`, a);
+  const ev = {}; if (rows.length) (await db.query(`SELECT solicitacao_id, tipo, para_etapa, em FROM proc_solic_eventos WHERE solicitacao_id = ANY($1::bigint[]) ORDER BY solicitacao_id, id`, [rows.map(r => r.id)])).rows
+    .forEach(e => { (ev[e.solicitacao_id] || (ev[e.solicitacao_id] = [])).push(e); });
+  return { quem, rows, ev };
+}
+const conta = (lista, chave) => { const m = new Map(); lista.forEach(x => { const k = chave(x); if (k == null) return; const o = m.get(k.id) || Object.assign({}, k, { n: 0 }); o.n++; m.set(k.id, o); }); return [...m.values()].sort((x, y) => y.n - x.n); };
+router.get('/:ibge/solicitacoes/indicadores', exigirLogin, rota(async (req, res, ibge) => {
+  const { quem, rows, ev } = await baseIndicadores(req, ibge), mes = d => (d ? new Date(d).toISOString().slice(0, 7) : null);
+  const out = { total: rows.length,
+    por_situacao: { rascunho: 0, andamento: 0, encerrada: 0 }, por_resultado: { deferido: 0, indeferido: 0 },
+    por_etapa: conta(rows.filter(r => r.situacao === 'andamento'), r => ({ id: r.fluxo_id + '/' + r.etapa_id, fluxo: r.fluxo, etapa: nomeNo(r, r.etapa_id), cor: ((r.propriedades || {})[r.etapa_id] || {}).cor || null })),
+    por_categoria: conta(rows, r => ({ id: String(r.categoria_id), categoria: r.categoria || 'sem categoria' })) };
+  rows.forEach(r => { out.por_situacao[r.situacao]++; if (r.resultado) out.por_resultado[r.resultado]++; });
+  const meses = new Map(); rows.forEach(r => { [['abertas', mes(r.aberta_em)], ['encerradas', mes(r.encerrada_em)]].forEach(([k, m]) => { if (!m) return; const o = meses.get(m) || { mes: m, abertas: 0, encerradas: 0 }; o[k]++; meses.set(m, o); }); });
+  out.por_mes = [...meses.values()].sort((x, y) => x.mes.localeCompare(y.mes)).slice(-12);
+  // tempo nas etapas (concluídas), em horas
+  const t = new Map();
+  rows.forEach(r => S.permanencias(ev[r.id]).forEach(x => { const k = r.fluxo_id + '/' + x.etapa, o = t.get(k) || { id: k, fluxo: r.fluxo, etapa: nomeNo(r, x.etapa), horas: [] }; o.horas.push(x.horas); t.set(k, o); }));
+  out.tempo_etapas = [...t.values()].map(o => Object.assign({ id: o.id, fluxo: o.fluxo, etapa: o.etapa }, S.estat(o.horas))).sort((x, y) => (y.media || 0) - (x.media || 0));
+  // respostas dos formulários: contagem das opções (Planalto nº 105)
+  const ids = rows.map(r => r.id);
+  out.formularios = ids.length ? (await db.query(`SELECT DISTINCT r.formulario_id AS id, f.nome FROM proc_solic_respostas r JOIN proc_formularios f ON f.id = r.formulario_id WHERE r.solicitacao_id = ANY($1::bigint[]) ORDER BY f.nome`, [ids])).rows.map(f => ({ id: Number(f.id), nome: f.nome })) : [];
+  out.respostas = null;
+  if (req.query.formulario_id) {
+    const fid = idDe(req.query.formulario_id); if (!fid) throw erroHttp(400, 'formulário inválido');
+    const f = await proc.formularioDe(ibge, fid);
+    if (!S.podeVerRespostas(f.permissoes || {}, quem)) throw erroHttp(403, 'as respostas deste formulário não estão liberadas para o seu perfil');
+    const vs = ids.length ? (await db.query(`SELECT valores FROM proc_solic_respostas WHERE formulario_id = $1 AND solicitacao_id = ANY($2::bigint[])`, [fid, ids])).rows.map(r => r.valores) : [];
+    out.respostas = { formulario: f.nome, solicitacoes: vs.length, campos: S.contarOpcoes(f.campos, vs) };
+  }
+  // fluxos ativos e as fases deles, para o relatório entre etapas
+  out.fluxos = (await db.query(`SELECT f.id, v.nome, v.modelo, v.propriedades FROM proc_fluxos f JOIN proc_fluxo_versoes v ON v.fluxo_id = f.id AND v.versao = f.versao_ativa WHERE f.cod_ibge = $1 AND f.excluido_em IS NULL ORDER BY lower(v.nome)`, [ibge])).rows
+    .map(f => ({ id: Number(f.id), nome: f.nome, fases: S.fases(f.modelo, f.propriedades).map(x => ({ id: x.id, nome: x.nome || x.id })) }));
+  res.set('Cache-Control', 'no-store').json(out);
+}));
+router.get('/:ibge/solicitacoes/relatorio-etapas', exigirLogin, rota(async (req, res, ibge) => {
+  if (!idDe(req.query.fluxo_id)) throw erroHttp(400, 'escolha o fluxo');
+  const de = String(req.query.de || ''), ate = String(req.query.ate || ''); if (!de || !ate || de === ate) throw erroHttp(400, 'escolha duas etapas diferentes');
+  const { quem, rows, ev } = await baseIndicadores(req, ibge);
+  const itens = rows.map(r => ({ r, x: S.entreEtapas(ev[r.id], de, ate) })).filter(o => o.x)
+    .map(({ r, x }) => ({ codigo: S.codigo(r.aberta_em, r.id), situacao: r.situacao, etapa_atual: nomeNo(r, r.etapa_id), entrou_em: x.de, chegou_em: x.ate, horas: x.horas }));
+  const v0 = rows[0], nome = id => (v0 ? nomeNo(v0, id) : id);
+  const out = { fluxo: v0 ? v0.fluxo : null, de: { id: de, nome: nome(de) }, ate: { id: ate, nome: nome(ate) }, passaram: itens.length, chegaram: itens.filter(i => i.horas != null).length,
+                sintetico: S.estat(itens.map(i => i.horas).filter(h => h != null)), itens };
+  if (req.query.formato !== 'xlsx') return res.set('Cache-Control', 'no-store').json(out);
+  const quando = d => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : ''), h = x => (x == null ? null : { v: x, tipo: 'num2' });
+  const cab = 'Tempo entre etapas — ' + (out.fluxo || '') + ': de "' + out.de.nome + '" até "' + out.ate.nome + '"', gerado = 'Gerado em ' + quando(new Date()) + ' por ' + quem.email + ' · tempos em horas';
+  const buf = X.planilha({ autor: 'SGA — Cidades Acolhedoras', folhas: [
+    { nome: 'Sintético', antes: [cab, gerado], colunas: [{ titulo: 'Item', largura: 40 }, { titulo: 'Valor', largura: 16 }],
+      linhas: [['Solicitações que passaram pela etapa inicial', { v: out.passaram, tipo: 'int' }], ['Chegaram à etapa final', { v: out.chegaram, tipo: 'int' }], ['Média (h)', h(out.sintetico.media)],
+               ['Mediana (h)', h(out.sintetico.mediana)], ['Mínimo (h)', h(out.sintetico.min)], ['Máximo (h)', h(out.sintetico.max)]] },
+    { nome: 'Analítico', antes: [cab, gerado], colunas: [{ titulo: 'Código', largura: 13 }, { titulo: 'Situação', largura: 14 }, { titulo: 'Etapa atual', largura: 22 }, { titulo: 'Entrou na etapa inicial', largura: 20 },
+                                                         { titulo: 'Chegou à etapa final', largura: 20 }, { titulo: 'Horas', tipo: 'num2', largura: 10 }],
+      linhas: out.itens.map(i => [i.codigo, SIT[i.situacao], i.etapa_atual, quando(i.entrou_em), quando(i.chegou_em), h(i.horas)]) }] });
+  res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="tempo_entre_etapas_' + ibge + '_' + new Date().toISOString().slice(0, 10) + '.xlsx"',
+            'Cache-Control': 'no-store', 'Access-Control-Expose-Headers': 'Content-Disposition' }).send(buf);
+}));
+
+/* ── portal do cidadão (aplicativo, sem login): código da solicitação + chave de acesso (Planalto nº 107 a 111) ── */
+const POR_APP = 'requerente (aplicativo)';
+const limites = new Map();
+/** limite simples por endereço: n ações por hora */
+function limite(req, tipo, n) {
+  // atrás do proxy do Render, req.ip é o do proxy: vale o primeiro endereço de X-Forwarded-For
+  const ip = String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
+  const k = tipo + '|' + ip, agora = Date.now(), l = (limites.get(k) || []).filter(t => agora - t < 3600e3);
+  if (l.length >= n) throw erroHttp(429, 'muitas tentativas: aguarde e tente de novo mais tarde');
+  l.push(agora); limites.set(k, l);
+  if (limites.size > 5000) limites.clear();
+}
+/** fluxo ativo aberto ao cidadão, com o formulário da primeira etapa liberado para ele */
+async function fluxoCidadao(ibge, fid) {
+  const f = await db.query(`SELECT f.id, f.versao_ativa FROM proc_fluxos f WHERE f.cod_ibge = $1 AND f.id = $2 AND f.excluido_em IS NULL AND f.versao_ativa IS NOT NULL`, [ibge, fid]);
+  if (!f.rows[0]) throw erroHttp(404, 'serviço não encontrado');
+  const ver = await versaoDe(fid, f.rows[0].versao_ativa);
+  if (!S.podeAbrir(ver.perfis, { cidadao: true })) throw erroHttp(404, 'serviço não encontrado');
+  const ini = S.etapaInicial(ver.modelo); if (!ini) throw erroHttp(422, 'serviço indisponível no momento');
+  const form = await formEtapa(ibge, ver, ini);
+  if (form && !S.podePreencher(form.permissoes, { cidadao: true })) throw erroHttp(404, 'serviço não encontrado');
+  return { ver, ini, form };
+}
+const naoAchou = () => erroHttp(404, 'solicitação não encontrada ou chave de acesso incorreta');
+/** a solicitação do código, se a chave (cabeçalho X-Chave-Acesso) confere */
+async function acessoPublico(req, ibge) {
+  const id = S.idDoCodigo(req.params.codigo), chave = req.get('X-Chave-Acesso');
+  if (!id || !chave) throw naoAchou();
+  const a = await db.query(`SELECT a.chave_hash FROM proc_solic_acessos a JOIN proc_solicitacoes s ON s.id = a.solicitacao_id WHERE a.solicitacao_id = $1 AND s.cod_ibge = $2`, [id, ibge]);
+  if (!a.rows[0] || !S.chaveConfere(chave, a.rows[0].chave_hash)) { limite(req, 'chave', 30); throw naoAchou(); }
+  const sol = await solDe(ibge, id), ver = await versaoDe(sol.fluxo_id, sol.versao);
+  if (S.codigo(sol.aberta_em, sol.id) !== String(req.params.codigo).trim() && !/^\d+$/.test(String(req.params.codigo).trim())) throw naoAchou();
+  return { sol, ver };
+}
+const rotaPub = fn => async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try { res.set('Cache-Control', 'no-store'); await fn(req, res, ibge); } catch (e) { falha(res, e); }
+};
+router.get('/:ibge/publico/fluxo/:fid', rotaPub(async (req, res, ibge) => {
+  const fid = idDe(req.params.fid); if (!fid) throw erroHttp(400, 'identificador inválido');
+  const { ver, ini, form } = await fluxoCidadao(ibge, fid);
+  const cat = ver.categoria_id != null ? ((await db.query(`SELECT nome, cor FROM proc_categorias WHERE id = $1 AND excluido_em IS NULL`, [ver.categoria_id])).rows[0] || null) : null;
+  res.json({ id: fid, nome: ver.nome, versao: ver.versao, categoria: cat, etapa_inicial: nomeNo(ver, ini),
+             formulario: form ? { nome: form.nome, campos: form.campos, obrigatorios: form.obrigatorios } : null });
+}));
+router.post('/:ibge/publico/solicitacoes', rotaPub(async (req, res, ibge) => {
+  const b = req.body || {}, fid = idDe(b.fluxo_id); if (!fid) throw erroHttp(400, 'escolha o serviço');
+  if (b.consentimento !== true) throw erroHttp(400, 'é preciso autorizar o uso dos dados para o atendimento (LGPD)');
+  const { ver, ini } = await fluxoCidadao(ibge, fid), r = S.conferirRequerente(b.requerente);
+  if (!r.telefone && !r.email) throw erroHttp(400, 'informe um telefone ou e-mail para contato');
+  limite(req, 'abrir', 20);
+  const chave = S.novaChave();
+  const { rows } = await db.query(`INSERT INTO proc_solicitacoes (cod_ibge, fluxo_id, versao, categoria_id, situacao, etapa_id, etapa_desde, requerente_nome, requerente_cpf, requerente_telefone, requerente_email, observacoes)
+                                   VALUES ($1, $2, $3, $4, 'rascunho', $5, now(), $6, $7, $8, $9, $10) RETURNING id, aberta_em`,
+    [ibge, fid, ver.versao, ver.categoria_id, ini, r.nome, r.cpf, r.telefone, r.email, texto(b.observacoes, 2000)]);
+  const sid = Number(rows[0].id);
+  await db.query(`INSERT INTO proc_solic_acessos (solicitacao_id, chave_hash, consentimento_em) VALUES ($1, $2, now())`, [sid, S.resumoChave(chave)]);
+  await evento(sid, 'abertura', { para_etapa: ini, texto: 'rascunho aberto pelo aplicativo no serviço ' + ver.nome, por: POR_APP });
+  res.status(201).json({ codigo: S.codigo(rows[0].aberta_em, sid), chave });
+}));
+/** o que o requerente vê: etapa, situação, histórico sem dados de outras pessoas, o formulário dele, o parecer e o imóvel */
+router.get('/:ibge/publico/solicitacao/:codigo', rotaPub(async (req, res, ibge) => {
+  await vencidos(ibge);
+  const { sol, ver } = await acessoPublico(req, ibge), ini = S.etapaInicial(ver.modelo), form = ini ? await formEtapa(ibge, ver, ini) : null;
+  const r = ini ? (await respostasDe(sol.id, ini))[0] : null, valores = r ? r.valores : {}, pareceres = await pareceresDe(sol.id), ultimo = S.ultimoParecer(pareceres);
+  const lotes = form ? form.campos.filter(c => c.tipo === 'imovel' && valores[c.chave]).map(c => Number(valores[c.chave].lote_id)) : [];
+  const ev = (await db.query(`SELECT tipo, para_etapa, em FROM proc_solic_eventos WHERE solicitacao_id = $1 AND tipo IN ('abertura', 'envio', 'tramitacao', 'temporizador', 'fase_manual', 'encerramento', 'parecer', 'correcao') ORDER BY id`, [sol.id])).rows;
+  const cat = sol.categoria_id != null ? ((await db.query(`SELECT nome FROM proc_categorias WHERE id = $1`, [sol.categoria_id])).rows[0] || {}).nome : null;
+  const editavel = sol.situacao === 'rascunho' ? 'rascunho' : S.podeCorrigir(sol, ultimo) ? 'correcao' : null;
+  const arquivos = (await db.query(`SELECT id, campo, nome, tipo, tamanho FROM proc_solic_arquivos WHERE solicitacao_id = $1 AND etapa_id = $2 ORDER BY id`, [sol.id, ini])).rows.map(a => Object.assign(a, { id: Number(a.id) }));
+  res.json({ codigo: S.codigo(sol.aberta_em, sol.id), servico: ver.nome, categoria: cat, situacao: sol.situacao, resultado: sol.resultado,
+             etapa: { nome: nomeNo(ver, sol.etapa_id), cor: ((ver.propriedades || {})[sol.etapa_id] || {}).cor || null, desde: sol.etapa_desde },
+             aberta_em: sol.aberta_em, enviada_em: sol.enviada_em, encerrada_em: sol.encerrada_em, requerente: { nome: sol.requerente_nome },
+             historico: ev.map(e => ({ tipo: e.tipo, etapa: e.para_etapa ? nomeNo(ver, e.para_etapa) : null, em: e.em })),
+             parecer: ultimo ? { situacao: ultimo.situacao, texto: ultimo.situacao === 'reprovado' ? ultimo.texto : null, em: ultimo.em } : null,
+             formulario: form ? { nome: form.nome, campos: form.campos, obrigatorios: form.obrigatorios, valores, editavel } : null,
+             imoveis: await imoveisDe(req, ibge, lotes, false), arquivos });
+}));
+async function podeMexerPublico(req, ibge) {
+  const { sol, ver } = await acessoPublico(req, ibge), ini = S.etapaInicial(ver.modelo), f = ini ? await formEtapa(ibge, ver, ini) : null;
+  if (!f) throw erroHttp(400, 'este serviço não tem formulário');
+  const modo = sol.situacao === 'rascunho' ? 'rascunho' : S.podeCorrigir(sol, S.ultimoParecer(await pareceresDe(sol.id))) ? 'correcao' : null;
+  if (!modo) throw erroHttp(409, sol.situacao === 'encerrada' ? 'a solicitação está encerrada' : 'a solicitação já foi enviada: só o formulário reprovado pode ser corrigido');
+  return { sol, ver, ini, f, modo };
+}
+router.put('/:ibge/publico/solicitacao/:codigo/respostas', rotaPub(async (req, res, ibge) => {
+  const { sol, ver, ini, f, modo } = await podeMexerPublico(req, ibge), b = req.body || {};
+  if (modo === 'correcao') await corrigir(ibge, sol, ver, b.valores, POR_APP);
+  else await gravarRespostas(ibge, sol, ini, f, b.valores, false, POR_APP);
+  res.json({ ok: true, erros: {}, modo });
+}));
+router.post('/:ibge/publico/solicitacao/:codigo/arquivo', receber, rotaPub(async (req, res, ibge) => {
+  const { sol, ini, f } = await podeMexerPublico(req, ibge);
+  res.status(201).json(await receberArquivo(ibge, sol, ini, f, req, POR_APP));
+}));
+router.post('/:ibge/publico/solicitacao/:codigo/enviar', rotaPub(async (req, res, ibge) => {
+  const { sol, ver } = await acessoPublico(req, ibge);
+  if (sol.situacao !== 'rascunho') throw erroHttp(409, 'a solicitação já foi enviada');
+  await exigirFormularioCompleto(ibge, sol, ver);
+  const e = S.entrar(ver.modelo, ver.propriedades, sol.etapa_id, new Date());
+  await aplicar(sol.id, e, sol.etapa_id, `AND situacao = 'rascunho'`);
+  await evento(sol.id, 'envio', { para_etapa: e.etapa_id, texto: 'enviada pelo aplicativo: está na etapa ' + nomeNo(ver, e.etapa_id), por: POR_APP });
+  res.json({ ok: true, situacao: e.situacao, etapa: nomeNo(ver, e.etapa_id) });
+}));
+/** lote para o campo de imóvel do aplicativo: só número no cadastro, identificação e inscrição (sem proprietário) */
+router.get('/:ibge/publico/lote-no-ponto', rotaPub(async (req, res, ibge) => {
+  const lon = Number(req.query.lon), lat = Number(req.query.lat); if (!Number.isFinite(lon) || !Number.isFinite(lat)) throw erroHttp(400, 'ponto inválido');
+  const { rows } = await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND geom OPERATOR(extensions.&&) extensions.ST_SetSRID(extensions.ST_MakePoint($2, $3), 4674)
+                                     AND extensions.ST_Contains(geom, extensions.ST_SetSRID(extensions.ST_MakePoint($2, $3), 4674)) LIMIT 1`, [ibge, lon, lat]);
+  if (!rows[0]) throw erroHttp(404, 'nenhum lote neste ponto');
+  res.json({ id: Number(rows[0].id), cadastro: Number(rows[0].id), identificacao: rows[0].cod_lote, inscricao: rows[0].inscricao });
+}));
+router.get('/:ibge/publico/lotes', rotaPub(async (req, res, ibge) => {
+  const q = String(req.query.q || '').replace(/[^0-9A-Za-z.\-\/]/g, '').trim(); if (q.length < 6) throw erroHttp(400, 'digite pelo menos 6 caracteres da inscrição ou do código do lote');
+  limite(req, 'lotes', 120);
+  const { rows } = await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND (inscricao LIKE $2 OR cod_lote LIKE $2) ORDER BY inscricao, id LIMIT 8`, [ibge, q.replace(/[%_]/g, '') + '%']);
+  res.json({ lotes: rows.map(l => ({ id: Number(l.id), cadastro: Number(l.id), identificacao: l.cod_lote, inscricao: l.inscricao })) });
 }));
 
 module.exports = router;

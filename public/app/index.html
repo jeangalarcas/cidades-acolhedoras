@@ -74,6 +74,8 @@ h2{font-size:17px;margin-bottom:8px}
   </div>
   <button class="btn btn-p" onclick="irNovo()">📸 Novo relato</button>
   <button class="btn btn-s" onclick="mostrar('t-consulta')">🔎 Acompanhar protocolo</button>
+  <button class="btn btn-s" id="btn-svc" onclick="svcInicio()">📝 Solicitar serviço da prefeitura</button>
+  <button class="btn btn-s" id="btn-svc-minhas" onclick="svcMinhas()">📂 Minhas solicitações</button>
   <div class="card" id="card-avisos" style="display:none;margin-top:12px">
     <h2>🔔 Avisos oficiais no celular</h2>
     <div style="font-size:12px;color:var(--sub);margin-bottom:8px">Receba os avisos do <b>INMET</b> e das
@@ -152,8 +154,49 @@ h2{font-size:17px;margin-bottom:8px}
   <div class="card" id="q-res" style="display:none"></div>
 </div>
 
+<!-- SERVIÇOS DA PREFEITURA (processo digital): município e categorias -->
+<div class="tela" id="t-svc">
+  <div class="card">
+    <h2>Solicitar serviço</h2>
+    <label>Município</label><select id="s-mun" onchange="svcCategorias()"></select>
+  </div>
+  <h2>Escolha a categoria</h2>
+  <div class="grid-tipos" id="s-cats"></div>
+</div>
+<div class="tela" id="t-svc-fluxos">
+  <h2 id="s-cat-tit"></h2>
+  <div id="s-fluxos" style="display:grid;gap:10px"></div>
+</div>
+<div class="tela" id="t-svc-abrir">
+  <h2 id="s-fl-tit"></h2>
+  <div class="card">
+    <div class="aviso">Usaremos o nome, o telefone e o e-mail informados no início, com a sua autorização (LGPD), só para o atendimento deste pedido.</div>
+    <label>CPF (opcional)</label><input id="s-cpf" inputmode="numeric" maxlength="14" placeholder="000.000.000-00">
+    <label>Observações</label><textarea id="s-obs"></textarea>
+  </div>
+  <div class="erro" id="s-ab-erro"></div>
+  <button class="btn btn-p" id="s-abrir" onclick="svcAbrir()">Começar o pedido</button>
+</div>
+<!-- uma solicitação: situação, parecer, formulário (rascunho ou correção) e histórico -->
+<div class="tela" id="t-svc-sol">
+  <div id="s-det"></div>
+  <div class="erro" id="s-sol-erro"></div>
+</div>
+<div class="tela" id="t-svc-minhas">
+  <h2>Minhas solicitações</h2>
+  <div id="s-lista"></div>
+  <div class="card">
+    <h2 style="font-size:14px">Abrir com o código e a chave</h2>
+    <label>Município</label><select id="s-q-mun"></select>
+    <label>Código</label><input id="s-q-cod" placeholder="2026-000123">
+    <label>Chave de acesso</label><input id="s-q-chave" style="text-transform:uppercase" autocomplete="off">
+    <button class="btn btn-p" onclick="svcConsultar()">Abrir</button>
+    <div class="erro" id="s-q-erro"></div>
+  </div>
+</div>
+
 <script>
-const API = 'https://sga-api-1705.onrender.com';
+const API = window.SGA_API || 'https://sga-api-1705.onrender.com';   // SGA_API: só para testes locais
 const ROTULO_STATUS = { recebido:['Recebido','#5c6f66'], em_analise:['Em análise','#E8842C'],
   em_atendimento:['Em atendimento','#2A5A8C'], resolvido:['Resolvido','#4BAF82'],
   improcedente:['Improcedente','#8E8E8E'] };
@@ -464,6 +507,174 @@ async function desativarAvisos(){
   }catch(e){ avMsg('Não foi possível desativar: ' + e.message, '#b3261e'); }
 }
 window.avisosMun = avisosMun; window.avEstado = avEstado;
+
+
+/* ── Serviços da prefeitura (processo digital, F155 e F158): categorias com cor e ícone, pedido com código e chave de
+   acesso, formulário (rascunho e correção do reprovado), envio e acompanhamento. A chave fica só neste aparelho. ── */
+let SVC = { ibge: null, cats: [], fluxos: [], fluxo: null, sol: null, det: null, st: {} };
+const svcE = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function svcApi(caminho, op) {
+  op = op || {}; const h = {};
+  if (op.json !== undefined) h['Content-Type'] = 'application/json';
+  if (op.chave !== false && SVC.sol && SVC.sol.chave) h['X-Chave-Acesso'] = SVC.sol.chave;
+  const r = await fetch(API + '/api/processo/' + (op.ibge || SVC.ibge) + caminho, { method: op.method || 'GET', headers: h, body: op.json !== undefined ? JSON.stringify(op.json) : op.body });
+  let j = {}; try { j = await r.json(); } catch (_) {}
+  if (!r.ok) throw Object.assign(new Error(j.erro || ('erro ' + r.status)), { dados: j, status: r.status });
+  return j;
+}
+function svcMinhasLista() { try { return JSON.parse(localStorage.getItem('sga_solicitacoes') || '[]'); } catch (_) { return []; } }
+function svcGuardar(x) { const l = svcMinhasLista().filter(y => !(String(y.ibge) === String(x.ibge) && y.codigo === x.codigo)); l.unshift(x); localStorage.setItem('sga_solicitacoes', JSON.stringify(l.slice(0, 30))); }
+function svcErro(id, m) { const e = document.getElementById(id); if (!e) return; e.textContent = m || ''; e.style.display = m ? 'block' : 'none'; }
+function svcMunOpcoes(sel, atual) {
+  const az = [...MUNICIPIOS].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  sel.innerHTML = '<option value="">Selecione o município…</option>' + az.map(m => '<option value="' + m.cod_ibge + '"' + (String(atual) === String(m.cod_ibge) ? ' selected' : '') + '>' + svcE(m.nome) + '</option>').join('');
+}
+function svcMascara(i) { i.oninput = () => { const d = i.value.replace(/\D/g, ''); i.value = i.dataset.mask === 'cpf' ? d.slice(0, 11).replace(/^(\d{3})(\d)/, '$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1-$2')
+  : d.slice(0, 11).replace(/^(\d{2})(\d)/, '($1) $2').replace(/(\d)(\d{4})$/, '$1-$2'); }; }
+function svcInicio() {
+  if (!document.getElementById('c-nome').value.trim() || (!document.getElementById('c-tel').value.trim() && !document.getElementById('c-email').value.trim())) return alert('Preencha o nome e o telefone (ou o e-mail).');
+  if (!document.getElementById('c-lgpd').checked) return alert('É necessário autorizar o uso dos dados (LGPD).');
+  svcMunOpcoes(document.getElementById('s-mun'), localStorage.getItem('sga_svc_mun') || '');
+  mostrar('t-svc'); svcCategorias();
+}
+function svcIcone(c, px) { return c && c.tem_icone ? '<img src="' + API + '/api/processo/' + SVC.ibge + '/categoria/' + c.id + '/icone" alt="" style="width:' + px + 'px;height:' + px + 'px;object-fit:contain;display:block;margin:0 auto 6px">' : '<span>📄</span>'; }
+async function svcCategorias() {
+  SVC.ibge = document.getElementById('s-mun').value; const box = document.getElementById('s-cats');
+  if (!SVC.ibge) { box.innerHTML = ''; return; }
+  localStorage.setItem('sga_svc_mun', SVC.ibge); box.textContent = 'Carregando…';
+  try {
+    const d = await svcApi('/publico/categorias', { chave: false }); SVC.cats = d.categorias; SVC.fluxos = d.fluxos;
+    const sub = id => d.categorias.filter(s => s.pai_id === id).map(s => s.id);
+    const tem = id => d.fluxos.some(f => f.categoria_id === id || sub(id).includes(f.categoria_id));
+    let h = d.categorias.filter(c => !c.pai_id && tem(c.id)).map(c => '<div class="tipo" data-scat="' + c.id + '" style="border-color:' + svcE(c.cor || '#d7e2dc') + ';border-width:2px" onclick="svcCategoria(' + c.id + ')">' + svcIcone(c, 36) + svcE(c.nome) + '</div>').join('');
+    if (d.fluxos.some(f => f.categoria_id == null)) h += '<div class="tipo" data-scat="0" onclick="svcCategoria(0)"><span>📄</span>Outros serviços</div>';
+    box.innerHTML = h || '<div class="aviso">Nenhum serviço disponível pelo aplicativo neste município.</div>';
+  } catch (e) { box.textContent = e.status === 503 ? 'Os serviços ainda não estão disponíveis neste município.' : 'Sem conexão — tente novamente.'; }
+}
+function svcCategoria(id) {
+  const ids = id ? [id].concat(SVC.cats.filter(c => c.pai_id === id).map(c => c.id)) : [null], cat = SVC.cats.find(c => c.id === id);
+  document.getElementById('s-cat-tit').textContent = cat ? cat.nome : 'Outros serviços';
+  document.getElementById('s-fluxos').innerHTML = SVC.fluxos.filter(f => ids.includes(f.categoria_id)).map(f => {
+    const c = SVC.cats.find(x => x.id === f.categoria_id);
+    return '<div class="tipo" data-sfluxo="' + f.id + '" style="text-align:left;border-left:6px solid ' + svcE((c && c.cor) || '#d7e2dc') + '" onclick="svcFluxo(' + f.id + ')">' + svcE(f.nome) + (c && c.pai_id ? '<div class="aviso" style="margin-top:4px">' + svcE(c.nome) + '</div>' : '') + '</div>';
+  }).join('');
+  mostrar('t-svc-fluxos');
+}
+async function svcFluxo(id) {
+  try { SVC.fluxo = await svcApi('/publico/fluxo/' + id, { chave: false }); } catch (e) { return alert(e.message); }
+  document.getElementById('s-fl-tit').textContent = SVC.fluxo.nome; svcErro('s-ab-erro'); mostrar('t-svc-abrir');
+}
+async function svcAbrir() {
+  const v = id => document.getElementById(id).value;
+  try {
+    const r = await svcApi('/publico/solicitacoes', { method: 'POST', chave: false, json: { fluxo_id: SVC.fluxo.id, consentimento: true, observacoes: v('s-obs'),
+      requerente: { nome: v('c-nome'), telefone: v('c-tel'), email: v('c-email'), cpf: v('s-cpf') } } });
+    const x = { ibge: SVC.ibge, codigo: r.codigo, chave: r.chave, servico: SVC.fluxo.nome }; svcGuardar(x);
+    await svcAbrirSol(x, true);
+  } catch (e) { svcErro('s-ab-erro', e.message); }
+}
+const SVC_SIT = { rascunho: ['Rascunho (não enviado)', '#5c6f66'], andamento: ['Em andamento', '#2A5A8C'], encerrada: ['Encerrada', '#4BAF82'] };
+const SVC_EV = { abertura: 'Pedido aberto', envio: 'Pedido enviado', tramitacao: 'Mudou de etapa', temporizador: 'Mudou de etapa (prazo)', fase_manual: 'Mudou de etapa', encerramento: 'Encerrado', parecer: 'Parecer do analista', correcao: 'Correção enviada' };
+function svcImovel(l, id) { return 'Cadastro principal nº ' + svcE(id) + ' · identificação do lote ' + svcE((l && l.identificacao) || '—') + ' · inscrição imobiliária ' + svcE((l && l.inscricao) || '—'); }
+async function svcAbrirSol(x, novo) {
+  SVC.sol = x; SVC.ibge = x.ibge; svcErro('s-sol-erro');
+  let d; try { d = await svcApi('/publico/solicitacao/' + encodeURIComponent(x.codigo)); } catch (e) { svcErro('s-q-erro', e.message); throw e; }
+  SVC.det = d; SVC.st = {};
+  const sit = SVC_SIT[d.situacao] || [d.situacao, '#5c6f66'], f = d.formulario, ed = f && f.editavel;
+  let h = '';
+  if (novo) h += '<div class="card" id="s-chave"><h2>Guarde estes dados</h2><div class="aviso">Com o código e a chave você acompanha e completa o pedido. A chave não é mostrada de novo.</div>' +
+    '<label>Código</label><div class="proto" id="s-cod-novo">' + svcE(d.codigo) + '</div><label>Chave de acesso</label><div class="proto" id="s-chave-nova">' + svcE(x.chave) + '</div></div>';
+  h += '<div class="card"><h2>' + svcE(d.servico) + '</h2><div class="aviso">' + svcE(d.codigo) + (d.categoria ? ' · ' + svcE(d.categoria) : '') + '</div>' +
+    '<div style="margin-top:8px"><span class="status-pill" id="s-sit" style="background:' + sit[1] + '">' + sit[0] + (d.resultado ? ' — ' + svcE(d.resultado) : '') + '</span></div>' +
+    (d.situacao !== 'rascunho' ? '<div style="margin-top:8px" id="s-etapa">Etapa: <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:' + svcE(d.etapa.cor || '#ccc') + '"></span> <b>' + svcE(d.etapa.nome) + '</b></div>' : '') + '</div>';
+  if (d.parecer && d.parecer.situacao === 'reprovado') h += '<div class="card" id="s-parecer" style="border-color:var(--red)"><b>O analista pediu correção:</b><div>' + svcE(d.parecer.texto) + '</div></div>';
+  else if (d.parecer) h += '<div class="card" id="s-parecer"><b>Parecer:</b> ' + svcE(d.parecer.situacao === 'aprovado' ? 'formulário aprovado' : 'correção recebida, aguardando o analista') + '</div>';
+  if (f) {
+    h += '<div class="card" id="s-form"><h2 style="font-size:15px">' + svcE(f.nome) + (ed === 'correcao' ? ' — correção' : '') + '</h2><div id="s-campos"></div></div>';
+    if (ed === 'rascunho') h += '<button class="btn btn-s" id="s-salvar" onclick="svcSalvar(false)">💾 Salvar rascunho</button><button class="btn btn-p" id="s-enviar" onclick="svcSalvar(true)">✅ Enviar pedido</button>';
+    else if (ed === 'correcao') h += '<button class="btn btn-p" id="s-corrigir" onclick="svcSalvar(true)">✅ Enviar correção</button>';
+  }
+  h += '<div class="card"><h2 style="font-size:14px">Andamento</h2><div id="s-hist">' + d.historico.map(e => '<div class="hist">' + new Date(e.em).toLocaleString('pt-BR') + ' — ' + svcE(SVC_EV[e.tipo] || e.tipo) + (e.etapa && e.tipo !== 'parecer' && e.tipo !== 'correcao' ? ': ' + svcE(e.etapa) : '') + '</div>').join('') + '</div></div>';
+  document.getElementById('s-det').innerHTML = h;
+  if (f) svcCampos(document.getElementById('s-campos'), f, !!ed, d);
+  if (!document.getElementById('t-svc-sol').classList.contains('on')) mostrar('t-svc-sol'); else window.scrollTo(0, 0);
+}
+function svcCampos(box, f, pode, d) {
+  const v = f.valores || {}, ro = pode ? '' : ' disabled', ob = k => (Object.prototype.hasOwnProperty.call(f.obrigatorios || {}, k) ? f.obrigatorios[k] : (f.campos.find(c => c.chave === k) || {}).obrigatorio);
+  let grupo = null;
+  box.innerHTML = f.campos.map(c => {
+    let h = ''; if (c.grupo && c.grupo.item !== grupo) { grupo = c.grupo.item; h += '<h2 style="font-size:14px;margin-top:12px">' + svcE(c.grupo.nome) + '</h2>'; } else if (!c.grupo) grupo = null;
+    const k = svcE(c.chave), x = v[c.chave]; let inp = '';
+    if (c.tipo === 'texto') inp = '<input data-r="' + k + '" value="' + svcE(x == null ? '' : x) + '"' + (c.mascara ? ' data-mask="' + c.mascara + '" inputmode="numeric" maxlength="' + (c.mascara === 'cpf' ? 14 : 15) + '"' : '') + ro + '>';
+    else if (c.tipo === 'unica') inp = '<select data-r="' + k + '"' + ro + '><option value="">Selecione…</option>' + c.opcoes.map(o => '<option' + (x === o ? ' selected' : '') + '>' + svcE(o) + '</option>').join('') + '</select>';
+    else if (c.tipo === 'multipla') inp = c.opcoes.map(o => '<label style="display:flex;gap:8px;font-weight:400;color:var(--txt)"><input type="checkbox" style="width:auto" data-r="' + k + '" value="' + svcE(o) + '"' + (Array.isArray(x) && x.includes(o) ? ' checked' : '') + ro + '> ' + svcE(o) + '</label>').join('');
+    else if (c.tipo === 'data') inp = '<input type="date" data-r="' + k + '" value="' + svcE(x || '') + '"' + ro + '>';
+    else if (c.tipo === 'arquivo') { SVC.st[c.chave] = x || null; inp = '<div data-rv="' + k + '">' + (x ? '📎 ' + svcE(x.nome) : '<span class="aviso">nenhum arquivo</span>') + '</div>' + (pode ? '<input type="file" data-rarq="' + k + '" accept=".pdf,.jpg,.jpeg,application/pdf,image/jpeg">' : ''); }
+    else if (c.tipo === 'mapa') { SVC.st[c.chave] = x || null; inp = '<div data-rv="' + k + '">' + (x ? '📍 ' + Number(x.lat).toFixed(6) + ', ' + Number(x.lon).toFixed(6) : '') + '</div>' + (pode ? '<button class="btn btn-s" data-rgps="' + k + '">📍 Usar minha localização</button>' : ''); }
+    else if (c.tipo === 'imovel') { SVC.st[c.chave] = x || null; const l = x ? (d.imoveis || {})[x.lote_id] : null;
+      inp = '<div data-rv="' + k + '">' + (x ? svcImovel(l, x.lote_id) : '') + '</div>' + (pode ? '<input data-rbusca="' + k + '" placeholder="Inscrição ou código do lote"><button class="btn btn-s" data-rbus="' + k + '">🔎 Pesquisar</button><button class="btn btn-s" data-rlgps="' + k + '">📍 Lote onde estou</button><div data-rres="' + k + '"></div>' : ''); }
+    return h + '<div data-q="' + k + '"><label>' + svcE(c.rotulo) + (ob(c.chave) ? ' *' : '') + '</label>' + inp + '<div class="aviso" style="color:var(--red)" data-rerr="' + k + '"></div></div>';
+  }).join('');
+  box.querySelectorAll('[data-mask]').forEach(svcMascara);
+  const sel = q => box.querySelector(q), rv = k => sel('[data-rv="' + CSS.escape(k) + '"]');
+  box.querySelectorAll('[data-rarq]').forEach(i => { i.onchange = async () => {
+    const k = i.dataset.rarq, a = i.files[0]; if (!a) return;
+    const fd = new FormData(); fd.append('campo', k); fd.append('arquivo', a, a.name);
+    try { const j = await svcApi('/publico/solicitacao/' + encodeURIComponent(SVC.sol.codigo) + '/arquivo', { method: 'POST', body: fd }); SVC.st[k] = { arquivo_id: j.id, nome: j.nome }; rv(k).innerHTML = '📎 <b>' + svcE(j.nome) + '</b> (enviado)'; }
+    catch (e) { svcErro('s-sol-erro', e.message); i.value = ''; }
+  }; });
+  const gps = ok => navigator.geolocation.getCurrentPosition(p => ok({ lat: +p.coords.latitude.toFixed(7), lon: +p.coords.longitude.toFixed(7) }), () => svcErro('s-sol-erro', 'Não foi possível obter a localização. Verifique a permissão do aparelho.'), { enableHighAccuracy: true, timeout: 12000 });
+  box.querySelectorAll('[data-rgps]').forEach(b => { b.onclick = () => gps(p => { SVC.st[b.dataset.rgps] = p; rv(b.dataset.rgps).textContent = '📍 ' + p.lat.toFixed(6) + ', ' + p.lon.toFixed(6); }); });
+  const lote = (k, l) => { SVC.st[k] = { lote_id: l.id }; rv(k).innerHTML = svcImovel(l, l.id); sel('[data-rres="' + CSS.escape(k) + '"]').innerHTML = ''; };
+  box.querySelectorAll('[data-rlgps]').forEach(b => { b.onclick = () => gps(async p => { try { lote(b.dataset.rlgps, await svcApi('/publico/lote-no-ponto?lon=' + p.lon + '&lat=' + p.lat, { chave: false })); } catch (e) { svcErro('s-sol-erro', e.message); } }); });
+  box.querySelectorAll('[data-rbus]').forEach(b => { b.onclick = async () => {
+    const k = b.dataset.rbus, t = sel('[data-rbusca="' + CSS.escape(k) + '"]').value.trim(), res = sel('[data-rres="' + CSS.escape(k) + '"]');
+    try { const j = await svcApi('/publico/lotes?q=' + encodeURIComponent(t), { chave: false });
+      res.innerHTML = j.lotes.length ? j.lotes.map(l => '<button class="btn btn-s" data-rlote="' + l.id + '">' + svcE(l.inscricao || l.identificacao || l.id) + '</button>').join('') : '<div class="aviso">nenhum lote encontrado</div>';
+      res.querySelectorAll('[data-rlote]').forEach(x => { x.onclick = () => lote(k, j.lotes.find(l => l.id === +x.dataset.rlote)); });
+    } catch (e) { svcErro('s-sol-erro', e.message); }
+  }; });
+}
+function svcColetar() {
+  const box = document.getElementById('s-campos'), f = SVC.det.formulario, out = {};
+  f.campos.forEach(c => {
+    const k = c.chave, ins = [...box.querySelectorAll('[data-r="' + CSS.escape(k) + '"]')];
+    if (c.tipo === 'multipla') out[k] = ins.filter(i => i.checked).map(i => i.value);
+    else if (c.tipo === 'arquivo') { if (SVC.st[k]) out[k] = { arquivo_id: SVC.st[k].arquivo_id }; }
+    else if (c.tipo === 'mapa' || c.tipo === 'imovel') { if (SVC.st[k]) out[k] = SVC.st[k]; }
+    else if (ins[0] && ins[0].value !== '') out[k] = ins[0].value;
+  });
+  return out;
+}
+async function svcSalvar(enviar) {
+  const cod = encodeURIComponent(SVC.sol.codigo), modo = SVC.det.formulario.editavel; svcErro('s-sol-erro');
+  document.querySelectorAll('#s-campos [data-rerr]').forEach(x => { x.textContent = ''; });
+  try {
+    await svcApi('/publico/solicitacao/' + cod + '/respostas', { method: 'PUT', json: { valores: svcColetar() } });
+    if (enviar && modo === 'rascunho') await svcApi('/publico/solicitacao/' + cod + '/enviar', { method: 'POST' });
+    await svcAbrirSol(SVC.sol, false);
+    svcErro('s-sol-erro'); const m = document.createElement('div'); m.className = 'card'; m.id = 's-ok'; m.style.borderColor = 'var(--claro)';
+    m.textContent = modo === 'correcao' ? 'Correção enviada. O analista vai conferir.' : enviar ? 'Pedido enviado! Acompanhe por aqui.' : 'Rascunho salvo neste pedido.';
+    document.getElementById('s-det').prepend(m);
+  } catch (e) {
+    const er = (e.dados && e.dados.erros) || {}; Object.keys(er).forEach(k => { const x = document.querySelector('#s-campos [data-rerr="' + CSS.escape(k) + '"]'); if (x) x.textContent = er[k]; });
+    svcErro('s-sol-erro', e.message);
+  }
+}
+function svcMinhas() {
+  const l = svcMinhasLista(), nome = ibge => (MUNICIPIOS.find(m => String(m.cod_ibge) === String(ibge)) || {}).nome || ibge;
+  document.getElementById('s-lista').innerHTML = l.length ? l.map((x, i) => '<div class="card" data-sminha="' + svcE(x.codigo) + '" style="cursor:pointer" onclick="svcAbrirMinha(' + i + ')"><b>' + svcE(x.servico || 'Solicitação') + '</b><div class="aviso">' + svcE(x.codigo) + ' · ' + svcE(nome(x.ibge)) + '</div></div>').join('')
+    : '<div class="aviso">Nenhuma solicitação guardada neste aparelho.</div>';
+  svcMunOpcoes(document.getElementById('s-q-mun'), localStorage.getItem('sga_svc_mun') || ''); svcErro('s-q-erro');
+  mostrar('t-svc-minhas');
+}
+function svcAbrirMinha(i) { const x = svcMinhasLista()[i]; if (x) svcAbrirSol(x, false).catch(() => {}); }
+async function svcConsultar() {
+  const x = { ibge: document.getElementById('s-q-mun').value, codigo: document.getElementById('s-q-cod').value.trim(), chave: document.getElementById('s-q-chave').value.trim().toUpperCase() };
+  if (!x.ibge || !x.codigo || !x.chave) return svcErro('s-q-erro', 'Informe o município, o código e a chave.');
+  try { await svcAbrirSol(x, false); svcGuardar(Object.assign(x, { servico: SVC.det.servico })); } catch (e) { /* a mensagem já aparece */ }
+}
+document.getElementById('s-cpf').setAttribute('data-mask', 'cpf'); svcMascara(document.getElementById('s-cpf'));
 
 if('serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js');
 avEstado();
