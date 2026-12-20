@@ -8,6 +8,8 @@
  *   POST   /:ibge/formula/conferir        confere a fórmula (sintaxe e nomes usados), sem gravar
  *   GET    /:ibge/config · PUT /:ibge/config   de onde vêm o IPTU atual, o uso e os dados das edificações; mês do CUB
  *   POST   /:ibge/iptu/simular            simulação de IPTU (usuário logado); NÃO grava nada nem lança imposto
+ *   GET    /:ibge/tipologias              · POST /:ibge/tipologias · PUT/DELETE /:ibge/tipologia/:id   tipologias de amostra e
+ *                                         os campos de cada uma (etapa 3; migração 2026-12-19_pgv_etapa3.sql)
  * Leitura com login; gravação só administrador; exclusão lógica com motivo. Tabelas: migração 2026-12-19_pgv_etapa2.sql.
  * Regras: server/formula.js, server/homogeneizacao.js e server/iptu.js.
  */
@@ -20,6 +22,7 @@ const bic = require('./bic');
 const F = require('../formula');
 const H = require('../homogeneizacao');
 const I = require('../iptu');
+const T = require('../tipologias');
 
 const MAX_LOTES = 30000;
 const erroHttp = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});
@@ -186,7 +189,7 @@ router.post('/:ibge/formula/conferir', exigirLogin, async (req, res) => {
 });
 
 /* exclusão lógica, com motivo, para as três tabelas */
-[['cub', 'pgv_cub', 'linha do CUB'], ['depreciacao', 'pgv_depreciacao', 'linha de depreciação'], ['homogeneizacao', 'pgv_homogeneizacoes', 'homogeneização']].forEach(([rota, tabela, nome]) => {
+[['cub', 'pgv_cub', 'linha do CUB'], ['depreciacao', 'pgv_depreciacao', 'linha de depreciação'], ['homogeneizacao', 'pgv_homogeneizacoes', 'homogeneização'], ['tipologia', 'pgv_tipologias', 'tipologia']].forEach(([rota, tabela, nome]) => {
   router.delete('/:ibge/' + rota + '/:id', exigirAdmin, async (req, res) => {
     const ibge = ibgeDe(req, res); if (ibge == null) return;
     const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: nome + ' inválida' });
@@ -197,6 +200,42 @@ router.post('/:ibge/formula/conferir', exigirLogin, async (req, res) => {
       res.json({ id, excluido: true });
     } catch (e) { falha(res, e); }
   });
+});
+
+/* ── tipologias de amostra (etapa 3) ──────────────────────────────────── */
+const COLS_TIP = `id, nome, campos, observacao, criado_por_email, criado_em, atualizado_por_email, atualizado_em`;
+const tipSaida = r => ({ id: Number(r.id), nome: r.nome, campos: r.campos || [], observacao: r.observacao, criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em });
+async function tipologiasDe(ibge) {
+  if (!(await cad._temTabela('pgv_tipologias'))) return [];
+  const { rows } = await db.query(`SELECT ${COLS_TIP} FROM pgv_tipologias WHERE cod_ibge = $1 AND excluido_em IS NULL ORDER BY nome, id`, [ibge]);
+  return rows.map(tipSaida);
+}
+/** características da amostra conferidas pela tipologia do tipo (sem tipologia, ficam como vieram). Usado por routes/pgv.js. */
+async function caracteristicasConferidas(ibge, tipo, car) { return T.conferirCaracteristicas(T.tipologiaDoTipo(await tipologiasDe(ibge), tipo), car); }
+router.get('/:ibge/tipologias', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try { const { rows } = await db.query(`SELECT ${COLS_TIP} FROM pgv_tipologias WHERE cod_ibge = $1 AND excluido_em IS NULL ORDER BY nome, id`, [ibge]); res.set('Cache-Control', 'no-store').json({ itens: rows.map(tipSaida) }); }
+  catch (e) { falha(res, e); }
+});
+router.post('/:ibge/tipologias', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try {
+    const o = T.conferirTipologia(req.body || {}), obs = texto((req.body || {}).observacao, 500);
+    const { rows } = await db.query(`INSERT INTO pgv_tipologias (cod_ibge, nome, campos, observacao, criado_por_email, atualizado_por_email) VALUES ($1, $2, $3::jsonb, $4, $5, $5) RETURNING ${COLS_TIP}`,
+      [ibge, o.nome, JSON.stringify(o.campos), obs, quem(req)]);
+    res.status(201).json(tipSaida(rows[0]));
+  } catch (e) { if (e && e.code === '23505') return res.status(409).json({ erro: 'já existe uma tipologia com este nome' }); falha(res, e); }
+});
+router.put('/:ibge/tipologia/:id', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'tipologia inválida' });
+  try {
+    const o = T.conferirTipologia(req.body || {}), obs = texto((req.body || {}).observacao, 500);
+    const { rows } = await db.query(`UPDATE pgv_tipologias SET nome = $3, campos = $4::jsonb, observacao = $5, atualizado_por_email = $6, atualizado_em = now() WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING ${COLS_TIP}`,
+      [ibge, id, o.nome, JSON.stringify(o.campos), obs, quem(req)]);
+    if (!rows[0]) return res.status(404).json({ erro: 'tipologia não encontrada' });
+    res.json(tipSaida(rows[0]));
+  } catch (e) { if (e && e.code === '23505') return res.status(409).json({ erro: 'já existe uma tipologia com este nome' }); falha(res, e); }
 });
 
 /** homogeneização para o cálculo: { id } (a salva), { id, formula } (a salva, com a fórmula trocada só neste cálculo)
@@ -366,3 +405,4 @@ router.post('/:ibge/iptu/simular', exigirLogin, async (req, res) => {
 
 module.exports = router;
 module.exports.homogeneizacaoDe = homogeneizacaoDe;
+module.exports.caracteristicasConferidas = caracteristicasConferidas;

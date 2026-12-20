@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/ana.test.js test/escala.test.js test/auth.test.js test/push.test.js test/resumo.test.js test/chuva.test.js test/painel.test.js test/leitura.test.js test/fotos.test.js test/openmeteo.test.js test/purga.test.js test/cadastro.test.js test/anexos.test.js test/bic.test.js test/numeracao.test.js test/numeracao_aplicar.test.js test/edificacoes.test.js test/viabilidade.test.js test/relevo.test.js test/camadasBase.test.js test/territorios.test.js test/importacao.test.js test/mesclagem.test.js test/secoes.test.js test/pgv.test.js test/pgv2.test.js"
+    "test": "node --test test/ana.test.js test/escala.test.js test/auth.test.js test/push.test.js test/resumo.test.js test/chuva.test.js test/painel.test.js test/leitura.test.js test/fotos.test.js test/openmeteo.test.js test/purga.test.js test/cadastro.test.js test/anexos.test.js test/bic.test.js test/numeracao.test.js test/numeracao_aplicar.test.js test/edificacoes.test.js test/viabilidade.test.js test/relevo.test.js test/camadasBase.test.js test/territorios.test.js test/importacao.test.js test/mesclagem.test.js test/secoes.test.js test/pgv.test.js test/pgv2.test.js test/pgv3.test.js"
   },
   "keywords": [],
   "author": "JM Engenharia e Consultoria Ambiental Ltda <contato@jm-engenharia.com>",

@@ -14,6 +14,10 @@
  *   POST   /api/pgv/:ibge/modelos                                   só admin · salva o cálculo (refeito no servidor)
  *   POST   /api/pgv/:ibge/modelo/:id/aplicado                       só admin · registra o grupo do histórico em que os
  *                                                                   valores foram gravados nas seções (pela mesclagem)
+ *   GET    /api/pgv/:ibge/observatorio?lon=&lat=&raio=               usuário logado → lote no ponto, zona, seção de frente
+ *                                                                   e amostras num raio (etapa 3); não grava nada
+ * Filtros das amostras (lista e cálculo): data da amostra, data de cadastro, tipo, situação, área, valor total, valor do m²
+ * e características (igual ou faixa de números). Amostra de um tipo com tipologia tem os campos conferidos (etapa 3).
  * Regras do cálculo: server/pgv.js. Tabelas: migração 2026-12-19_pgv.sql (sem ela, 503).
  * A gravação do valor nas seções usa a rota de mesclagem do cadastro (histórico, conferência do estado e desfazer).
  */
@@ -92,19 +96,49 @@ const motivoDe = c => { const m = String((c && c.motivo) || '').trim().slice(0, 
 const COLS_AM = `a.id, a.tipo, a.valor, a.area_m2, a.valor_unitario, to_char(a.data, 'YYYY-MM-DD') AS data, a.fonte, a.situacao, a.caracteristicas, a.observacao, a.criado_em, a.atualizado_em`;
 const amSaida = r => Object.assign({}, r, { id: Number(r.id), valor: Number(r.valor), area_m2: Number(r.area_m2), valor_unitario: Number(r.valor_unitario) });
 
-/** filtros das amostras (lista e cálculo): data de/até, tipos, situações, faixas de área e de valor unitário */
+/* nome e valor de característica normalizados no SQL como em server/formula.js (nomeDe): minúsculas, sem acento, _ no lugar
+   de espaço e sinais; e o texto de número ("12,5", "1.234,5") convertido */
+const NORM = x => `(SELECT CASE WHEN n ~ '^[0-9]' THEN '_' || n ELSE n END FROM (SELECT regexp_replace(regexp_replace(translate(lower(${x}), 'áàâãäéèêëíìîïóòôõöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn'), '[^a-z0-9]+', '_', 'g'), '^_+|_+$', '', 'g') AS n) z)`;
+const NUM = x => `(CASE WHEN btrim(${x}) ~ '^-?[0-9]{1,3}([.][0-9]{3})+(,[0-9]+)?$' THEN replace(replace(btrim(${x}), '.', ''), ',', '.')::numeric
+                        WHEN btrim(${x}) ~ '^-?[0-9]+([.,][0-9]+)?$' THEN replace(btrim(${x}), ',', '.')::numeric END)`;
+const F = require('../formula');
+/** filtros por característica: [{ nome, igual } | { nome, de?, ate? }] (até 5); da lista vêm como car_nome, car_igual, car_de, car_ate */
+function filtrosCaracteristica(f) {
+  let l = Array.isArray(f.caracteristicas) ? f.caracteristicas : f.car_nome ? [{ nome: f.car_nome, igual: f.car_igual, de: f.car_de, ate: f.car_ate }] : [];
+  if (l.length > 5) throw erroHttp(400, 'no máximo 5 filtros de característica');
+  return l.map(x => {
+    const nome = F.nomeDe(x && x.nome); if (!nome) throw erroHttp(400, 'filtro de característica sem nome');
+    const igual = x.igual == null || String(x.igual).trim() === '' ? null : F.nomeDe(x.igual);
+    const de = x.de == null || String(x.de).trim() === '' ? null : numero(x.de), ate = x.ate == null || String(x.ate).trim() === '' ? null : numero(x.ate);
+    if (Number.isNaN(de) || Number.isNaN(ate)) throw erroHttp(400, 'faixa inválida no filtro de "' + x.nome + '"');
+    if (igual == null && de == null && ate == null) throw erroHttp(400, 'informe o valor ou a faixa do filtro de "' + x.nome + '"');
+    return { nome, igual, de, ate };
+  });
+}
+/** filtros das amostras (lista e cálculo): data de/até, data de cadastro, tipos, situações, faixas de área, valor e valor
+ *  unitário, características */
 function filtroAmostras(f, params) {
   const w = [];
   const add = (sql, v) => { params.push(v); w.push(sql.replace('?', '$' + params.length)); };
   if (f.de) add('a.data >= ?::date', dataDe(f.de));
   if (f.ate) add('a.data <= ?::date', dataDe(f.ate));
+  // data de cadastro no horário de Brasília (a amostra cadastrada às 22h fica no mesmo dia para quem a cadastrou)
+  if (f.cad_de) add(`(a.criado_em AT TIME ZONE 'America/Sao_Paulo')::date >= ?::date`, dataDe(f.cad_de));
+  if (f.cad_ate) add(`(a.criado_em AT TIME ZONE 'America/Sao_Paulo')::date <= ?::date`, dataDe(f.cad_ate));
   const tipos = (Array.isArray(f.tipos) ? f.tipos : f.tipo ? String(f.tipo).split(',') : []).map(t => String(t).trim()).filter(Boolean);
   if (tipos.length) add('lower(a.tipo) = ANY(?::text[])', tipos.map(t => t.toLowerCase()));
   const sits = (Array.isArray(f.situacoes) ? f.situacoes : f.situacao ? String(f.situacao).split(',') : []).filter(s => SITUACOES.includes(s));
   if (sits.length) add('a.situacao = ANY(?::text[])', sits);
-  for (const [k, col, op] of [['area_min', 'a.area_m2', '>='], ['area_max', 'a.area_m2', '<='], ['vu_min', 'a.valor_unitario', '>='], ['vu_max', 'a.valor_unitario', '<=']]) {
+  for (const [k, col, op] of [['area_min', 'a.area_m2', '>='], ['area_max', 'a.area_m2', '<='], ['vu_min', 'a.valor_unitario', '>='], ['vu_max', 'a.valor_unitario', '<='], ['valor_min', 'a.valor', '>='], ['valor_max', 'a.valor', '<=']]) {
     if (f[k] != null && f[k] !== '') { const n = numero(f[k]); if (!(n >= 0)) throw erroHttp(400, 'filtro inválido: ' + k); add(`${col} ${op} ?::numeric`, n); }
   }
+  filtrosCaracteristica(f).forEach(c => {
+    params.push(c.nome); const pn = '$' + params.length, cond = [];
+    if (c.igual != null) { params.push(c.igual); cond.push(`${NORM('e.value')} = $${params.length}`); }
+    if (c.de != null) { params.push(c.de); cond.push(`${NUM('e.value')} >= $${params.length}::numeric`); }
+    if (c.ate != null) { params.push(c.ate); cond.push(`${NUM('e.value')} <= $${params.length}::numeric`); }
+    w.push(`EXISTS (SELECT 1 FROM jsonb_each_text(a.caracteristicas) e WHERE ${NORM('e.key')} = ${pn} AND ${cond.join(' AND ')})`);
+  });
   return w;
 }
 
@@ -124,6 +158,7 @@ router.post('/:ibge/amostras', exigirAdmin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   try {
     const a = amostraDe(req.body || {}, false);
+    a.caracteristicas = await parametros.caracteristicasConferidas(ibge, a.tipo, a.caracteristicas);
     const { rows } = await db.query(
       `INSERT INTO pgv_amostras AS a (cod_ibge, tipo, valor, area_m2, data, fonte, situacao, caracteristicas, observacao, criado_por_email, geom)
        VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8::jsonb, $9, $10, extensions.ST_SetSRID(extensions.ST_MakePoint($11, $12), 4674)) RETURNING ${COLS_AM}`,
@@ -137,6 +172,11 @@ router.put('/:ibge/amostra/:id', exigirAdmin, async (req, res) => {
   const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'amostra inválida' });
   try {
     const a = amostraDe(req.body || {}, true), sets = ['atualizado_em = now()'], params = [ibge, id];
+    if ('tipo' in a || 'caracteristicas' in a) {               // a tipologia confere o estado final (tipo e características)
+      const cur = await db.query(`SELECT tipo, caracteristicas FROM pgv_amostras WHERE cod_ibge = $1 AND id = $2 AND excluida_em IS NULL`, [ibge, id]);
+      if (!cur.rows[0]) return res.status(404).json({ erro: 'amostra não encontrada' });
+      a.caracteristicas = await parametros.caracteristicasConferidas(ibge, 'tipo' in a ? a.tipo : cur.rows[0].tipo, 'caracteristicas' in a ? a.caracteristicas : cur.rows[0].caracteristicas || {});
+    }
     const col = { tipo: 'tipo', valor: 'valor', area_m2: 'area_m2', data: 'data', fonte: 'fonte', situacao: 'situacao', observacao: 'observacao' };
     Object.keys(col).forEach(k => { if (k in a) { params.push(a[k]); sets.push(`${col[k]} = $${params.length}${k === 'data' ? '::date' : ''}`); } });
     if ('caracteristicas' in a) { params.push(JSON.stringify(a.caracteristicas)); sets.push(`caracteristicas = $${params.length}::jsonb`); }
@@ -200,6 +240,44 @@ router.delete('/:ibge/polo/:id', exigirAdmin, async (req, res) => {
     const r = await db.query(`UPDATE pgv_polos SET excluido_em = now(), excluido_por_email = $3, motivo_exclusao = $4 WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING id`, [ibge, id, req.usuario && req.usuario.email, motivo]);
     if (!r.rows[0]) return res.status(404).json({ erro: 'polo não encontrado' });
     res.json({ id, excluido: true });
+  } catch (e) { falha(res, e); }
+});
+
+/* ── observatório: o imóvel clicado e o mercado em volta (etapa 3) ────── */
+router.get('/:ibge/observatorio', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try {
+    const [lon, lat] = ponto(req.query), raio = req.query.raio == null || req.query.raio === '' ? 500 : numero(req.query.raio);
+    if (!(raio >= 10 && raio <= 5000)) throw erroHttp(400, 'raio inválido (de 10 a 5.000 m)');
+    const u = await cad._epsgDoMunicipio(ibge); if (!u) throw erroHttp(422, 'município sem quadras no cadastro ou fora dos fusos UTM atendidos');
+    const pt = `extensions.ST_SetSRID(extensions.ST_MakePoint($2::float8, $3::float8), 4674)`;
+    const lr = await db.query(`SELECT l.id, l.cod_lote, l.inscricao, extensions.ST_Area(extensions.ST_Transform(l.geom, $4::int)) AS area FROM cad_lotes l
+                                WHERE l.cod_ibge = $1 AND extensions.ST_Contains(l.geom, ${pt}) ORDER BY extensions.ST_Area(l.geom), l.id LIMIT 1`, [ibge, lon, lat, u.epsg]);
+    const lote = lr.rows[0] ? { id: Number(lr.rows[0].id), cod_lote: lr.rows[0].cod_lote, inscricao: lr.rows[0].inscricao, area_m2: Math.round(Number(lr.rows[0].area) * 100) / 100 } : null;
+    let zona = null, secao = null;
+    if (await cad._temTabela('cad_zonas')) {
+      const z = await db.query(`SELECT sigla, nome FROM cad_zonas WHERE cod_ibge = $1 AND extensions.ST_Contains(geom, ${pt}) ORDER BY extensions.ST_Area(geom), id LIMIT 1`, [ibge, lon, lat]);
+      if (z.rows[0]) zona = { sigla: z.rows[0].sigla, nome: z.rows[0].nome };
+    }
+    if (lote && await cad._temTabela('cad_secoes')) {
+      const sr = await db.query(
+        `SELECT s.id, s.codigo, s.logradouro, s.valor_m2, x.t FROM cad_lotes l, cad_secoes s,
+                LATERAL (SELECT extensions.ST_Length(extensions.ST_Intersection(extensions.ST_Boundary(extensions.ST_Transform(l.geom, $3::int)),
+                                extensions.ST_Buffer(extensions.ST_Transform(s.geom, $3::int), 1.0, 'endcap=flat'))) AS t) x
+          WHERE l.cod_ibge = $1 AND l.id = $2 AND s.cod_ibge = $1 AND s.geom OPERATOR(extensions.&&) extensions.ST_Expand(l.geom, 0.0002) AND x.t >= 1.0
+          ORDER BY x.t DESC, s.id LIMIT 1`, [ibge, lote.id, u.epsg]);
+      if (sr.rows[0]) secao = { id: Number(sr.rows[0].id), codigo: sr.rows[0].codigo, logradouro: sr.rows[0].logradouro, valor_m2: sr.rows[0].valor_m2 == null ? null : Number(sr.rows[0].valor_m2), testada_m: Math.round(Number(sr.rows[0].t) * 100) / 100 };
+    }
+    // amostras no raio (caixa em graus folgada para usar o índice; a distância vale no plano UTM)
+    const am = await db.query(
+      `SELECT ${COLS_AM}, extensions.ST_X(a.geom) AS lon, extensions.ST_Y(a.geom) AS lat, d.dist FROM pgv_amostras a,
+              LATERAL (SELECT extensions.ST_Distance(extensions.ST_Transform(a.geom, $4::int), extensions.ST_Transform(${pt}, $4::int)) AS dist) d
+        WHERE a.cod_ibge = $1 AND a.excluida_em IS NULL AND a.geom OPERATOR(extensions.&&) extensions.ST_Expand(${pt}, $5::float8 / 80000.0) AND d.dist <= $5::float8
+        ORDER BY d.dist, a.id LIMIT 51`, [ibge, lon, lat, u.epsg, raio]);
+    const amostras = am.rows.slice(0, 50).map(r => Object.assign(amSaida(Object.assign({}, r, { lon: undefined, lat: undefined, dist: undefined })), { lon: Number(r.lon), lat: Number(r.lat), dist_m: Math.round(Number(r.dist) * 10) / 10 }));
+    const val = amostras.filter(a => a.situacao === 'validada').map(a => a.valor_unitario);
+    res.set('Cache-Control', 'no-store').json({ ponto: { lon, lat }, raio_m: raio, lote, zona, secao, amostras, mais_de_50: am.rows.length > 50,
+      validadas: { n: val.length, minimo: val.length ? Math.min(...val) : null, maximo: val.length ? Math.max(...val) : null, media: val.length ? Math.round(val.reduce((x, y) => x + y, 0) / val.length * 100) / 100 : null } });
   } catch (e) { falha(res, e); }
 });
 
@@ -327,3 +405,4 @@ router.post('/:ibge/modelo/:id/aplicado', exigirAdmin, async (req, res) => {
 module.exports = router;
 module.exports._amostraDe = amostraDe;
 module.exports._filtroAmostras = filtroAmostras;
+module.exports._filtrosCaracteristica = filtrosCaracteristica;
