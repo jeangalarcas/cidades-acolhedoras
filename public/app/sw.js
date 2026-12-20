@@ -1,6 +1,6 @@
 /* SGA Cidadão — service worker: casca offline; API sempre pela rede */
-const CACHE = 'sga-cidadao-v5'; /* v5: serviços da prefeitura — processo digital (20/12/2026) */
-const SHELL = ['/app/', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
+const CACHE = 'sga-cidadao-v6'; /* v6: local no mapa, fotos e mensagens das solicitações (20/12/2026) */
+const SHELL = ['/app/', '/app/servicos.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

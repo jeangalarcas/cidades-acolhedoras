@@ -157,6 +157,11 @@ async function conferirRespostas(ibge, sid, etapaId, f, valores, comObrigatorios
 }
 /** posição da solicitação: o primeiro campo de mapa; senão, um ponto dentro do primeiro lote escolhido */
 async function atualizarPosicao(ibge, sid) {
+  // o local marcado no mapa pelo requerente (aplicativo) vale primeiro
+  try {
+    const l = await db.query(`UPDATE proc_solicitacoes s SET geom = l.geom FROM proc_solic_locais l WHERE l.solicitacao_id = s.id AND s.id = $1 RETURNING s.id`, [sid]);
+    if (l.rows[0]) return;
+  } catch (e) { if (e.code !== '42P01') throw e; }
   const rs = await db.query(`SELECT r.valores, r.formulario_id FROM proc_solic_respostas r WHERE r.solicitacao_id = $1 ORDER BY r.enviado_em`, [sid]);
   let pt = null, lote = null;
   for (const r of rs.rows) {
@@ -299,6 +304,7 @@ router.get('/:ibge/solicitacao/:id', exigirLogin, rota(async (req, res, ibge, id
   const eqNome = sol.equipe_id != null ? ((await db.query(`SELECT nome FROM proc_equipes WHERE id = $1`, [sol.equipe_id])).rows[0] || {}).nome : null;
   const cat = sol.categoria_id != null ? ((await db.query(`SELECT nome FROM proc_categorias WHERE id = $1`, [sol.categoria_id])).rows[0] || {}).nome : null;
   const atual = fAtual ? (await respostasDe(sol.id, sol.etapa_id))[0] : null;
+  const extras = await require('./solicitacaoApp').extrasDe(sol.id, S.ehAnalista(quem), false, quem.email);
   res.set('Cache-Control', 'no-store').json({
     id: sol.id, codigo: S.codigo(sol.aberta_em, sol.id), fluxo_id: sol.fluxo_id, fluxo: ver.nome, versao: sol.versao, categoria: cat, situacao: sol.situacao, resultado: sol.resultado,
     etapa: { id: sol.etapa_id, nome: nomeNo(ver, sol.etapa_id), cor: pe.cor || null, desde: sol.etapa_desde, tempo_medio: pe.tempo_medio || null },
@@ -314,10 +320,11 @@ router.get('/:ibge/solicitacao/:id', exigirLogin, rota(async (req, res, ibge, id
     membros, historico: ev.map(e => Object.assign(e, { de_nome: e.de_etapa ? nomeNo(ver, e.de_etapa) : null, para_nome: e.para_etapa ? nomeNo(ver, e.para_etapa) : null })),
     pode: { atuar: atua && comigo, assumir: atua && minusc(sol.analista_email) !== quem.email, encaminhar: atua && comigo && sol.equipe_id != null, liberar: atua && comigo && !!sol.analista_email,
             enviar: sol.situacao === 'rascunho' && (quem.admin || minusc(sol.aberta_por_email) === quem.email), responder: podeResponder(c, fAtual),
-            mudar_fase: quem.admin && sol.situacao !== 'rascunho', admin: quem.admin, corrigir: corrigivel,
+            mudar_fase: quem.admin && sol.situacao !== 'rascunho', admin: quem.admin, corrigir: corrigivel, analista: S.ehAnalista(quem),
+            mensagem: sol.situacao !== 'rascunho' && (S.ehAnalista(quem) || abriu),
             parecer: atua && comigo && sol.situacao === 'andamento' && !!ini && respostas.some(r => r.etapa_id === ini) },
     pareceres, parecer: ultimo, etapa_requerente: ini, correcao,
-    pessoais,
+    pessoais, local: extras.local, fotos: extras.fotos, mensagens: extras.mensagens,
   });
 }));
 
@@ -648,13 +655,16 @@ router.get('/:ibge/publico/solicitacao/:codigo', rotaPub(async (req, res, ibge) 
   const cat = sol.categoria_id != null ? ((await db.query(`SELECT nome FROM proc_categorias WHERE id = $1`, [sol.categoria_id])).rows[0] || {}).nome : null;
   const editavel = sol.situacao === 'rascunho' ? 'rascunho' : S.podeCorrigir(sol, ultimo) ? 'correcao' : null;
   const arquivos = (await db.query(`SELECT id, campo, nome, tipo, tamanho FROM proc_solic_arquivos WHERE solicitacao_id = $1 AND etapa_id = $2 ORDER BY id`, [sol.id, ini])).rows.map(a => Object.assign(a, { id: Number(a.id) }));
+  const extras = await require('./solicitacaoApp').extrasDe(sol.id, false, true);
   res.json({ codigo: S.codigo(sol.aberta_em, sol.id), servico: ver.nome, categoria: cat, situacao: sol.situacao, resultado: sol.resultado,
              etapa: { nome: nomeNo(ver, sol.etapa_id), cor: ((ver.propriedades || {})[sol.etapa_id] || {}).cor || null, desde: sol.etapa_desde },
              aberta_em: sol.aberta_em, enviada_em: sol.enviada_em, encerrada_em: sol.encerrada_em, requerente: { nome: sol.requerente_nome },
              historico: ev.map(e => ({ tipo: e.tipo, etapa: e.para_etapa ? nomeNo(ver, e.para_etapa) : null, em: e.em })),
              parecer: ultimo ? { situacao: ultimo.situacao, texto: ultimo.situacao === 'reprovado' ? ultimo.texto : null, em: ultimo.em } : null,
              formulario: form ? { nome: form.nome, campos: form.campos, obrigatorios: form.obrigatorios, valores, editavel } : null,
-             imoveis: await imoveisDe(req, ibge, lotes, false), arquivos });
+             imoveis: await imoveisDe(req, ibge, lotes, false), arquivos,
+             local: extras.local, fotos: extras.fotos, mensagens: extras.mensagens, ultima_da_prefeitura: extras.ultima_da_prefeitura,
+             pode: { local: editavel != null, fotos: editavel != null, mensagem: sol.situacao !== 'rascunho' } });
 }));
 async function podeMexerPublico(req, ibge) {
   const { sol, ver } = await acessoPublico(req, ibge), ini = S.etapaInicial(ver.modelo), f = ini ? await formEtapa(ibge, ver, ini) : null;
@@ -700,3 +710,6 @@ router.get('/:ibge/publico/lotes', rotaPub(async (req, res, ibge) => {
 module.exports = router;
 module.exports.vencidos = vencidos;
 module.exports.vencidosTodos = vencidosTodos;
+module.exports.POR_APP = POR_APP;
+// usados pelas rotas do aplicativo (local, fotos e mensagens: server/routes/solicitacaoApp.js)
+module.exports.h = { rota, rotaPub, contexto, acessoPublico, evento, limite, receber, erroHttp, idDe, atualizarPosicao, pareceresDe };

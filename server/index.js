@@ -44,6 +44,7 @@ app.use('/api/pgv',          require('./routes/pgvAvaliacao'));  // etapa 4: ava
 app.use('/api/rural',        require('./routes/rural'));         // cadastro rural e ITR
 app.use('/api/processo',     require('./routes/processo'));      // processo digital: fluxos BPMN, formulários, categorias e equipes
 app.use('/api/processo',     require('./routes/solicitacoes'));  // processo digital: solicitações que seguem os fluxos ativos
+app.use('/api/processo',     require('./routes/solicitacaoApp')); // aplicativo do cidadão: local no mapa, fotos e mensagens das solicitações
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 

@@ -591,12 +591,15 @@ async function svcAbrirSol(x, novo) {
   else if (d.parecer) h += '<div class="card" id="s-parecer"><b>Parecer:</b> ' + svcE(d.parecer.situacao === 'aprovado' ? 'formulário aprovado' : 'correção recebida, aguardando o analista') + '</div>';
   if (f) {
     h += '<div class="card" id="s-form"><h2 style="font-size:15px">' + svcE(f.nome) + (ed === 'correcao' ? ' — correção' : '') + '</h2><div id="s-campos"></div></div>';
+    h += '<div id="s-local"></div><div id="s-fotos"></div>';
     if (ed === 'rascunho') h += '<button class="btn btn-s" id="s-salvar" onclick="svcSalvar(false)">💾 Salvar rascunho</button><button class="btn btn-p" id="s-enviar" onclick="svcSalvar(true)">✅ Enviar pedido</button>';
     else if (ed === 'correcao') h += '<button class="btn btn-p" id="s-corrigir" onclick="svcSalvar(true)">✅ Enviar correção</button>';
-  }
+  } else h += '<div id="s-local"></div><div id="s-fotos"></div>';
   h += '<div class="card"><h2 style="font-size:14px">Andamento</h2><div id="s-hist">' + d.historico.map(e => '<div class="hist">' + new Date(e.em).toLocaleString('pt-BR') + ' — ' + svcE(SVC_EV[e.tipo] || e.tipo) + (e.etapa && e.tipo !== 'parecer' && e.tipo !== 'correcao' ? ': ' + svcE(e.etapa) : '') + '</div>').join('') + '</div></div>';
+  h += '<div id="s-msgs"></div>';
   document.getElementById('s-det').innerHTML = h;
   if (f) svcCampos(document.getElementById('s-campos'), f, !!ed, d);
+  if (window.svcExtras) svcExtras(d);   // local no mapa, fotos e mensagens (servicos.js)
   if (!document.getElementById('t-svc-sol').classList.contains('on')) mostrar('t-svc-sol'); else window.scrollTo(0, 0);
 }
 function svcCampos(box, f, pode, d) {
@@ -650,6 +653,7 @@ async function svcSalvar(enviar) {
   const cod = encodeURIComponent(SVC.sol.codigo), modo = SVC.det.formulario.editavel; svcErro('s-sol-erro');
   document.querySelectorAll('#s-campos [data-rerr]').forEach(x => { x.textContent = ''; });
   try {
+    if (window.svcGravarLocal) await svcGravarLocal();
     await svcApi('/publico/solicitacao/' + cod + '/respostas', { method: 'PUT', json: { valores: svcColetar() } });
     if (enviar && modo === 'rascunho') await svcApi('/publico/solicitacao/' + cod + '/enviar', { method: 'POST' });
     await svcAbrirSol(SVC.sol, false);
@@ -661,13 +665,7 @@ async function svcSalvar(enviar) {
     svcErro('s-sol-erro', e.message);
   }
 }
-function svcMinhas() {
-  const l = svcMinhasLista(), nome = ibge => (MUNICIPIOS.find(m => String(m.cod_ibge) === String(ibge)) || {}).nome || ibge;
-  document.getElementById('s-lista').innerHTML = l.length ? l.map((x, i) => '<div class="card" data-sminha="' + svcE(x.codigo) + '" style="cursor:pointer" onclick="svcAbrirMinha(' + i + ')"><b>' + svcE(x.servico || 'Solicitação') + '</b><div class="aviso">' + svcE(x.codigo) + ' · ' + svcE(nome(x.ibge)) + '</div></div>').join('')
-    : '<div class="aviso">Nenhuma solicitação guardada neste aparelho.</div>';
-  svcMunOpcoes(document.getElementById('s-q-mun'), localStorage.getItem('sga_svc_mun') || ''); svcErro('s-q-erro');
-  mostrar('t-svc-minhas');
-}
+/* svcMinhas (lista com abertas e encerradas e a cor da etapa) fica em servicos.js */
 function svcAbrirMinha(i) { const x = svcMinhasLista()[i]; if (x) svcAbrirSol(x, false).catch(() => {}); }
 async function svcConsultar() {
   const x = { ibge: document.getElementById('s-q-mun').value, codigo: document.getElementById('s-q-cod').value.trim(), chave: document.getElementById('s-q-chave').value.trim().toUpperCase() };
@@ -681,5 +679,6 @@ avEstado();
 if(/iphone|ipad/i.test(navigator.userAgent) && !window.navigator.standalone)
   document.getElementById('dica-ios').style.display='block';
 </script>
+<script src="/app/servicos.js"></script>
 </body>
 </html>
