@@ -57,7 +57,7 @@ test('edificação: limites pelo que a zona tem cadastrado, e nada mais', () => 
   assert.deepStrictEqual(r.limites, { area_max_projecao_m2: 270, area_max_construida_m2: 675, area_permeavel_min_m2: 90 });
   assert.deepStrictEqual(r.saldo, { projecao_m2: 174, construida_m2: 519, ocupacao_atual_pct: 21.33, aproveitamento_atual: 0.347 });
   assert.deepStrictEqual(r.conferencia.map(c => [c.chave, c.situacao]), [['lote_minimo_m2', 'atende'], ['testada_minima_m', 'atende'], ['taxa_ocupacao_pct', 'atende'], ['coef_aproveitamento', 'atende']]);
-  assert.deepStrictEqual(r.nao_configurados, ['altura_max_m', 'pavimentos_max', 'recuo_frontal_m', 'recuo_lateral_m', 'recuo_fundos_m']);
+  assert.deepStrictEqual(r.nao_configurados, ['coef_aproveitamento_basico', 'altura_max_m', 'pavimentos_max', 'recuo_frontal_m', 'recuo_lateral_m', 'recuo_fundos_m']);
   // acima do permitido e lote menor que o mínimo
   const r2 = V.avaliarEdificacao({ area: 300, testada: 10 }, { projecao: 200, construida: 500 }, p);
   assert.deepStrictEqual(r2.conferencia.map(c => c.situacao), ['nao_atende', 'nao_atende', 'nao_atende', 'nao_atende']);
