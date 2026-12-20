@@ -122,4 +122,13 @@ function homogeneizar(h, amostras) {
   });
 }
 
-module.exports = { preparar, homogeneizar, conferirFatores, conferirParadigma, numeroDe, RESERVADOS };
+/** paradigma da fórmula com os valores do imóvel avaliado por cima (nomes comparados sem acento; valor vazio não substitui) */
+function juntarParadigma(base, extra) {
+  const ex = Object.keys(extra || {}).filter(k => extra[k] != null && String(extra[k]).trim() !== '');
+  const chaves = new Set(ex.map(k => F.nomeDe(k))), out = {};
+  Object.keys(base || {}).forEach(k => { if (!chaves.has(F.nomeDe(k))) out[k] = base[k]; });
+  ex.forEach(k => { out[k] = extra[k]; });
+  return out;
+}
+
+module.exports = { preparar, homogeneizar, conferirFatores, conferirParadigma, juntarParadigma, numeroDe, RESERVADOS };

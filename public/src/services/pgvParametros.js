@@ -6,7 +6,8 @@
  *     formulário da amostra e com os mesmos nomes na fórmula de homogeneização;
  *   • CUB do mês de referência por tipologia, estrutura e padrão, com o coeficiente adotado e a fonte;
  *   • coeficientes de depreciação por estado de conservação e faixa de idade aparente;
- *   • homogeneização: fórmula (conferida pelo servidor), tabelas de fatores e lote paradigma;
+ *   • homogeneização: fórmula (conferida pelo servidor), tabelas de fatores, lote paradigma e (etapa 4) os tipos de imóvel em
+ *     que a fórmula vale, para o cálculo "por tipo de imóvel";
  *   • configuração da simulação: de onde vêm o IPTU atual, o uso do lote e os dados das edificações (BIC ou atributo).
  * Simulação de IPTU: alíquotas por uso e zona, percentual do valor venal e limite de aumento digitados pelo usuário;
  * comparativo do IPTU atual com o simulado e o sugerido, somas e CSV. Nada é lançado nem gravado.
@@ -143,13 +144,13 @@ window.PgvParametros = {
   async _hom() {
     const el = document.getElementById('pgv-par'), adm = this._adm(), E = x => this.E(x);
     let r; try { r = await this.req('GET', '/homogeneizacoes'); } catch (e) { el.innerHTML = this._sem(e); return; }
-    this._homs = r.itens;
+    this._homs = r.itens; this._homTipos = !!r.tipos_habilitados;
     el.innerHTML = '<div class="pgv-caixa"><div class="cdt-nota">A fórmula dá o valor do m² de cada amostra ajustado ao lote paradigma, antes da regressão (escolha a homogeneização na aba Cálculo). ' +
       'Nomes: <b>vu</b> (R$/m² da amostra), <b>valor</b>, <b>area</b>; uma característica numérica da amostra pelo nome (ex.: <b>testada</b>); <b>p_</b>nome = a do lote paradigma; ' +
       '<b>f_</b>tabela e <b>pf_</b>tabela = o fator da tabela para a categoria da amostra e a do paradigma. Contas: + − × ÷ ^ ( ) min(a; b) max(a; b). ' +
       'Exemplo: vu × (pf_topografia ÷ f_topografia) × (p_testada ÷ testada)^0,25</div>' + (adm ? '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-homnovo">＋ Nova homogeneização</button></div>' : '') + '</div>' +
-      (r.itens.length ? '<table class="pgv-t" id="pgv-tab-hom"><thead><tr><th>Nome</th><th>Fórmula</th><th>Tabelas de fatores</th><th>Lote paradigma</th><th></th></tr></thead><tbody>' +
-        r.itens.map(x => '<tr data-id="' + x.id + '"><td>' + E(x.nome) + '</td><td style="font-family:ui-monospace,Consolas,monospace">' + E(x.formula) + '</td><td>' + E(Object.keys(x.fatores).map(t => t + ' (' + Object.keys(x.fatores[t]).map(c => c + ' ' + String(x.fatores[t][c]).replace('.', ',')).join(', ') + ')').join('; ') || '—') +
+      (r.itens.length ? '<table class="pgv-t" id="pgv-tab-hom"><thead><tr><th>Nome</th><th>Tipos de imóvel</th><th>Fórmula</th><th>Tabelas de fatores</th><th>Lote paradigma</th><th></th></tr></thead><tbody>' +
+        r.itens.map(x => '<tr data-id="' + x.id + '"><td>' + E(x.nome) + '</td><td>' + E((x.tipos || []).join('; ') || '—') + '</td><td style="font-family:ui-monospace,Consolas,monospace">' + E(x.formula) + '</td><td>' + E(Object.keys(x.fatores).map(t => t + ' (' + Object.keys(x.fatores[t]).map(c => c + ' ' + String(x.fatores[t][c]).replace('.', ',')).join(', ') + ')').join('; ') || '—') +
           '</td><td>' + E(Object.keys(x.paradigma).map(k => k + ': ' + x.paradigma[k]).join('; ') || '—') + '</td><td style="white-space:nowrap">' + (adm ? '<button class="cdt-b" data-hed="' + x.id + '">Editar</button> <button class="cdt-b" data-hex="' + x.id + '">Excluir</button>' : '') + '</td></tr>').join('') + '</tbody></table>'
         : '<div class="cdt-nota">Nenhuma homogeneização cadastrada.</div>');
     if (el.querySelector('#pgv-homnovo')) el.querySelector('#pgv-homnovo').onclick = () => this._formHom(null);
@@ -163,7 +164,9 @@ window.PgvParametros = {
     const linF = (a = ['', '', '']) => '<div class="pgv-lin" data-fat><input type="text" placeholder="tabela (característica)" style="width:150px" value="' + E(a[0]) + '"><input type="text" placeholder="categoria" style="width:120px" value="' + E(a[1]) + '"><input type="text" placeholder="fator" style="width:70px" value="' + E(a[2]) + '"></div>';
     const linP = (a = ['', '']) => '<div class="pgv-lin" data-par><input type="text" placeholder="característica" style="width:150px" value="' + E(a[0]) + '"><input type="text" placeholder="valor" style="width:120px" value="' + E(a[1]) + '"></div>';
     el.innerHTML = '<div class="pgv-caixa" id="pgv-fhom"><b>' + (x ? 'Corrigir a homogeneização' : 'Nova homogeneização') + '</b>' +
-      '<div class="pgv-lin"><label>Nome <input type="text" id="pgv-fhnome" maxlength="120" style="width:240px" value="' + E(o.nome) + '"></label></div>' +
+      '<div class="pgv-lin"><label>Nome <input type="text" id="pgv-fhnome" maxlength="120" style="width:240px" value="' + E(o.nome) + '"></label>' +
+      (this._homTipos ? '<label>Vale para os tipos de imóvel <input type="text" id="pgv-fhtipos" list="pgv-tipos" style="width:240px" placeholder="ex.: casa; sobrado (separe por ;)" value="' + E((o.tipos || []).join('; ')) + '"></label>' + this.P()._listaTipos() : '') + '</div>' +
+      (this._homTipos ? '<div class="cdt-cinza" style="font-size:12px">Com os tipos preenchidos, o cálculo “por tipo de imóvel” usa esta fórmula e estes fatores para as amostras desses tipos.</div>' : '') +
       '<div><label>Fórmula<br><textarea id="pgv-fhform" rows="2" maxlength="1000" style="width:100%;font:13px ui-monospace,Consolas,monospace">' + E(o.formula) + '</textarea></label></div>' +
       '<div class="pgv-lin"><button class="cdt-b" id="pgv-fhconf">Conferir a fórmula</button><span id="pgv-fhres" class="cdt-cinza"></span></div>' +
       '<div><b style="font-size:12.5px">Tabelas de fatores</b> <span class="cdt-cinza">(uma linha por categoria; o nome da tabela é o da característica da amostra)</span><div id="pgv-fhfat">' + fat.concat([['', '', '']]).map(linF).join('') + '</div><button class="cdt-b" id="pgv-fhmaisf">＋ linha</button></div>' +
@@ -183,6 +186,7 @@ window.PgvParametros = {
       el.querySelectorAll('[data-fat]').forEach(r => { const i = r.querySelectorAll('input'), t = i[0].value.trim(), c = i[1].value.trim(), v = i[2].value.trim(); if (!t && !c && !v) return; (fatores[t] = fatores[t] || {})[c] = v; });
       el.querySelectorAll('[data-par]').forEach(r => { const i = r.querySelectorAll('input'); if (i[0].value.trim()) paradigma[i[0].value.trim()] = i[1].value.trim(); });
       const corpo = { nome: el.querySelector('#pgv-fhnome').value.trim(), formula: el.querySelector('#pgv-fhform').value, fatores, paradigma };
+      if (el.querySelector('#pgv-fhtipos')) corpo.tipos = el.querySelector('#pgv-fhtipos').value.split(';').map(t => t.trim()).filter(Boolean);
       try { x ? await this.req('PUT', '/homogeneizacao/' + x.id, corpo) : await this.req('POST', '/homogeneizacoes', corpo); el.innerHTML = ''; await this._hom(); this.msg('Homogeneização “' + corpo.nome + '” gravada.'); this.P()._s.homs = null; }
       catch (e) { this.msg(e.message, true); }
     };

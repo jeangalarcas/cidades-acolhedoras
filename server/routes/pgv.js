@@ -27,7 +27,6 @@ const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 const cad = require('./cadastro');
 const P = require('../pgv');
-const H = require('../homogeneizacao');
 const parametros = require('./pgvParametros');   // etapa 2: homogeneização das amostras antes da regressão
 
 const SITUACOES = ['pendente', 'validada', 'reprovada'], MAX_AMOSTRAS = 5000, MAX_FACES = 20000;
@@ -284,7 +283,8 @@ router.get('/:ibge/observatorio', exigirLogin, async (req, res) => {
 /* ── cálculo ──────────────────────────────────────────────────────────── */
 /**
  * Corpo: { polo_id, setor_id?, forma, limite_z?, descartar?: [ids], filtros?: { de, ate, tipos, situacoes, area_min, area_max,
- *          vu_min, vu_max, so_no_setor }, homogeneizacao?: { id } | { id, formula } | { formula, fatores, paradigma } }.
+ *          vu_min, vu_max, so_no_setor }, homogeneizacao?: { id } | { id, formula } | { formula, fatores, paradigma }
+ *          | { por_tipo: true, id? } (etapa 4: a fórmula ligada ao tipo de cada amostra; id para os demais tipos) }.
  * Sem situações no filtro, entram só as validadas. Com homogeneização, cada amostra ganha o valor homogeneizado; a que não
  * pôde ser homogeneizada (falta característica, categoria ou valor do paradigma) fica fora da equação, com o motivo.
  * Amostras: as do município (ou só as de dentro do setor, com so_no_setor). Faces: as seções do setor (pelo ponto da linha
@@ -316,8 +316,8 @@ async function calcularDe(ibge, c) {
     `SELECT ${COLS_AM}, extensions.ST_Distance(extensions.ST_Transform(a.geom, $3::int), extensions.ST_Transform(p.geom, $3::int)) AS dist
        FROM pgv_amostras a, pgv_polos p WHERE p.id = $2 AND ${w.join(' AND ')} ORDER BY a.id LIMIT ${MAX_AMOSTRAS}`, params);
   const amostras = am.rows.map(r => Object.assign(amSaida(r), { dist: Number(r.dist) }));
-  const hom = await parametros.homogeneizacaoDe(ibge, c.homogeneizacao);
-  const hres = hom ? new Map(H.homogeneizar(hom, amostras).map(x => [x.id, x])) : null;
+  const homz = await parametros.homogeneizadorDe(ibge, c.homogeneizacao), hom = homz ? homz.descricao : null;
+  const hres = homz ? homz.aplicar(amostras) : null;
   const yDe = a => (hom ? (hres.get(a.id).vh == null ? null : hres.get(a.id).vh) : a.valor_unitario);
   const usaveis = amostras.filter(a => yDe(a) != null);
   const calc = P.calcular({ amostras: usaveis.map(a => ({ id: a.id, x: a.dist, y: yDe(a) })), forma, descartar, limiteZ });
@@ -325,6 +325,7 @@ async function calcularDe(ibge, c) {
   const itens = amostras.map(a => {
     const i = calcPorId.get(a.id), hr = hres ? hres.get(a.id) : null;
     return Object.assign({}, a, { valor_calculo: yDe(a), valor_homogeneizado: hr && hr.vh != null ? hr.vh : null, erro_homogeneizacao: hr && hr.erro ? hr.erro : null },
+      hr && hom.por_tipo ? { homogeneizacao_nome: hr.hom_nome } : {},
       i ? { previsto: i.previsto, residuo: i.residuo, z: i.z, espuria: !!i.espuria, descartada: i.descartada } : { previsto: null, residuo: null, z: null, espuria: false, descartada: false, fora: true });
   });
   // faces (seções) e o valor de cada uma
@@ -343,8 +344,7 @@ async function calcularDe(ibge, c) {
   const m = calc.modelo;
   return {
     polo: poloSaida(polo.rows[0]), setor, forma, limite_z: calc.limite_z, filtros: f, descartadas: descartar, epsg: u.epsg,
-    homogeneizacao: hom ? { id: hom.id, nome: hom.nome, formula: hom.formula, fatores: hom.fatores, paradigma: hom.paradigma, alterada: hom.alterada, nomes: hom.nomes,
-                            homogeneizadas: itens.filter(a => a.valor_homogeneizado != null).length, com_erro: itens.filter(a => a.erro_homogeneizacao).length } : null,
+    homogeneizacao: hom ? Object.assign({}, hom, { homogeneizadas: itens.filter(a => a.valor_homogeneizado != null).length, com_erro: itens.filter(a => a.erro_homogeneizacao).length }) : null,
     modelo: m ? Object.assign({}, m, { equacao: P.equacao(m, 4) }) : null,
     aviso: m ? null : 'amostras insuficientes para a equação (são precisas pelo menos ' + P.MIN_AMOSTRAS + ' com distâncias diferentes ao polo)',
     amostras: itens, espurias: calc.espurias, usadas: calc.usadas, secoes_habilitadas: secoes, faces,
@@ -381,6 +381,7 @@ router.post('/:ibge/modelos', exigirAdmin, async (req, res) => {
     const par = Object.assign({}, r.modelo, { usadas: r.usadas, espurias: r.espurias, amostras: r.amostras.filter(a => !a.fora).map(a => a.id) },
       r.homogeneizacao ? { homogeneizacao: { id: r.homogeneizacao.id, nome: r.homogeneizacao.nome, formula: r.homogeneizacao.formula, fatores: r.homogeneizacao.fatores,
                                              paradigma: r.homogeneizacao.paradigma, alterada: r.homogeneizacao.alterada,
+                                             por_tipo: !!r.homogeneizacao.por_tipo, formulas: r.homogeneizacao.formulas,
                                              valores: Object.fromEntries(r.amostras.filter(a => a.valor_homogeneizado != null).map(a => [a.id, a.valor_homogeneizado])) } } : {});
     const { rows } = await db.query(
       `INSERT INTO pgv_modelos AS m (cod_ibge, nome, polo_id, setor_id, forma, limite_z, filtros, descartadas, parametros, resumo_faces, criado_por_email)
