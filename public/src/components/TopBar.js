@@ -35,6 +35,12 @@ const TopBar = {
                  font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0">
           Acessos
         </button>
+        <button id="tb-senha" onclick="location.href='/login.html?trocar=1'" title="Alterar minha senha"
+          style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
+                 color:rgba(255,255,255,.8);padding:4px 10px;border-radius:5px;
+                 font-size:10px;cursor:pointer;white-space:nowrap;flex-shrink:0">
+          Senha
+        </button>
         <button onclick="fazerLogout()"
           style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
                  color:rgba(255,255,255,.8);padding:4px 10px;border-radius:5px;

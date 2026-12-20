@@ -28,7 +28,9 @@ app.use('/api/cidadao', require('./routes/cidadao'));
 app.use('/api/cameras', require('./routes/cameras'));
 app.use('/api/acessos', require('./routes/acessos'));
 app.use('/api/auditoria', require('./routes/auditoria'));    // auditoria de requisições: consulta, exportação e prazo de guarda (perfil admin)
+app.use('/api/seguranca', require('./routes/seguranca'));    // política de senha (a senha nunca passa pela API)
 app.use('/api/push', require('./routes/push'));
+app.use('/api/cadastro', require('./routes/publico'));    // campos do cadastro abertos ao público (escolha do admin) e ficha pública
 app.use('/api/cadastro', require('./routes/anexos'));     // anexos antes: o envio de arquivo é multipart, não JSON
 app.use('/api/cadastro', require('./routes/bic'));        // BIC, pessoas e técnicos responsáveis (dados pessoais só para técnico indicado)
 app.use('/api/cadastro', require('./routes/numeracao'));  // numeração predial por logradouro
