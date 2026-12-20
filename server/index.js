@@ -10,6 +10,7 @@ const jsonPadrao = express.json();
 app.use((req, res, next) =>
   ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer)|mesclagem\/(conferir|gravar|desfazer))\/?$/.test(req.path)) ||
    (req.method === 'POST' && /^\/api\/rural\/\d+\/imoveis\/importar\/?$/.test(req.path)) ||
+   (/^(POST|PUT)$/.test(req.method) && /^\/api\/processo\/\d+\/(fluxos|fluxo\/\d+)\/?$/.test(req.path)) ||
    (req.method === 'PUT' && /^\/api\/cadastro\/\d+\/zoneamento\/atividades\/?$/.test(req.path))) ? next() : jsonPadrao(req, res, next));
 
 app.use('/api/municipio',  require('./routes/municipio'));
@@ -41,6 +42,7 @@ app.use('/api/pgv',          require('./routes/pgv'));         // planta genéri
 app.use('/api/pgv',          require('./routes/pgvParametros')); // etapa 2: CUB, depreciação, homogeneização, configuração e simulação de IPTU
 app.use('/api/pgv',          require('./routes/pgvAvaliacao'));  // etapa 4: avaliação de imóvel pelas amostras num perímetro de interesse
 app.use('/api/rural',        require('./routes/rural'));         // cadastro rural e ITR
+app.use('/api/processo',     require('./routes/processo'));      // processo digital: fluxos BPMN, formulários, categorias e equipes
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
