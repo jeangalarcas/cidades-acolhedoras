@@ -59,6 +59,11 @@ async function usuarioDoToken(token) {
     email: u.email || '',
     admin: !!(u.app_metadata && u.app_metadata.role === 'admin'),
   };
+  // autocadastro (F017): app_metadata só é gravado pelo servidor (chave de serviço); o acesso fica preso ao município do cadastro
+  if (!usuario.admin && u.app_metadata && u.app_metadata.origem === 'autocadastro') {
+    usuario.autocadastro = true;
+    const m = parseInt(u.app_metadata.municipio, 10); usuario.municipio = m > 0 ? m : null;
+  }
   if (_cache.size >= MAX_CACHE) _cache.delete(_cache.keys().next().value);
   _cache.set(token, { usuario, ate: agora + TTL_MS });
   return usuario;
@@ -69,10 +74,19 @@ async function usuarioDaRequisicao(req) {
   try { return await usuarioDoToken(tokenDe(req)); } catch (_) { return null; }
 }
 
+/** Usuário do autocadastro: só rotas do município em que se cadastrou (parâmetro :ibge) e o registro de acessos do painel. */
+const ROTAS_SEM_MUNICIPIO_AUTOCADASTRO = ['/api/acessos'];
+function autocadastroPode(req, u) {
+  const ibge = req.params && req.params.ibge;
+  if (ibge !== undefined) return /^\d{7}$/.test(String(ibge)) && u.municipio != null && parseInt(ibge, 10) === u.municipio;
+  return ROTAS_SEM_MUNICIPIO_AUTOCADASTRO.includes(req.baseUrl);
+}
+
 async function exigirLogin(req, res, next) {
   try {
     const u = await usuarioDoToken(tokenDe(req));
     if (!u) return res.status(401).json({ erro: 'login necessário' });
+    if (u.autocadastro && !autocadastroPode(req, u)) return res.status(403).json({ erro: 'o seu cadastro vale só no município em que foi feito' });
     req.usuario = u;
     next();
   } catch (e) {
@@ -90,4 +104,4 @@ function exigirAdmin(req, res, next) {
 /** esquece as validações em cache de um usuário (inativado, perfil mudado): a próxima requisição dele confere de novo */
 function limparCacheDoUsuario(id) { for (const [t, c] of _cache) if (c.usuario && c.usuario.id === id) _cache.delete(t); }
 
-module.exports = { exigirLogin, exigirAdmin, usuarioDaRequisicao, usuarioDoToken, tokenDe, limparCacheDoUsuario, _cache };
+module.exports = { exigirLogin, exigirAdmin, usuarioDaRequisicao, usuarioDoToken, tokenDe, limparCacheDoUsuario, _cache, _autocadastroPode: autocadastroPode };

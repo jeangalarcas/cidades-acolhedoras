@@ -178,6 +178,17 @@
     <button type="button" class="ver-senha" onclick="verSenha('senha', this)" title="Mostrar senha" aria-label="Mostrar senha">👁</button>
   </div>
   <button type="button" class="link-esqueci" onclick="esqueciSenha()">Esqueci minha senha</button>
+  <button type="button" class="link-esqueci" id="link-cadastro" onclick="abrirCadastro(true)" style="display:none;margin-left:12px">Não tem acesso? Cadastre-se</button>
+  </div>
+
+  <!-- Autocadastro (F017): só nos municípios em que a prefeitura abriu; o convite chega por e-mail e a senha é criada pelo link -->
+  <div id="bloco-cadastro" style="display:none">
+    <label for="cad-nome">Nome</label>
+    <input type="text" id="cad-nome" maxlength="120" autocomplete="name" placeholder="seu nome completo">
+    <label for="cad-mun">Município</label>
+    <select id="cad-mun" style="width:100%;padding:10px;border-radius:8px;border:1px solid #cfd8d3;font-size:14px;background:#fff;color:#1b2a22"></select>
+    <p id="cad-info" style="font-size:11px;color:#6b7c74;margin:6px 0 0">Você vai receber um convite por e-mail para criar a sua senha (nenhuma senha é digitada aqui). O acesso vale só para o município escolhido, com as permissões definidas pela prefeitura.</p>
+    <button type="button" class="link-esqueci" onclick="abrirCadastro(false)">← Voltar ao login</button>
   </div>
 
   <!-- Alterar minha senha (usuário logado: login.html?trocar=1) -->
@@ -248,6 +259,7 @@
     mostrarRegra();
     if (abrirRecuperacao()) return;
     if (abrirTroca()) return;
+    carregarAbertos();
     const session = localStorage.getItem('sga_session');
     if (session) {
       try {
@@ -320,7 +332,7 @@
 
   // Enter para fazer login (ou salvar a nova senha)
   document.addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') (modoTroca ? trocarSenha() : modoNovaSenha ? salvarNovaSenha() : fazerLogin());
+    if (e.key === 'Enter') (modoTroca ? trocarSenha() : modoNovaSenha ? salvarNovaSenha() : modoCadastro ? pedirCadastro() : fazerLogin());
   });
 
   // ── Mostrar/ocultar senha ───────────────────────────────────────────────
@@ -339,6 +351,42 @@
     if (!texto) return;
     const el = tipo === 'erro' ? erro : aviso;
     el.textContent = texto; el.style.display = 'block';
+  }
+
+  // ── Autocadastro (F017): o servidor do SGA confere o limite por endereço e manda o convite; nenhuma senha passa por aqui ──
+  function escHtml(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function carregarAbertos() {
+    fetch(API_SGA + '/api/autocadastro/abertos', { signal: AbortSignal.timeout(15000) })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        const l = d && Array.isArray(d.municipios) ? d.municipios : [];
+        if (!l.length) return;
+        document.getElementById('cad-mun').innerHTML = l.map(function (m) { return '<option value="' + escHtml(m.cod_ibge) + '">' + escHtml(m.nome || ('Município ' + m.cod_ibge)) + '</option>'; }).join('');
+        document.getElementById('link-cadastro').style.display = 'inline-block';
+      }).catch(function () {});
+  }
+  let modoCadastro = false;
+  function abrirCadastro(abrir) {
+    modoCadastro = !!abrir; mensagem(null, '');
+    document.getElementById('bloco-login').style.display = abrir ? 'none' : 'block';
+    document.getElementById('bloco-cadastro').style.display = abrir ? 'block' : 'none';
+    const h2 = document.querySelector('h2'); if (h2) h2.textContent = abrir ? 'Pedir acesso' : 'Acesso ao Sistema';
+    const btn = document.getElementById('btn-login');
+    btn.innerHTML = abrir ? 'Pedir acesso' : 'Entrar no Sistema'; btn.onclick = abrir ? pedirCadastro : fazerLogin;
+  }
+  async function pedirCadastro() {
+    const email = document.getElementById('email').value.trim(), nome = document.getElementById('cad-nome').value.trim(), mun = document.getElementById('cad-mun').value;
+    if (!nome) return mensagem('erro', 'Informe o seu nome.');
+    if (!email) return mensagem('erro', 'Informe o seu e-mail.');
+    const btn = document.getElementById('btn-login'); btn.disabled = true; btn.innerHTML = 'Enviando…';
+    try {
+      const r = await fetch(API_SGA + '/api/cadastro/' + encodeURIComponent(mun) + '/autocadastro', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email, nome: nome }), signal: AbortSignal.timeout(45000) });
+      const d = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(d.erro || ('erro ' + r.status));
+      mensagem('aviso', d.mensagem || 'Pedido recebido.');
+    } catch (e) { mensagem('erro', e.message); }
+    finally { btn.disabled = false; btn.innerHTML = 'Pedir acesso'; }
   }
 
   // ── Esqueci minha senha: o Supabase Auth envia um link de recuperação ──

@@ -36,10 +36,11 @@ const GestaoUsuarios = {
       const perf = (u.perfis || []).map(p => nomeMun(p.cod_ibge) + ': ' + e(p.perfil)).concat((u.tecnico_em || []).map(c => nomeMun(c) + ': técnico responsável'));
       return '<tr data-id="' + e(u.id) + '"' + (u.inativo ? ' style="opacity:.6"' : '') + '><td>' + e(u.email) + (eu ? ' <span style="color:var(--text-3)">(você)</span>' : '') + '</td>' +
         '<td><span class="us-nome">' + e(u.nome || '—') + '</span> <button class="btn btn-outline" data-us="nome" style="padding:1px 6px;font-size:11px" title="Corrigir o nome">✎</button></td>' +
-        '<td>' + sit + '</td><td>' + (u.admin ? '<b>administrador</b>' : 'usuário') + '</td><td>' + (perf.length ? perf.join('<br>') : '<span style="color:var(--text-3)">—</span>') + '</td>' +
+        '<td>' + sit + '</td><td>' + (u.admin ? '<b>administrador</b>' : 'usuário') + (u.autocadastro != null && !u.admin ? '<br><span style="color:var(--text-3)">autocadastro, só ' + nomeMun(u.autocadastro) + '</span>' : '') + '</td><td>' + (perf.length ? perf.join('<br>') : '<span style="color:var(--text-3)">—</span>') + '</td>' +
         '<td style="white-space:nowrap">' + (u.ultimo_acesso ? e(AcessosPage._quando(u.ultimo_acesso)) : '<span style="color:var(--text-3)">nunca</span>') + '</td>' +
         '<td style="white-space:nowrap">' + (eu ? '' : '<button class="btn btn-outline" data-us="situacao" style="padding:2px 8px;font-size:11px">' + (u.inativo ? 'Reativar' : 'Inativar') + '</button> ') +
-          (eu && u.admin ? '' : '<button class="btn btn-outline" data-us="admin" style="padding:2px 8px;font-size:11px">' + (u.admin ? 'Tirar administrador' : 'Tornar administrador') + '</button>') + '</td></tr>';
+          (eu && u.admin ? '' : '<button class="btn btn-outline" data-us="admin" style="padding:2px 8px;font-size:11px">' + (u.admin ? 'Tirar administrador' : 'Tornar administrador') + '</button>') +
+          (u.autocadastro != null && !u.admin ? ' <button class="btn btn-outline" data-us="liberar" style="padding:2px 8px;font-size:11px" title="Deixa de ficar preso ao município do autocadastro">Liberar</button>' : '') + '</td></tr>';
     };
     alvo.innerHTML = '<div class="card" id="us-sec"><div class="card-header"><div class="card-title">Cadastro de usuários (' + d.total + ')</div></div>' +
       '<div style="padding:0 14px 6px;font-size:11px;color:var(--text-3)">Inativar bloqueia a entrada e qualquer ação na hora, sem apagar o usuário nem o que ele registrou; reativar desfaz. ' +
@@ -71,6 +72,7 @@ const GestaoUsuarios = {
       try {
         if (acao === 'nome-ok') { await self._req('PUT', '/' + u.id + '/nome', { nome: tr.querySelector('.us-in').value.trim() }); return self.montar('Nome de ' + u.email + ' gravado.'); }
         if (acao === 'situacao') { await self._req('PUT', '/' + u.id + '/situacao', { ativo: u.inativo }); return self.montar(u.inativo ? u.email + ' reativado.' : u.email + ' inativado: não entra nem faz nada a partir de agora.'); }
+        if (acao === 'liberar') { await self._req('PUT', '/' + u.id + '/liberar'); return self.montar(u.email + ' liberado: deixou de ficar preso ao município do autocadastro.'); }
         if (acao === 'admin') { await self._req('PUT', '/' + u.id + '/admin', { admin: !u.admin }); return self.montar(u.admin ? u.email + ' deixou de ser administrador.' : u.email + ' agora é administrador.'); }
       } catch (err) { bt.disabled = false; msg('Não foi possível: ' + err.message, true); }
     };

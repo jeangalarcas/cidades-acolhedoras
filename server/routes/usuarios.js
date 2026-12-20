@@ -12,6 +12,7 @@
  *   PUT /api/usuarios/:id/situacao            { ativo }   (não vale para si mesmo)
  *   PUT /api/usuarios/:id/admin               { admin }   (ninguém tira o próprio perfil de administrador)
  *   PUT /api/usuarios/:id/nome                { nome }
+ *   PUT /api/usuarios/:id/liberar             tira a restrição do autocadastro (F017): passa a ser usuário comum, sem ficar preso a um município
  */
 const express = require('express');
 const router = express.Router();
@@ -45,6 +46,7 @@ const usuarioSaida = u => ({
   id: u.id, email: u.email || '', nome: (u.user_metadata && (u.user_metadata.nome || u.user_metadata.name)) || null,
   criado_em: u.created_at || null, ultimo_acesso: u.last_sign_in_at || null, convidado_em: u.invited_at || null, confirmado: !!(u.email_confirmed_at || u.confirmed_at),
   inativo: !!(u.banned_until && Date.parse(u.banned_until) > Date.now()), admin: !!(u.app_metadata && u.app_metadata.role === 'admin'),
+  autocadastro: u.app_metadata && u.app_metadata.origem === 'autocadastro' ? (parseInt(u.app_metadata.municipio, 10) || 0) : null,   // F017: município do autocadastro
 });
 async function todos() {
   const out = [];
@@ -105,6 +107,10 @@ router.put('/:id/admin', exigirAdmin, rota(async (req, res) => {
   if (typeof adm !== 'boolean') throw erroHttp(400, 'informe admin: verdadeiro ou falso');
   if (id === req.usuario.id && !adm) throw erroHttp(400, 'você não pode tirar o próprio perfil de administrador');
   res.json({ ok: true, usuario: await atualizar(id, { app_metadata: { role: adm ? 'admin' : 'usuario' } }) });
+}));
+router.put('/:id/liberar', exigirAdmin, rota(async (req, res) => {
+  const id = idDe(req);
+  res.json({ ok: true, usuario: await atualizar(id, { app_metadata: { origem: null, municipio: null } }) });   // chave nula: o Supabase Auth apaga a chave do app_metadata
 }));
 router.put('/:id/nome', exigirAdmin, rota(async (req, res) => {
   const id = idDe(req), nome = String((req.body || {}).nome || '').trim().replace(/\s+/g, ' ');

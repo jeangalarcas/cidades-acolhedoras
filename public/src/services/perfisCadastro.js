@@ -41,7 +41,8 @@ const PerfisCadastro = {
             '<td>' + E(u.concedido_por || '') + (u.concedido_em ? ' · ' + E(new Date(u.concedido_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) : '') + '</td><td><button class="cdt-b" data-pf="ligar">Gravar</button></td></tr>').join('')
           : '<tr><td colspan="4" class="cdt-cinza">Nenhum usuário com perfil neste município.</td></tr>') + '</tbody></table>' +
       '<div class="bc-form" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px"><label style="flex:1;min-width:220px">E-mail de login do usuário <input id="pf-email" type="text" maxlength="254" autocomplete="off" placeholder="nome@prefeitura.gov.br"></label>' +
-        '<label style="min-width:200px">Perfil <select id="pf-perfil-novo">' + opcoes(null) + '</select></label><button class="cdt-b cdt-pri" data-pf="ligar-novo">Dar o perfil</button></div>';
+        '<label style="min-width:200px">Perfil <select id="pf-perfil-novo">' + opcoes(null) + '</select></label><button class="cdt-b cdt-pri" data-pf="ligar-novo">Dar o perfil</button></div>' +
+      '<h4 style="margin:12px 0 2px;font-size:12.5px">Autocadastro</h4><div id="pf-auto"><div class="cdt-nota">Carregando…</div></div>';
     const msg = (t, erro) => { const m = alvo.querySelector('#pf-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); if (erro) m.scrollIntoView({ block: 'nearest' }); };
     const ler = bloco => ({ nome: bloco.querySelector('.pf-nome').value.trim(), descricao: bloco.querySelector('.pf-desc').value.trim(),
       permissoes: Object.fromEntries([...bloco.querySelectorAll('[data-rec]')].map(c => [c.dataset.rec, c.checked])) });
@@ -62,6 +63,43 @@ const PerfisCadastro = {
         return fazer(bt, () => this._req('PUT', '/acesso/usuario', { email: alvo.querySelector('#pf-email').value.trim(), perfil_id: Number(v) }), 'Perfil dado ao usuário: vale na hora.'); }
     };
     if (C) C._acessoCache = null;     // o próprio administrador volta a ler o acesso na próxima tela
+    this._autocadastro(alvo.querySelector('#pf-auto'), d.perfis);
+  },
+
+  /** F017: o administrador abre o autocadastro do município, escolhe o perfil de quem se cadastra e o limite por endereço IP */
+  async _autocadastro(alvo, perfis, aviso) {
+    if (!alvo) return;
+    const C = this._C(), E = x => C.esc(x);
+    let d;
+    try { d = await this._req('GET', '/autocadastro/config'); }
+    catch (e) { alvo.innerHTML = '<div class="cdt-nota">' + E(e.status === 503 ? 'O autocadastro ainda não está habilitado neste ambiente.' : e.message) + '</div>'; return; }
+    const quando = t => E(new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
+    const RES = { convidado: 'convite enviado', existente: 'e-mail já cadastrado', falha: 'falhou' };
+    alvo.innerHTML = '<div class="cdt-nota">Com o autocadastro aberto, a tela de login mostra “Não tem acesso? Cadastre-se”: a pessoa informa nome e e-mail e recebe um convite para criar a senha. ' +
+        'Ela entra só neste município, com o perfil escolhido abaixo, e vê aqui o que todo usuário logado vê (por exemplo, o mapa e as fichas do cadastro, sem dados pessoais). ' +
+        'O limite por endereço de internet é conferido no servidor. ' + E(d.aviso_email) + '</div>' +
+      '<div class="bc-msg" id="pf-auto-msg">' + E(aviso || '') + '</div>' +
+      '<div class="bc-form" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px">' +
+        '<label style="flex-direction:row;align-items:center;gap:5px"><input type="checkbox" id="pf-auto-on"' + (d.habilitado ? ' checked' : '') + '> aberto</label>' +
+        '<label style="min-width:200px">Perfil de quem se cadastra <select id="pf-auto-perfil"><option value="">— escolha —</option>' +
+          perfis.map(p => '<option value="' + p.id + '"' + (p.id === d.perfil_id ? ' selected' : '') + '>' + E(p.nome) + '</option>').join('') + '</select></label>' +
+        '<label>Cadastros por endereço IP <input type="number" id="pf-auto-lim" min="1" max="100" step="1" value="' + E(d.limite_por_ip) + '" style="width:70px"></label>' +
+        '<label>a cada (dias) <input type="number" id="pf-auto-dias" min="1" max="365" step="1" value="' + E(d.periodo_dias) + '" style="width:70px"></label>' +
+        '<button class="cdt-b cdt-pri" id="pf-auto-salvar">Gravar</button></div>' +
+      '<div class="cdt-nota">Padrão: ' + d.padrao.limite_por_ip + ' cadastro por endereço a cada ' + d.padrao.periodo_dias + ' dias (Luiziana nº 21). ' +
+        (d.definido ? 'Alterado por ' + E(d.atualizado_por || '—') + ' em ' + quando(d.atualizado_em) + '.' : 'Ainda fechado: nunca foi configurado.') + '</div>' +
+      (d.pedidos.length ? '<div style="max-height:200px;overflow:auto"><table class="bc-tab" id="pf-auto-ped"><thead><tr><th>Quando</th><th>E-mail</th><th>Endereço IP</th><th>Resultado</th></tr></thead><tbody>' +
+          d.pedidos.map(x => '<tr><td style="white-space:nowrap">' + quando(x.criado_em) + '</td><td>' + E(x.email) + '</td><td>' + E(x.ip) + '</td><td>' + E(RES[x.resultado] || x.resultado) + (x.detalhe ? ' · ' + E(x.detalhe) : '') + '</td></tr>').join('') +
+          '</tbody></table></div>' : '<div class="cdt-nota">Nenhum pedido de autocadastro ainda.</div>');
+    alvo.querySelector('#pf-auto-salvar').onclick = async () => {
+      const bt = alvo.querySelector('#pf-auto-salvar'), msg = alvo.querySelector('#pf-auto-msg'), v = alvo.querySelector('#pf-auto-perfil').value;
+      bt.disabled = true;
+      try {
+        const r = await this._req('PUT', '/autocadastro/config', { habilitado: alvo.querySelector('#pf-auto-on').checked, perfil_id: v ? Number(v) : null,
+          limite_por_ip: Number(alvo.querySelector('#pf-auto-lim').value), periodo_dias: Number(alvo.querySelector('#pf-auto-dias').value) });
+        await this._autocadastro(alvo, perfis, r.habilitado ? 'Autocadastro aberto: quem se cadastrar recebe o perfil ' + r.perfil + '.' : 'Autocadastro fechado.');
+      } catch (e) { bt.disabled = false; msg.textContent = e.message; msg.classList.add('erro'); }
+    };
   },
 };
 window.PerfisCadastro = PerfisCadastro;

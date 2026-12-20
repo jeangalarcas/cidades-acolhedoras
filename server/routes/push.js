@@ -49,7 +49,7 @@ router.post('/inscrever', async (req, res) => {
     if (!m.rows.length) return res.status(400).json({ erro: 'município desconhecido' });
 
     const usuario = await usuarioDaRequisicao(req);          // gestor = quem está logado no painel
-    const publico = usuario ? 'gestor' : 'cidadao';
+    const publico = usuario && !usuario.autocadastro ? 'gestor' : 'cidadao';   // autocadastro (F017) não recebe avisos de gestor
     await db.query(
       `INSERT INTO sga_privado.push_inscricoes (endpoint, p256dh, auth, cod_ibge, municipio_nome, publico)
        VALUES ($1,$2,$3,$4,$5,$6)

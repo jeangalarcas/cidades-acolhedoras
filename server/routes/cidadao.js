@@ -102,7 +102,7 @@ const acessos = require('./acessos');
 const { assinarFotos } = require('../fotosAssinadas');
 async function gestorOk(req) {
   const u = await usuarioDaRequisicao(req);
-  if (u) { req.usuario = u; return true; }
+  if (u && !u.autocadastro) { req.usuario = u; return true; }   // quem se autocadastrou não é gestor dos relatos (F017)
   return !!chaveOk(req);
 }
 
