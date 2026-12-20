@@ -8,7 +8,7 @@
  */
 const express = require('express');
 const router = express.Router();
-const { exigirAdmin } = require('../auth');
+const PERM = require('../permissoes');   // F018: configurar o que é público conforme o perfil
 const P = require('../publicoCadastro');
 const M = require('../cadastroMemorial');
 
@@ -24,12 +24,12 @@ const rota = fn => async (req, res) => {
 };
 const limite = (req, n) => require('./solicitacoes').h.limite(req, 'cadastro-publico', n);
 
-router.get('/:ibge/publico/campos', exigirAdmin, rota(async (req, res, ibge) => {
+router.get('/:ibge/publico/campos', PERM.exigirPermissao('configuracao'), rota(async (req, res, ibge) => {
   const camadas = [];
   for (const k of Object.keys(P.CAMADAS)) { const c = await P.catalogo(ibge, k); if (c) camadas.push({ camada: k, rotulo: P.CAMADAS[k].rotulo, campos: c }); }
   res.set('Cache-Control', 'no-store').json({ camadas, nunca: P.NUNCA });
 }));
-router.put('/:ibge/publico/campos', exigirAdmin, rota(async (req, res, ibge) => {
+router.put('/:ibge/publico/campos', PERM.exigirPermissao('configuracao'), rota(async (req, res, ibge) => {
   const mudaram = await P.gravar(ibge, (req.body || {}).escolhas, String(req.usuario.email || '').toLowerCase());
   res.json({ ok: true, mudaram });
 }));

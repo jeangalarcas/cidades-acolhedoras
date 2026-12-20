@@ -102,6 +102,9 @@ test('armazenamento: envia, assina com validade curta e nome de download, e excl
 
 /* ── banco simulado e rotas ─────────────────────────────────────────────── */
 const consultas = [], anexos = [];
+/** consultas com os dados do pedido (fora a leitura do perfil do usuário no município, F018) */
+const dados = () => consultas.filter(c => !/seg_usuario_perfis/.test(c.sql));
+
 let semTabela = false, falhaNoInsert = false, existeFeicao = true, qtdNaFeicao = 0;
 const dbPath = path.join(__dirname, '..', 'db.js');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
@@ -152,7 +155,7 @@ test('anexos: ler exige login; enviar e excluir exigem o perfil admin, e o arqui
   assert.strictEqual((await enviarArq(null, PDF, 'a.pdf', { camada: 'lotes', id: 1 })).status, 401);
   assert.strictEqual((await enviarArq('tok-comum', PDF, 'a.pdf', { camada: 'lotes', id: 1 })).status, 403);
   assert.strictEqual((await chamar('DELETE', '/api/cadastro/4307906/anexo/1', 'tok-comum', { motivo: 'motivo válido' })).status, 403);
-  assert.strictEqual(chamadasStorage.length, 0, 'nada foi ao armazenamento'); assert.strictEqual(consultas.length, 0, 'nada foi ao banco');
+  assert.strictEqual(chamadasStorage.length, 0, 'nada foi ao armazenamento'); assert.strictEqual(dados().length, 0, 'nada foi ao banco');
 });
 
 test('anexos: envio conferido antes de gravar; o arquivo vai ao bucket privado com caminho aleatório', async () => {

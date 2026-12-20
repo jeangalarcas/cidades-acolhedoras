@@ -15,6 +15,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
+const PERM = require('../permissoes');   // F018: pesquisa e edição por camada conforme o perfil no município
 const M = require('../cadastroMemorial');
 
 const CAMADAS = {
@@ -178,7 +179,7 @@ router.get('/:ibge/camada/:camada', exigirLogin, async (req, res) => {
 });
 
 /* GET /:ibge/busca?q= */
-router.get('/:ibge/busca', exigirLogin, async (req, res) => {
+router.get('/:ibge/busca', PERM.exigirPermissao('pesquisa'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const q = String(req.query.q || '').trim().slice(0, 80);
   if (q.length < 2) return res.status(400).json({ erro: 'digite pelo menos 2 caracteres' });
@@ -553,7 +554,7 @@ const registrar = (q, ibge, camada, id, operacao, motivo, u, grupo, antes, depoi
 
 /* POST /:ibge/feicoes — inclui feições; "substitui" retira, na mesma ação, as feições de origem (unificação, desmembramento).
  * Corpo: { camada, motivo, feicoes: [{ geometry (graus), properties }], substitui: [ids] } */
-router.post('/:ibge/feicoes', exigirAdmin, async (req, res) => {
+router.post('/:ibge/feicoes', PERM.exigirPermissao(req => 'edicao:' + String((req.body || {}).camada || '')), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const c = req.body || {}, def = CAMADAS[c.camada];
   if (!def) return res.status(400).json({ erro: 'camada inválida (' + NOMES_CAMADAS + ')' });
@@ -592,7 +593,7 @@ router.post('/:ibge/feicoes', exigirAdmin, async (req, res) => {
 });
 
 /* PUT /:ibge/feicao/:camada/:id — altera dados e/ou geometria. Corpo: { motivo, properties?, geometry? } */
-router.put('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
+router.put('/:ibge/feicao/:camada/:id', PERM.exigirPermissao(req => 'edicao:' + req.params.camada), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const def = CAMADAS[req.params.camada], id = parseInt(req.params.id, 10), c = req.body || {};
   if (!def || !(id > 0)) return res.status(400).json({ erro: 'camada ou feição inválida' });
@@ -626,7 +627,7 @@ router.put('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
 });
 
 /* DELETE /:ibge/feicao/:camada/:id — exclui (o estado fica no histórico e pode ser restaurado). Corpo: { motivo } */
-router.delete('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
+router.delete('/:ibge/feicao/:camada/:id', PERM.exigirPermissao(req => 'edicao:' + req.params.camada), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const def = CAMADAS[req.params.camada], id = parseInt(req.params.id, 10);
   if (!def || !(id > 0)) return res.status(400).json({ erro: 'camada ou feição inválida' });
@@ -644,7 +645,7 @@ router.delete('/:ibge/feicao/:camada/:id', exigirAdmin, async (req, res) => {
 });
 
 /* GET /:ibge/historico?camada=&id=&limite= — alterações (sem as geometrias); login */
-router.get('/:ibge/historico', exigirLogin, async (req, res) => {
+router.get('/:ibge/historico', PERM.exigirPermissao('auditoria'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const camada = CAMADAS[req.query.camada] ? req.query.camada : null, id = parseInt(req.query.id, 10) || null;
   const limite = Math.min(200, Math.max(1, parseInt(req.query.limite, 10) || 50));
@@ -669,7 +670,7 @@ router.get('/:ibge/historico', exigirLogin, async (req, res) => {
 });
 
 /* GET /:ibge/historico/:hid — uma alteração com o antes e o depois (dados e geometria); login */
-router.get('/:ibge/historico/:hid', exigirLogin, async (req, res) => {
+router.get('/:ibge/historico/:hid', PERM.exigirPermissao('auditoria'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const hid = parseInt(req.params.hid, 10); if (!(hid > 0)) return res.status(400).json({ erro: 'registro inválido' });
   try {
@@ -683,10 +684,14 @@ router.get('/:ibge/historico/:hid', exigirLogin, async (req, res) => {
 /* POST /:ibge/historico/:hid/restaurar — volta a feição ao estado de ANTES daquela alteração. Corpo: { motivo }
  *   alteração → regrava os dados e a geometria anteriores;  exclusão → recria a feição com o mesmo id;
  *   inclusão  → retira a feição incluída.  A restauração também fica no histórico. */
-router.post('/:ibge/historico/:hid/restaurar', exigirAdmin, async (req, res) => {
+router.post('/:ibge/historico/:hid/restaurar', PERM.exigirPermissao('*edicao'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const hid = parseInt(req.params.hid, 10); if (!(hid > 0)) return res.status(400).json({ erro: 'registro inválido' });
   const motivo = motivoDe(req, res); if (motivo == null) return;
+  try {   // a permissão é a de editar a camada do registro
+    const cam = (await db.query(`SELECT camada FROM cad_historico WHERE cod_ibge = $1 AND id = $2`, [ibge, hid])).rows[0];
+    if (cam && !(await PERM.pode(req, ibge, 'edicao:' + cam.camada))) return res.status(403).json({ erro: PERM.texto403('edicao:' + cam.camada) });
+  } catch (e) { return falhaEdicao(res, e); }
   try {
     const r = await transacao(async q => {
       const h = await q(`SELECT camada, feicao_id, operacao, antes FROM cad_historico WHERE cod_ibge = $1 AND id = $2`, [ibge, hid]);
@@ -840,7 +845,7 @@ async function epsgDoMunicipio(ibge) {
   if (u) _epsgMun.set(ibge, u);
   return u;
 }
-router.post('/:ibge/consulta/lotes', exigirLogin, async (req, res) => {
+router.post('/:ibge/consulta/lotes', PERM.exigirPermissao('pesquisa'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const c = req.body || {}, num = v => (v == null || v === '' ? null : Number(String(v).replace(',', '.')));
   const quadra = String(c.quadra || '').trim().slice(0, 80), rua = String(c.logradouro || '').trim().slice(0, 120), insc = String(c.inscricao || '').replace(/\D/g, '').slice(0, 40);

@@ -9,6 +9,9 @@ const path = require('node:path');
 process.env.SUPABASE_URL = 'https://exemplo.supabase.co';
 process.env.SUPABASE_ANON_KEY = 'anon-teste';
 const consultas = []; let dupDe = null, vazia = false, quebra = false, inclusoes = 3, comHistorico = true;
+
+/** consultas com os dados do pedido (fora a leitura do perfil do usuário no município, F018) */
+const dados = () => consultas.filter(c => !/seg_usuario_perfis/.test(c.sql));
 const dbPath = path.join(__dirname, '..', 'db.js');
 const responder = async (sql, params) => {
   const s = sql.replace(/\s+/g, ' ').trim(); consultas.push({ sql: s, params });
@@ -72,14 +75,14 @@ test('acesso e entrada: só administrador; nada chega ao banco antes da conferê
     assert.strictEqual((await chamar(acao, null, { camada: 'bairros' })).status, 401);
     assert.strictEqual((await chamar(acao, 'tok-comum', { camada: 'bairros' })).status, 403);
     assert.strictEqual((await chamar(acao, 'tok-admin', { camada: 'pessoas', feicoes: [F({ nome: 'x' })] })).status, 400);
-    assert.strictEqual(consultas.length, 0, acao);
+    assert.strictEqual(dados().length, 0, acao);
   }
   assert.strictEqual((await chamar('gravar', 'tok-admin', { camada: 'bairros', motivo: 'carga', feicoes: [] })).status, 400);
   assert.strictEqual((await chamar('gravar', 'tok-admin', { camada: 'bairros', motivo: 'carga', feicoes: Array(201).fill(F({ nome: 'x' })) })).status, 400);
   assert.strictEqual((await chamar('gravar', 'tok-admin', { camada: 'bairros', motivo: 'abc', feicoes: [F({ nome: 'x' })] })).status, 400);
   assert.strictEqual((await chamar('gravar', 'tok-admin', { camada: 'bairros', motivo: 'carga do arquivo', grupo: 'x; drop', feicoes: [F({ nome: 'x' })] })).status, 400);
   assert.strictEqual((await chamar('desfazer', 'tok-admin', { camada: 'bairros', motivo: 'desfazer carga' })).status, 400);
-  assert.strictEqual(consultas.length, 0);
+  assert.strictEqual(dados().length, 0);
 });
 
 test('conferir: inválidas sem consulta; válidas com a geometria corrigida e a duplicada apontada', async () => {

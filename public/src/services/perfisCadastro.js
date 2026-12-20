@@ -1,0 +1,67 @@
+/**
+ * SGA — Perfis e permissões do município (F018), na janela "BIC e acesso" (só o administrador).
+ * O administrador cria perfis (por exemplo "Fiscal", "Cadastrador", "Consulta"), marca o que cada um pode
+ * (pesquisar, ver arquivos, anexar, configurar, editar cada camada) e liga cada usuário, pelo e-mail de login, a um perfil.
+ * O servidor confere a permissão em cada requisição: a mudança vale na hora. Usuário sem perfil só pesquisa e vê arquivos.
+ * Dados pessoais continuam só para o administrador e os técnicos responsáveis (lista acima, na mesma janela).
+ */
+const PerfisCadastro = {
+  _C() { return window.CadastroMapa; },
+  _req(metodo, caminho, corpo) { return BicCadastro._req(metodo, caminho, corpo); },
+
+  async montar(alvo, aviso) {
+    if (!alvo) return;
+    const C = this._C(), E = x => C.esc(x);
+    let d;
+    try { d = await this._req('GET', '/perfis'); }
+    catch (e) { alvo.innerHTML = '<div class="cdt-nota">' + E(e.status === 503 ? 'Os perfis e permissões ainda não estão habilitados neste ambiente.' : e.message) + '</div>'; return; }
+    const rot = {}; d.recursos.forEach(r => { rot[r.chave] = r.rotulo; });
+    const semPerfil = d.sem_perfil.map(k => rot[k] || k).join('; ');
+    const caixas = marcadas => '<div class="pf-rec">' + d.recursos.map(r => '<label title="' + E(r.rotulo) + '"><input type="checkbox" data-rec="' + E(r.chave) + '"' +
+      ((marcadas || []).includes(r.chave) ? ' checked' : '') + '> ' + E(r.rotulo) + '</label>').join('') + '</div>';
+    const opcoes = sel => '<option value="">— sem perfil (só pesquisa e arquivos) —</option>' + d.perfis.map(p => '<option value="' + p.id + '"' + (p.id === sel ? ' selected' : '') + '>' + E(p.nome) + '</option>').join('');
+    alvo.innerHTML = '<style>.pf-rec{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:2px 10px;font-size:11.5px;margin:4px 0}.pf-rec label{display:flex;gap:4px;align-items:flex-start;color:#222}' +
+        '.pf-perfil{border:1px solid #d6dcd9;border-radius:5px;padding:6px 8px;margin:6px 0;background:#fbfcfb}.pf-perfil summary{cursor:pointer;font-weight:600;color:#223}.pf-perfil .pf-m{font-weight:400;color:#556;font-size:11px}</style>' +
+      '<div class="cdt-nota">Cada perfil diz o que o usuário pode fazer neste município; o servidor confere em cada requisição, então a mudança vale na hora. ' +
+        'Usuário sem perfil: ' + E(semPerfil) + '. O administrador pode tudo. Ver e alterar dados pessoais continua dependendo da indicação de técnico responsável.</div>' +
+      '<div class="bc-msg" id="pf-msg">' + E(aviso || '') + '</div>' +
+      (d.perfis.length ? d.perfis.map(p => '<details class="pf-perfil" data-pid="' + p.id + '"><summary>' + E(p.nome) + ' <span class="pf-m">· ' + p.permissoes.length + ' permissões · ' + p.membros.length + ' usuário(s)' +
+          (p.atualizado_por ? ' · alterado por ' + E(p.atualizado_por) : '') + '</span></summary>' +
+          '<div class="bc-form"><label>Nome <input type="text" class="pf-nome" maxlength="80" value="' + E(p.nome) + '"></label>' +
+          '<label>Descrição (opcional) <input type="text" class="pf-desc" maxlength="300" value="' + E(p.descricao || '') + '"></label></div>' + caixas(p.permissoes) +
+          '<div class="cdt-nota">Usuários neste perfil: ' + (p.membros.length ? p.membros.map(E).join(', ') : 'nenhum') + '</div>' +
+          '<div class="cdt-acoes"><button class="cdt-b cdt-pri" data-pf="gravar">Gravar perfil</button><button class="cdt-b" data-pf="excluir"' + (p.membros.length ? ' disabled title="Mude o perfil dos usuários antes de excluir"' : '') + '>Excluir perfil</button></div></details>').join('')
+        : '<div class="cdt-nota">Nenhum perfil criado ainda: todo usuário que não é administrador só pesquisa e vê arquivos.</div>') +
+      '<details class="pf-perfil" id="pf-novo"><summary>＋ Novo perfil</summary><div class="bc-form"><label>Nome <input type="text" class="pf-nome" maxlength="80" placeholder="ex.: Fiscal de obras"></label>' +
+        '<label>Descrição (opcional) <input type="text" class="pf-desc" maxlength="300"></label></div>' + caixas(d.sem_perfil) +
+        '<div class="cdt-acoes"><button class="cdt-b cdt-pri" data-pf="criar">Criar perfil</button></div></details>' +
+      '<h4 style="margin:10px 0 2px;font-size:12.5px">Perfil de cada usuário</h4>' +
+      '<table class="bc-tab" id="pf-usu"><thead><tr><th>E-mail de login</th><th>Perfil</th><th>Desde</th><th></th></tr></thead><tbody>' +
+        (d.usuarios.length ? d.usuarios.map(u => '<tr data-email="' + E(u.email) + '"><td>' + E(u.email) + (u.ja_acessou ? '' : ' <span class="cdt-cinza">(ainda não acessou)</span>') + '</td><td><select class="pf-sel">' + opcoes(u.perfil_id) + '</select></td>' +
+            '<td>' + E(u.concedido_por || '') + (u.concedido_em ? ' · ' + E(new Date(u.concedido_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) : '') + '</td><td><button class="cdt-b" data-pf="ligar">Gravar</button></td></tr>').join('')
+          : '<tr><td colspan="4" class="cdt-cinza">Nenhum usuário com perfil neste município.</td></tr>') + '</tbody></table>' +
+      '<div class="bc-form" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px"><label style="flex:1;min-width:220px">E-mail de login do usuário <input id="pf-email" type="text" maxlength="254" autocomplete="off" placeholder="nome@prefeitura.gov.br"></label>' +
+        '<label style="min-width:200px">Perfil <select id="pf-perfil-novo">' + opcoes(null) + '</select></label><button class="cdt-b cdt-pri" data-pf="ligar-novo">Dar o perfil</button></div>';
+    const msg = (t, erro) => { const m = alvo.querySelector('#pf-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); if (erro) m.scrollIntoView({ block: 'nearest' }); };
+    const ler = bloco => ({ nome: bloco.querySelector('.pf-nome').value.trim(), descricao: bloco.querySelector('.pf-desc').value.trim(),
+      permissoes: Object.fromEntries([...bloco.querySelectorAll('[data-rec]')].map(c => [c.dataset.rec, c.checked])) });
+    const fazer = async (bt, fn, ok) => { bt.disabled = true; try { await fn(); await this.montar(alvo, ok); } catch (e) { bt.disabled = false; msg(e.message, true); } };
+    alvo.onclick = ev => {
+      const bt = ev.target.closest('[data-pf]'); if (!bt || bt.disabled) return;
+      const acao = bt.dataset.pf, bloco = bt.closest('[data-pid]'), linha = bt.closest('tr[data-email]');
+      if (acao === 'criar') return fazer(bt, () => this._req('POST', '/perfis', ler(alvo.querySelector('#pf-novo'))), 'Perfil criado.');
+      if (acao === 'gravar') return fazer(bt, () => this._req('PUT', '/perfil/' + bloco.dataset.pid, ler(bloco)), 'Perfil gravado: vale na próxima ação de cada usuário dele.');
+      if (acao === 'excluir') {
+        if (bt.dataset.certo !== '1') { bt.dataset.certo = '1'; bt.textContent = 'Confirmar exclusão'; bt.classList.add('cdt-pri'); return; }
+        return fazer(bt, () => this._req('DELETE', '/perfil/' + bloco.dataset.pid), 'Perfil excluído.');
+      }
+      if (acao === 'ligar') { const v = linha.querySelector('.pf-sel').value;
+        return fazer(bt, () => this._req('PUT', '/acesso/usuario', { email: linha.dataset.email, perfil_id: v ? Number(v) : null }), v ? 'Perfil do usuário trocado: vale na hora.' : 'Perfil retirado: o usuário volta a só pesquisar e ver arquivos.'); }
+      if (acao === 'ligar-novo') { const v = alvo.querySelector('#pf-perfil-novo').value;
+        if (!v) return msg('Escolha o perfil.', true);
+        return fazer(bt, () => this._req('PUT', '/acesso/usuario', { email: alvo.querySelector('#pf-email').value.trim(), perfil_id: Number(v) }), 'Perfil dado ao usuário: vale na hora.'); }
+    };
+    if (C) C._acessoCache = null;     // o próprio administrador volta a ler o acesso na próxima tela
+  },
+};
+window.PerfisCadastro = PerfisCadastro;

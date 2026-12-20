@@ -269,7 +269,7 @@ window.TerritoriosCadastro = {
       if (p.querySelector('#tre-zona')) p.querySelector('#tre-zona').onclick = () => ViabilidadeCadastro.abrirZona(o.sigla, o.id);
       p.querySelectorAll('[data-lote]').forEach(a => { a.onclick = () => C.abrirLote(+a.dataset.lote); });
       if (p.querySelector('#tre-anexos') && window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#tre-anexos'), 'secoes', o.id);
-      C._admin().then(adm => { const a = document.getElementById('tre-adm'); if (!a || !adm || !this._ent || this._ent.id !== o.id) return;
+      C._pode('edicao:' + k).then(adm => { const a = document.getElementById('tre-adm'); if (!a || !adm || !this._ent || this._ent.id !== o.id) return;
         a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="tre-corr">✎ Corrigir dados</button><button class="cdt-b" id="tre-exc">🗑 Excluir do cadastro</button></div><div id="tre-form"></div>';
         a.querySelector('#tre-corr').onclick = () => this._form(k, o, 'corrigir'); a.querySelector('#tre-exc').onclick = () => this._form(k, o, 'excluir'); });
     } catch (e) { p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><div class="cdt-aviso">' + E(e.message) + '</div>'; p.querySelector('.cdt-x').onclick = () => C.fecharFicha(); }
@@ -306,7 +306,7 @@ window.TerritoriosCadastro = {
   async proporSecoes() {
     const C = this._C(), m = this._m(); if (!C || !m) return;
     if (!this.habilitadoSec()) return this._naoHabilitado('secoes');
-    if (!(await C._admin())) return C._status('Só o perfil administrador grava seções no cadastro.', true);
+    if (!(await C._pode('edicao:secoes'))) return C._status('Seu perfil neste município não permite gravar seções no cadastro.', true);
     if (m.getZoom() < 15) return C._status('Propor seções: aproxime o mapa (zoom 15 ou mais).', true);
     const b = m.getBounds(); C._status('Propondo seções para as quadras da tela…');
     let r; try { r = await C._get('/secoes/propor?bbox=' + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(7)).join(',')); }

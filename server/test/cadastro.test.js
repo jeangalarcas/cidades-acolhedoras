@@ -113,6 +113,9 @@ test('redação do memorial: começa em P1, fecha em P1 e declara datum, fuso e 
 
 /* ── rotas ──────────────────────────────────────────────────────────────── */
 const consultas = [];
+/** consultas com os dados do pedido (fora a leitura do perfil do usuário no município, F018) */
+const dados = () => consultas.filter(c => !/seg_usuario_perfis/.test(c.sql));
+
 let semTabela = false, semHistorico = false;
 const dbPath = path.join(__dirname, '..', 'db.js');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
@@ -190,7 +193,7 @@ test('camada: nome e bbox conferidos antes de ir ao banco', async () => {
   assert.strictEqual((await chamar('GET', B + '/camada/lotes?bbox=1,2,3', { token: 'tok-comum' })).status, 400);
   assert.strictEqual((await chamar('GET', B + '/camada/lotes?bbox=-51.34,-29.23,-51.36,-29.21', { token: 'tok-comum' })).status, 400, 'oeste maior que leste');
   assert.strictEqual((await chamar('GET', B + '/busca?q=a', { token: 'tok-comum' })).status, 400);
-  assert.strictEqual(consultas.length, 0);
+  assert.strictEqual(dados().length, 0);
 });
 
 test('importar: só o perfil admin; corpo grande aceito; campos do arquivo mapeados', async () => {
@@ -231,7 +234,8 @@ test('edição do cadastro: só admin, motivo obrigatório e nada gravado sem a 
   assert.strictEqual((await chamar('PUT', B + '/feicao/lotes/1', { token: 'tok-comum', corpo: { motivo: 'Correção de teste', properties: { cod_lote: 'X' } } })).status, 403);
   assert.strictEqual((await chamar('DELETE', B + '/feicao/lotes/1', { token: 'tok-comum', corpo: { motivo: 'Exclusão de teste' } })).status, 403);
   assert.strictEqual((await chamar('POST', B + '/historico/1/restaurar', { token: 'tok-comum', corpo: { motivo: 'Restauração de teste' } })).status, 403);
-  assert.strictEqual(consultas.length, 0, 'nada vai ao banco sem o perfil admin');
+  assert.strictEqual(dados().length, 0, 'nada vai ao banco sem a permissão de edição');
+  assert.ok(consultas.some(c => /seg_usuario_perfis/.test(c.sql)), 'a recusa vem do perfil do usuário no município');
   for (const motivo of [undefined, '', 'abc ']) {
     assert.strictEqual((await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: Object.assign({}, novo, { motivo }) })).status, 400, 'motivo: ' + motivo);
     assert.strictEqual((await chamar('PUT', B + '/feicao/lotes/1', { token: 'tok-admin', corpo: { motivo, properties: { cod_lote: 'X' } } })).status, 400);
@@ -239,7 +243,7 @@ test('edição do cadastro: só admin, motivo obrigatório e nada gravado sem a 
   }
   assert.strictEqual((await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: Object.assign({}, novo, { camada: 'logradouros' }) })).status, 400, 'polígono não entra em camada de linha');
   assert.strictEqual((await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: Object.assign({}, novo, { feicoes: [{ geometry: { type: 'Polygon', coordinates: [[[500, 0], [1, 0], [1, 1], [500, 0]]] } }] }) })).status, 400);
-  assert.strictEqual(consultas.length, 0, 'pedido inválido não chega ao banco');
+  assert.strictEqual(dados().length, 0, 'pedido inválido não chega ao banco');
   semHistorico = true;
   const r = await chamar('POST', B + '/feicoes', { token: 'tok-admin', corpo: novo });
   assert.strictEqual(r.status, 503); assert.match(r.corpo.erro, /nada foi gravado/);
@@ -266,7 +270,7 @@ test('consulta de lotes: login, pelo menos um critério e entorno conferido ante
     { logradouro: 'Rua X', alcance: 900 },
   ];
   for (const corpo of ruins) assert.strictEqual((await chamar('POST', U, { token: 'tok-comum', corpo })).status, 400, JSON.stringify(corpo));
-  assert.strictEqual(consultas.length, 0, 'nada foi ao banco');
+  assert.strictEqual(dados().length, 0, 'nada foi ao banco');
   const r = await chamar('POST', U, { token: 'tok-comum', corpo: { entorno: { geometry: pt, raio: 50 }, quadra: "22'3", areaMin: '100,5' } });
   assert.strictEqual(r.status, 200); assert.strictEqual(r.corpo.total, 0); assert.strictEqual(r.corpo.src.epsg, 31982);
   const q = consultas[consultas.length - 1];

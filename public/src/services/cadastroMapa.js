@@ -280,7 +280,7 @@ const CadastroMapa = {
       if (window.EdificacoesCadastro) EdificacoesCadastro.naFichaDoLote(p.querySelector('#cdt-edif'), f.id);
       if (window.BicCadastro) BicCadastro.naFicha(p.querySelector('#cdt-bic'), f.id);
       if (window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#cdt-anexos'), 'lotes', f.id);
-      this._admin().then(adm => { const a = document.getElementById('cdt-adm'); if (!a || !adm || !this._ficha || this._ficha.id !== f.id) return;
+      this._pode('edicao:lotes').then(adm => { const a = document.getElementById('cdt-adm'); if (!a || !adm || !this._ficha || this._ficha.id !== f.id) return;
         a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="cdt-corr">✎ Corrigir dados</button><button class="cdt-b" id="cdt-exc">🗑 Excluir do cadastro</button></div><div id="cdt-form"></div>';
         a.querySelector('#cdt-corr').onclick = () => this._formFicha('corrigir');
         a.querySelector('#cdt-exc').onclick = () => this._formFicha('excluir'); });
@@ -610,10 +610,24 @@ const CadastroMapa = {
 
   /* ── edição do cadastro: correção, exclusão, histórico e restauração ── */
   _admin() { return (window.Auth && Auth.eu) ? Promise.resolve(Auth.eu()).then(e => !!(e && e.admin)).catch(() => false) : Promise.resolve(false); },
+  /** F018: o que o perfil deste usuário permite no município (o servidor confere de novo em cada gravação); guarda por 20 s */
+  _acesso() {
+    const ibge = this._ibge, nada = { admin: false, perfil: null, recursos: [] };
+    if (!ibge || !this._logado()) return Promise.resolve(nada);
+    const c = this._acessoCache;
+    if (c && c.ibge === ibge && c.ate > Date.now()) return c.p;
+    const p = fetch(this._API + '/api/cadastro/' + ibge + '/acesso/eu', { headers: this._cab() })
+      .then(r => r.ok ? r.json() : (r.status === 503 ? this._admin().then(a => ({ admin: a, perfil: null, recursos: a ? null : ['pesquisa', 'arquivos'] })) : nada))
+      .catch(() => nada);
+    this._acessoCache = { ibge, p, ate: Date.now() + 20000 };
+    return p;
+  },
+  _pode(recurso) { return this._acesso().then(a => !!(a.admin || (a.recursos || []).includes(recurso))); },
+  _podeAlgumaEdicao() { return this._acesso().then(a => !!(a.admin || (a.recursos || []).some(k => k.startsWith('edicao:')))); },
   async _enviar(metodo, caminho, corpo) {
     const r = await fetch(this._API + '/api/cadastro/' + this._ibge + caminho, { method: metodo, headers: Object.assign({ 'Content-Type': 'application/json' }, this._cab()), body: corpo ? JSON.stringify(corpo) : undefined });
     let j = null; try { j = await r.json(); } catch (_) {}
-    if (!r.ok) throw new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador altera o cadastro.' : (j && j.erro) || ('erro ' + r.status));
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? ((j && j.erro) || 'Seu perfil neste município não permite esta alteração.') : (j && j.erro) || ('erro ' + r.status));
     return j;
   },
   /** recarrega as camadas do cadastro ligadas (depois de uma gravação) */
@@ -657,7 +671,8 @@ const CadastroMapa = {
     d.querySelector('#cdh-fechar').onclick = () => d.remove();
     const folha = d.querySelector('#cdh-folha'), E = x => this.esc(x);
     try {
-      const [r, adm] = await Promise.all([this._get('/historico?limite=100' + (filtro.camada ? '&camada=' + filtro.camada : '') + (filtro.id ? '&id=' + filtro.id : '')), this._admin()]);
+      const [r, acc] = await Promise.all([this._get('/historico?limite=100' + (filtro.camada ? '&camada=' + filtro.camada : '') + (filtro.id ? '&id=' + filtro.id : '')), this._acesso()]);
+      const adm = !!(acc.admin || (acc.recursos || []).some(k => k.startsWith('edicao:'))), editaCamada = c => !!(acc.admin || (acc.recursos || []).includes('edicao:' + c));
       if (!r.instalado) { folha.innerHTML = '<div class="cdt-aviso">O histórico do cadastro ainda não foi instalado no banco.</div>'; return; }
       const nomeOp = { inclusao: 'Inclusão', alteracao: 'Alteração', exclusao: 'Exclusão', restauracao: 'Restauração' }, nomeCam = { lotes: 'Lote', quadras: 'Quadra', logradouros: 'Logradouro', edificacoes: 'Edificação', zonas: 'Zona', bairros: 'Bairro', distritos: 'Distrito', setores: 'Setor', loteamentos: 'Loteamento', secoes: 'Seção' };
       // Restaurar só aparece onde tem efeito. Restaurar = voltar ao estado de ANTES do registro:
@@ -665,7 +680,7 @@ const CadastroMapa = {
       //   sem "depois" (o registro retirou a feição) → traz a feição de volta: só se ela estiver fora;
       //   com os dois (alteração)                    → regrava o estado anterior.
       const semEfeito = h => (!h.tem_antes ? (h.existe ? '' : 'feição já retirada') : !h.tem_depois ? (h.existe ? 'feição já de volta' : '') : '');
-      const podeRest = h => adm && !semEfeito(h);
+      const podeRest = h => editaCamada(h.camada) && !semEfeito(h);
       const semRest = h => (adm && semEfeito(h) ? '<span class="cdt-cinza">' + semEfeito(h) + '</span>' : '');
       const aviso = this._histAviso ? '<div class="cdt-ok">' + E(this._histAviso) + '</div>' : ''; this._histAviso = '';
       folha.innerHTML = '<style>' + this._cssDoc() + '</style><div class="doc">' + aviso + (r.itens.length ? '<table class="v hist"><thead><tr><th>Nº</th><th>Data</th><th>Operação</th><th>Feição</th><th class="oc">Usuário</th><th>Motivo</th><th></th></tr></thead><tbody>' +

@@ -15,6 +15,7 @@ const multer = require('multer');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
+const PERM = require('../permissoes');   // F018: ver e gravar arquivos conforme o perfil no município
 const A = require('../armazenamento');
 
 const TABELAS = { lotes: 'cad_lotes', quadras: 'cad_quadras', logradouros: 'cad_logradouros', edificacoes: 'cad_edificacoes', secoes: 'cad_secoes', rural: 'rur_imoveis' };
@@ -38,7 +39,7 @@ const erroHttp = (status, message) => Object.assign(new Error(message), { status
 
 const COLUNAS = `a.id, a.camada, a.feicao_id, a.pasta, a.nome, a.tipo, a.tamanho, a.descricao, a.enviado_por_email, a.enviado_em`;
 
-router.get('/:ibge/anexos', exigirLogin, async (req, res) => {
+router.get('/:ibge/anexos', PERM.exigirPermissao('arquivos'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   try {
     const camada = req.query.camada ? String(req.query.camada) : null;
@@ -67,7 +68,7 @@ router.get('/:ibge/anexos', exigirLogin, async (req, res) => {
   } catch (e) { falha(res, e); }
 });
 
-router.get('/:ibge/anexo/:aid/link', exigirLogin, async (req, res) => {
+router.get('/:ibge/anexo/:aid/link', PERM.exigirPermissao('arquivos'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const aid = idDe(req.params.aid); if (aid == null) return res.status(400).json({ erro: 'anexo inválido' });
   try {
@@ -86,7 +87,7 @@ const receber = (req, res, next) => upload.single('arquivo')(req, res, err => {
   res.status(400).json({ erro: 'envio inválido: mande um arquivo no campo "arquivo"' });
 });
 
-router.post('/:ibge/anexos', exigirAdmin, receber, async (req, res) => {
+router.post('/:ibge/anexos', PERM.exigirPermissao('arquivos_gravar'), receber, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   let caminho = null, enviado = false;
   try {
@@ -127,7 +128,7 @@ router.post('/:ibge/anexos', exigirAdmin, receber, async (req, res) => {
   }
 });
 
-router.delete('/:ibge/anexo/:aid', exigirAdmin, async (req, res) => {
+router.delete('/:ibge/anexo/:aid', PERM.exigirPermissao('arquivos_gravar'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const aid = idDe(req.params.aid); if (aid == null) return res.status(400).json({ erro: 'anexo inválido' });
   const motivo = String((req.body && req.body.motivo) || '').replace(/\s+/g, ' ').trim().slice(0, 300);

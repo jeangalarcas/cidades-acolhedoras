@@ -2,7 +2,7 @@
  * SGA — Acessos e Uso (só perfil admin).
  * Lê /api/acessos/resumo, que o servidor só entrega a quem tem perfil admin.
  * Esconder o item do menu é conveniência; a proteção está no servidor.
- * Abaixo, a auditoria de requisições (src/pages/Auditoria.js).
+ * Abaixo, os usuários (src/pages/Usuarios.js) e a auditoria de requisições (src/pages/Auditoria.js).
  */
 const AcessosPage = {
   _dias: 30,
@@ -34,11 +34,14 @@ const AcessosPage = {
           <button class="btn btn-outline" onclick="AcessosPage.csv()">⬇ CSV</button>
         </div>
       </div>
-      <div class="page-body" id="ac-corpo">
-        <div class="card"><div style="padding:18px;text-align:center;font-size:12px;color:var(--text-3)">Abra esta página para carregar.</div></div>
+      <div class="page-body" id="ac-rolagem">
+        <div id="ac-corpo">
+          <div class="card"><div style="padding:18px;text-align:center;font-size:12px;color:var(--text-3)">Abra esta página para carregar.</div></div>
+        </div>
+        <div id="ac-usu" style="margin-top:14px"></div>
+        <div id="ac-aud" style="margin-top:14px"></div>
+        <div id="ac-seg" style="margin-top:14px"></div>
       </div>
-      <div class="page-body" id="ac-aud" style="padding-top:0"></div>
-      <div class="page-body" id="ac-seg" style="padding-top:0"></div>
     </div>`;
   },
 
@@ -60,6 +63,7 @@ const AcessosPage = {
       d = await r.json();
     } catch (err) {
       this._aviso('Relatório indisponível no momento (' + e(err.message) + ').', 'var(--amber)');
+      if (window.GestaoUsuarios) GestaoUsuarios.montar();             // F022 a F024: usuários, convite, ativar e inativar
       if (window.AuditoriaRequisicoes) AuditoriaRequisicoes.montar();   // a auditoria de requisições não depende do relatório de acessos
       if (window.PoliticaSenha) PoliticaSenha.montar();
       return;
@@ -112,6 +116,7 @@ const AcessosPage = {
           'Nenhuma consulta no período.') + '</div>';
     var sub = document.getElementById('ac-sub');
     if (sub) sub.textContent = 'Últimos ' + d.dias + ' dias · registro iniciado na implantação desta tela · visível só para o perfil admin';
+    if (window.GestaoUsuarios) GestaoUsuarios.montar();             // F022 a F024: usuários, convite, ativar e inativar
     if (window.AuditoriaRequisicoes) AuditoriaRequisicoes.montar();   // F026: requisições à API, exportação e prazo de guarda
     if (window.PoliticaSenha) PoliticaSenha.montar();                 // F014: tamanho mínimo da senha
   },

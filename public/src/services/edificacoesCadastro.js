@@ -31,7 +31,7 @@ const EdificacoesCadastro = {
     const C = this._C(), cab = C._cab();
     const r = await fetch(C._API + '/api/cadastro/' + C._ibge + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined });
     let j = null; try { j = await r.json(); } catch (_) {}
-    if (!r.ok) { const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador altera o cadastro.' : (j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e; }
+    if (!r.ok) { const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? ((j && j.erro) || 'Seu perfil neste município não permite esta alteração.') : (j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e; }
     return j;
   },
   _css() {
@@ -96,7 +96,7 @@ const EdificacoesCadastro = {
     const C = this._C(), E = x => C.esc(x), N = (v, c) => C.num(v, c);
     const d = this._janela('Edificação nº ' + id), folha = d.querySelector('#ed-folha');
     let f, adm;
-    try { [f, adm] = await Promise.all([this._req('GET', '/edificacao/' + id), C._admin()]); }
+    try { [f, adm] = await Promise.all([this._req('GET', '/edificacao/' + id), C._pode('edicao:edificacoes')]); }
     catch (e) { folha.innerHTML = '<div class="cdt-aviso">' + E(e.message) + '</div>'; return; }
     this._f = f;
     const linha = (r, v) => '<tr><th>' + r + '</th><td>' + (v == null || v === '' ? '—' : v) + '</td></tr>';
