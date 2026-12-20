@@ -75,10 +75,12 @@ async function solDe(ibge, id) {
   if (!rows[0]) throw erroHttp(404, 'solicitação não encontrada');
   return Object.assign(rows[0], { id: Number(rows[0].id), fluxo_id: Number(rows[0].fluxo_id), equipe_id: rows[0].equipe_id == null ? null : Number(rows[0].equipe_id) });
 }
+const AVISAM = new Set(['tramitacao', 'temporizador', 'fase_manual', 'encerramento', 'parecer']);   // aviso no celular do requerente (server/routes/solicitacaoApp.js)
 async function evento(sid, tipo, o) {
   o = o || {};
   await db.query(`INSERT INTO proc_solic_eventos (solicitacao_id, tipo, de_etapa, para_etapa, de_analista, para_analista, texto, por_email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [sid, tipo, o.de_etapa || null, o.para_etapa || null, o.de_analista || null, o.para_analista || null, o.texto ? String(o.texto).slice(0, 2000) : null, o.por || null]);
+  if (AVISAM.has(tipo)) setImmediate(() => require('./solicitacaoApp').avisar(sid, tipo));
 }
 /** muda a etapa (e o que vem com ela); só grava se a solicitação ainda estiver onde se esperava */
 async function aplicar(sid, e, deEtapa, extra) {
@@ -712,4 +714,4 @@ module.exports.vencidos = vencidos;
 module.exports.vencidosTodos = vencidosTodos;
 module.exports.POR_APP = POR_APP;
 // usados pelas rotas do aplicativo (local, fotos e mensagens: server/routes/solicitacaoApp.js)
-module.exports.h = { rota, rotaPub, contexto, acessoPublico, evento, limite, receber, erroHttp, idDe, atualizarPosicao, pareceresDe };
+module.exports.h = { rota, rotaPub, contexto, acessoPublico, evento, limite, receber, erroHttp, idDe, atualizarPosicao, pareceresDe, versaoDe, nomeNo };

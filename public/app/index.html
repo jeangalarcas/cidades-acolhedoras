@@ -51,6 +51,8 @@ padding:14px;background:#eef7f2;border-radius:12px;margin:12px 0;user-select:all
 h2{font-size:17px;margin-bottom:8px}
 .voltar{background:none;border:none;color:#bfe8d2;font-size:22px;cursor:pointer;padding:0 4px}
 .instalar{font-size:12px;background:#0f2921;color:#bfe8d2;padding:10px 12px;border-radius:10px;margin-top:14px;line-height:1.5}
+#v-impressao{display:none}
+@media print{body>*:not(#v-impressao){display:none!important}#v-impressao{display:block!important;position:static!important;left:auto!important;width:auto!important;padding:0}#v-impressao .card{border:none;padding:4px 0}}
 </style>
 </head>
 <body>
@@ -76,6 +78,7 @@ h2{font-size:17px;margin-bottom:8px}
   <button class="btn btn-s" onclick="mostrar('t-consulta')">🔎 Acompanhar protocolo</button>
   <button class="btn btn-s" id="btn-svc" onclick="svcInicio()">📝 Solicitar serviço da prefeitura</button>
   <button class="btn btn-s" id="btn-svc-minhas" onclick="svcMinhas()">📂 Minhas solicitações</button>
+  <button class="btn btn-s" id="btn-srv" onclick="srvInicio()">🏛️ Área do servidor (prefeitura)</button>
   <div class="card" id="card-avisos" style="display:none;margin-top:12px">
     <h2>🔔 Avisos oficiais no celular</h2>
     <div style="font-size:12px;color:var(--sub);margin-bottom:8px">Receba os avisos do <b>INMET</b> e das
@@ -194,6 +197,11 @@ h2{font-size:17px;margin-bottom:8px}
     <div class="erro" id="s-q-erro"></div>
   </div>
 </div>
+
+<!-- área do servidor (login do SGA): solicitações no mapa, detalhe, tramitar, mensagens internas, novo pedido e impressão (servidor.js) -->
+<div class="tela" id="t-srv"><div id="v-topo"></div><div id="v-corpo"></div><div class="erro" id="v-erro"></div></div>
+<div class="tela" id="t-srv-sol"><div id="v-det"></div><div class="erro" id="v-det-erro"></div></div>
+<div id="v-impressao"></div>
 
 <script>
 const API = window.SGA_API || 'https://sga-api-1705.onrender.com';   // SGA_API: só para testes locais
@@ -596,7 +604,7 @@ async function svcAbrirSol(x, novo) {
     else if (ed === 'correcao') h += '<button class="btn btn-p" id="s-corrigir" onclick="svcSalvar(true)">✅ Enviar correção</button>';
   } else h += '<div id="s-local"></div><div id="s-fotos"></div>';
   h += '<div class="card"><h2 style="font-size:14px">Andamento</h2><div id="s-hist">' + d.historico.map(e => '<div class="hist">' + new Date(e.em).toLocaleString('pt-BR') + ' — ' + svcE(SVC_EV[e.tipo] || e.tipo) + (e.etapa && e.tipo !== 'parecer' && e.tipo !== 'correcao' ? ': ' + svcE(e.etapa) : '') + '</div>').join('') + '</div></div>';
-  h += '<div id="s-msgs"></div>';
+  h += '<div id="s-avisos"></div><div id="s-msgs"></div>';
   document.getElementById('s-det').innerHTML = h;
   if (f) svcCampos(document.getElementById('s-campos'), f, !!ed, d);
   if (window.svcExtras) svcExtras(d);   // local no mapa, fotos e mensagens (servicos.js)
@@ -680,5 +688,6 @@ if(/iphone|ipad/i.test(navigator.userAgent) && !window.navigator.standalone)
   document.getElementById('dica-ios').style.display='block';
 </script>
 <script src="/app/servicos.js"></script>
+<script src="/app/servidor.js"></script>
 </body>
 </html>

@@ -201,9 +201,51 @@
     }
   }
 
+  /* ── avisos deste pedido no celular (Web Push; o aviso traz só o código e a etapa) ── */
+  function itemLocal() { const l = svcMinhasLista(); return { l, x: l.find(y => String(y.ibge) === String(SVC.ibge) && y.codigo === SVC.sol.codigo) }; }
+  function svcAvisos(d) {
+    const box = document.getElementById('s-avisos'); if (!box) return;
+    const { x } = itemLocal(), ativo = !!(x && x.avisos), sup = typeof avSuportado === 'function' && avSuportado();
+    box.innerHTML = '<div class="card"><h2 style="font-size:15px">🔔 Avisos deste pedido</h2>' +
+      (!sup ? '<div class="aviso" id="s-av-msg">Este navegador não oferece notificações' + (/iphone|ipad|ipod/i.test(navigator.userAgent) ? ' (no iPhone, instale o app na Tela de Início)' : '') + '.</div>'
+        : '<div class="aviso" id="s-av-msg">' + (ativo ? 'Este celular recebe um aviso quando o pedido muda de etapa, recebe parecer ou mensagem da prefeitura.' : 'Receba um aviso quando o pedido mudar de etapa, receber parecer ou mensagem da prefeitura. O aviso mostra só o código e a etapa.') + '</div>' +
+          (ativo ? '<button class="btn btn-s" id="s-av-off">🔕 Parar os avisos deste pedido</button>' : '<button class="btn btn-s" id="s-av-on">🔔 Avisar neste celular</button>')) + '</div>';
+    const msg = (t, cor) => { const m = document.getElementById('s-av-msg'); m.textContent = t; m.style.color = cor || ''; };
+    const marcar = v => { const { l, x } = itemLocal(); if (x) { x.avisos = v; localStorage.setItem('sga_solicitacoes', JSON.stringify(l)); } };
+    const on = document.getElementById('s-av-on'), off = document.getElementById('s-av-off');
+    if (on) on.onclick = async () => {
+      try {
+        if (await Notification.requestPermission() !== 'granted') return msg('As notificações estão bloqueadas para este app. Libere nas configurações do aparelho.', 'var(--red)');
+        on.disabled = true; msg('Ativando…');
+        const reg = await navigator.serviceWorker.ready, k = await fetch(API + '/api/push/chave-publica').then(r => r.json());
+        if (!k.chave) throw new Error(k.erro || 'serviço indisponível');
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: avB64(k.chave) });
+        await svcApi('/publico/solicitacao/' + encodeURIComponent(SVC.sol.codigo) + '/avisos', { method: 'POST', json: { inscricao: sub.toJSON() } });
+        marcar(true); svcAvisos(d);
+      } catch (e) { msg('Não foi possível ativar: ' + e.message, 'var(--red)'); on.disabled = false; }
+    };
+    if (off) off.onclick = async () => {
+      try {
+        const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+        if (sub) await svcApi('/publico/solicitacao/' + encodeURIComponent(SVC.sol.codigo) + '/avisos', { method: 'DELETE', json: { endpoint: sub.endpoint } });
+        marcar(false); svcAvisos(d);
+      } catch (e) { msg('Não foi possível parar: ' + e.message, 'var(--red)'); }
+    };
+  }
+  /* o aviso abre o aplicativo em /app/#sol=<ibge>:<código>: abre o pedido, se ele estiver guardado neste aparelho */
+  function abrirPeloEndereco() {
+    const m = /^#sol=(\d{7}):(\d{4}-\d{6})$/.exec(location.hash); if (!m) return;
+    const x = svcMinhasLista().find(y => String(y.ibge) === m[1] && y.codigo === m[2]);
+    if (x) svcAbrirSol(x, false).catch(() => {});
+  }
+  window.addEventListener('hashchange', abrirPeloEndereco);
+  setTimeout(abrirPeloEndereco, 0);
+
   /* ── o que index.html chama ────────────────────────────────────────── */
-  window.svcExtras = function (d) { svcLocal(d); svcFotos(d); svcMensagens(d); };
+  window.svcExtras = function (d) { svcLocal(d); svcFotos(d); svcAvisos(d); svcMensagens(d); };
   window.svcGravarLocal = svcGravarLocal;
+  window.svcCarregarLeaflet = carregarLeaflet;   // também usado pela área do servidor (servidor.js)
 
   /* ── Minhas solicitações: abertas e encerradas, com a cor da etapa (Planalto nº 149, 150, 153 e 156) ── */
   let filtro = 'abertas';
