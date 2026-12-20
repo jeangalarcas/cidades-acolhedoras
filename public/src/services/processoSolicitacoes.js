@@ -15,7 +15,8 @@ Object.assign(window.ProcessoDigital, {
   _sol: null,
   SIT: { rascunho: 'Rascunho', andamento: 'Em andamento', encerrada: 'Encerrada' },
   EVT: { abertura: 'Abertura', arquivo: 'Arquivo', envio: 'Envio', assumiu: 'Assumiu', encaminhamento: 'Encaminhamento', liberacao: 'Liberação', tramitacao: 'Tramitação',
-         temporizador: 'Temporizador', encerramento: 'Encerramento', fase_manual: 'Mudança de fase', transferencia: 'Transferência' },
+         temporizador: 'Temporizador', encerramento: 'Encerramento', fase_manual: 'Mudança de fase', transferencia: 'Transferência', parecer: 'Parecer', correcao: 'Correção',
+         local: 'Local', foto: 'Foto', mensagem: 'Mensagem' },
   _quando(d) { return d ? new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''; },
   _chip(cor, nome) { return '<span class="prc-cor" style="background:' + this.esc(cor || '#ffffff') + '"></span> ' + this.esc(nome || ''); },
 
@@ -255,6 +256,7 @@ Object.assign(window.ProcessoDigital, {
     if (d.respostas.length) h += '<div class="prc-cx" id="prc-sdresp"><b>Respostas das etapas</b>' + d.respostas.map(r => '<div style="margin-top:6px"><b>' + E(r.etapa) + '</b>' + (r.formulario ? ' · ' + E(r.formulario) : '') +
       (r.oculta ? ' <span class="cdt-cinza">(não liberadas para o seu perfil)</span>' : '<table class="prc-t">' + r.campos.filter(c => r.valores[c.chave] != null && r.valores[c.chave] !== '').map(c => '<tr><th style="width:35%">' + E(c.rotulo) + '</th><td>' + this._valorSol(c, r.valores[c.chave], d) + '</td></tr>').join('') + '</table>') + '</div>').join('') + '</div>';
     if (d.arquivos.length) h += '<div class="prc-cx" id="prc-sdarq"><b>Arquivos</b> ' + d.arquivos.map(a => '<button class="cdt-b" data-sdarq="' + a.id + '">' + E(a.nome) + '</button>').join(' ') + '</div>';
+    h += this._extrasSolHtml(d);
     h += '<div class="prc-cx"><b>Histórico</b><table class="prc-t" id="prc-sdhist"><tbody>' + d.historico.map(e => '<tr><td style="white-space:nowrap">' + this._quando(e.em) + '</td><td>' + E(this.EVT[e.tipo] || e.tipo) + '</td><td>' +
       E([e.de_nome && e.para_nome && e.de_nome !== e.para_nome ? e.de_nome + ' → ' + e.para_nome : (e.para_nome || ''), e.para_analista ? 'para ' + e.para_analista : '', e.texto || ''].filter(Boolean).join(' · ')) + '</td><td>' + E(e.por_email || 'sistema') + '</td></tr>').join('') + '</tbody></table></div></div>';
     el.innerHTML = h;
@@ -275,6 +277,7 @@ Object.assign(window.ProcessoDigital, {
         await depois(r.situacao === 'encerrada' ? 'Solicitação encerrada: ' + r.resultado + '.' : 'Etapa concluída.'); } catch (e) { erros(e); } };
     if (sel('#prc-sdfok')) sel('#prc-sdfok').onclick = async () => { try { await this._req('POST', '/solicitacao/' + d.id + '/fase', { etapa_id: sel('#prc-sdfdest').value, motivo: sel('#prc-sdfmot').value }); await depois('Fase mudada.'); } catch (e) { this._msg(e.message, true); } };
     el.querySelectorAll('[data-sdarq]').forEach(b => { b.onclick = () => this._abrirArqSol(d.id, +b.dataset.sdarq); });
+    this._extrasSolLigar(el, d, depois);
     const parecer = async sit => { try { await this._req('POST', '/solicitacao/' + d.id + '/parecer', { situacao: sit, texto: sel('#prc-sdfrtx').value }); await depois('Parecer: formulário do requerente ' + sit + '.'); } catch (e) { this._msg(e.message, true); } };
     if (sel('#prc-sdfrapr')) sel('#prc-sdfrapr').onclick = () => parecer('aprovado');
     if (sel('#prc-sdfrrep')) sel('#prc-sdfrrep').onclick = () => parecer('reprovado');
@@ -283,6 +286,47 @@ Object.assign(window.ProcessoDigital, {
       sel('#prc-sdcorok').onclick = async () => { try { await this._req('PUT', '/solicitacao/' + d.id + '/respostas', { corrigir: true, valores: cor.coletar() }); await depois('Correção enviada.'); }
         catch (e) { el.querySelectorAll('#prc-sdcor [data-rerr]').forEach(x => { x.textContent = ''; }); const er = (e.dados && e.dados.erros) || {}; Object.keys(er).forEach(k => { const x = el.querySelector('#prc-sdcor [data-rerr="' + CSS.escape(k) + '"]'); if (x) x.textContent = er[k]; }); this._msg(e.message, true); } };
     }
+  },
+  /* ── local no mapa, fotos e mensagens (aplicativo do cidadão; Planalto nº 144 a 147, 157 a 159 e 161) ── */
+  _fotosPode(d) { const p = d.pode; return d.situacao !== 'encerrada' && (p.enviar || p.corrigir || (p.atuar && d.situacao === 'andamento')); },
+  _extrasSolHtml(d) {
+    const E = x => this.esc(x), p = d.pode; let h = '';
+    if (d.local) h += '<div class="prc-cx" id="prc-sdloc"><b>Local do pedido</b> <span id="prc-sdend">' + E(d.local.endereco || 'sem endereço de referência') + '</span> <span class="cdt-cinza">(' +
+      d.local.lat.toFixed(6) + ', ' + d.local.lon.toFixed(6) + (d.local.origem ? ' · endereço ' + (d.local.origem === 'cadastro' ? 'sugerido pelo cadastro do município' : 'digitado pelo requerente') : '') + ')</span></div>';
+    const fotos = d.fotos || [], podeF = this._fotosPode(d);
+    if (fotos.length || podeF) h += '<div class="prc-cx" id="prc-sdfotos"><b>Fotos</b> <span class="cdt-cinza">(' + fotos.length + ' de 10)</span><div class="prc-lin">' +
+      fotos.map(f => '<span style="position:relative;display:inline-block" data-sdfoto="' + f.id + '"><img alt="' + E(f.nome) + '" title="' + E(f.nome + ' · ' + (f.enviado_por_email || '') + ' · ' + this._quando(f.enviado_em)) + '" style="width:96px;height:96px;object-fit:cover;border-radius:4px;cursor:pointer;background:#eef">' +
+        (f.minha && podeF ? '<button class="cdt-b" data-sdfx="' + f.id + '" title="Retirar a foto" style="position:absolute;top:0;right:0;padding:0 5px">✕</button>' : '') + '</span>').join('') + '</div>' +
+      (podeF && fotos.length < 10 ? '<label>Enviar foto (JPEG ou PNG) <input type="file" id="prc-sdfotoin" accept="image/jpeg,image/png"></label>' : '') + '</div>';
+    if (d.situacao !== 'rascunho') {
+      const ms = d.mensagens || [];
+      h += '<div class="prc-cx" id="prc-sdmsgs"><b>Mensagens</b><table class="prc-t"><tbody>' + (ms.length ? ms.map(m => '<tr data-sdmsg="' + m.id + '"' + (m.privada ? ' style="background:#fff8e1"' : '') + '><td style="white-space:nowrap">' + this._quando(m.em) + '</td><td>' +
+        (m.privada ? '🔒 interna' : m.autor === 'requerente' ? 'Requerente' : 'Prefeitura') + '</td><td style="white-space:pre-wrap">' + E(m.texto) + '</td><td>' + E(m.autor_email || '') + '</td></tr>').join('') : '<tr><td class="cdt-cinza">Nenhuma mensagem.</td></tr>') + '</tbody></table>' +
+        (p.mensagem ? '<label>Nova mensagem<br><textarea id="prc-sdmsgtx" rows="2" style="width:100%" maxlength="2000"></textarea></label><div class="prc-lin">' +
+          (p.analista ? '<label><input type="checkbox" id="prc-sdmsgpriv"> interna (só os analistas veem)</label>' : '') + '<button class="cdt-b" id="prc-sdmsgok">Enviar mensagem</button></div>' : '') + '</div>';
+    }
+    return h;
+  },
+  _extrasSolLigar(el, d, depois) {
+    const C = this._C(), sel = x => el.querySelector(x);
+    el.querySelectorAll('[data-sdfoto] img').forEach(async img => {
+      const fid = img.parentNode.dataset.sdfoto;
+      try { const r = await this._req('GET', '/solicitacao/' + d.id + '/foto/' + fid + '/link'); img.src = r.url; img.onclick = () => window.open(r.url, '_blank', 'noopener'); } catch (_) { img.alt = 'foto indisponível'; }
+    });
+    el.querySelectorAll('[data-sdfx]').forEach(b => { b.onclick = async () => { try { await this._req('DELETE', '/solicitacao/' + d.id + '/foto/' + b.dataset.sdfx); await depois('Foto retirada.'); } catch (e) { this._msg(e.message, true); } }; });
+    if (sel('#prc-sdfotoin')) sel('#prc-sdfotoin').onchange = async ev => {
+      const a = ev.target.files[0]; if (!a) return;
+      const fd = new FormData(); fd.append('arquivo', a, a.name);
+      try {
+        const r = await fetch(this._base() + '/solicitacao/' + d.id + '/foto', { method: 'POST', headers: C._cab(), body: fd }), j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.erro || 'erro ' + r.status);
+        await depois('Foto ' + j.nome + ' enviada.');
+      } catch (e) { this._msg(e.message, true); ev.target.value = ''; }
+    };
+    if (sel('#prc-sdmsgok')) sel('#prc-sdmsgok').onclick = async () => {
+      try { await this._req('POST', '/solicitacao/' + d.id + '/mensagem', { texto: sel('#prc-sdmsgtx').value, privada: !!(sel('#prc-sdmsgpriv') && sel('#prc-sdmsgpriv').checked) }); await depois('Mensagem enviada.'); }
+      catch (e) { this._msg(e.message, true); }
+    };
   },
   _valorSol(c, v, d) {
     const E = x => this.esc(x);
