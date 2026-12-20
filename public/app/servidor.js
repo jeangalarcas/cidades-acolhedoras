@@ -1,0 +1,298 @@
+/* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162).
+   Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
+   Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
+   fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
+   Usa API, MUNICIPIOS, mostrar, svcE, svcErro, svcMascara, avB64 e svcCarregarLeaflet de index.html e servicos.js. */
+(function () {
+  'use strict';
+  const E = s => svcE(s);
+  const SIT = { rascunho: ['Rascunho', '#5c6f66'], andamento: ['Em andamento', '#2A5A8C'], encerrada: ['Encerrada', '#4BAF82'] };
+  const EVT = { abertura: 'Abertura', envio: 'Envio', assumiu: 'Assumiu', encaminhamento: 'Encaminhamento', liberacao: 'Liberação', tramitacao: 'Tramitação', temporizador: 'Temporizador',
+                encerramento: 'Encerramento', fase_manual: 'Mudança de fase', transferencia: 'Transferência', parecer: 'Parecer', correcao: 'Correção', arquivo: 'Arquivo', local: 'Local', foto: 'Foto', mensagem: 'Mensagem' };
+  const V = { ibge: null, aba: 'sol', itens: [], mapa: null, pontos: {}, det: null, st: {}, dmapa: null };
+  const quando = d => (d ? new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+  const chip = (cor, nome) => '<span style="display:inline-block;width:11px;height:11px;border-radius:2px;border:1px solid #888;vertical-align:middle;background:' + E(cor || '#fff') + '"></span> ' + E(nome || '');
+
+  /* ── sessão do SGA (mesma do painel, neste navegador) ──────────────── */
+  function sessao() {
+    try { const s = JSON.parse(localStorage.getItem('sga_session') || 'null'); if (s && s.access_token && s.expires_at && s.expires_at * 1000 > Date.now()) return s; } catch (_) {}
+    return null;
+  }
+  async function api(metodo, caminho, corpo, form) {
+    const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
+    const h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined) h['Content-Type'] = 'application/json';
+    const r = await fetch(API + '/api/processo/' + V.ibge + caminho, { method: metodo, headers: h, body: form || (corpo !== undefined ? JSON.stringify(corpo) : undefined) });
+    let j = {}; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : j.erro || 'erro ' + r.status), { status: r.status, dados: j });
+    return j;
+  }
+  const erro = (id, e) => { svcErro(id, e.message || String(e)); if (e.status === 401) setTimeout(srvInicio, 1500); };
+
+  /* ── tela inicial: entrar, município e abas ────────────────────────── */
+  window.srvInicio = function () {
+    const s = sessao(), topo = document.getElementById('v-topo'), corpo = document.getElementById('v-corpo'); svcErro('v-erro');
+    if (!s) {
+      topo.innerHTML = '<div class="card"><h2>🏛️ Área do servidor</h2><div class="aviso">Para os servidores da prefeitura com usuário do SGA. O login é feito na página do SGA e volta para cá.</div>' +
+        '<button class="btn btn-p" id="v-entrar" style="margin-top:10px">Entrar com o login do SGA</button></div>';
+      corpo.innerHTML = '';
+      document.getElementById('v-entrar').onclick = () => { location.href = '/login.html?volta=app'; };
+      return mostrar('t-srv');
+    }
+    const az = [...MUNICIPIOS].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')), atual = V.ibge || localStorage.getItem('sga_srv_mun') || localStorage.getItem('sga_svc_mun') || '';
+    topo.innerHTML = '<div class="card"><h2>🏛️ Área do servidor</h2><div class="aviso" id="v-quem">Conectado como <b>' + E(s.email || '') + '</b></div>' +
+      '<label>Município</label><select id="v-mun"><option value="">Selecione o município…</option>' + az.map(m => '<option value="' + m.cod_ibge + '"' + (String(atual) === String(m.cod_ibge) ? ' selected' : '') + '>' + E(m.nome) + '</option>').join('') + '</select>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:10px"><button class="btn btn-p" id="v-aba-sol" style="padding:9px">Solicitações</button><button class="btn btn-s" id="v-aba-novo" style="padding:9px">Novo pedido</button>' +
+      '<button class="btn btn-s" id="v-sair" style="padding:9px">Sair</button></div></div>';
+    document.getElementById('v-sair').onclick = () => { localStorage.removeItem('sga_session'); V.ibge = null; srvInicio(); };
+    document.getElementById('v-mun').onchange = e => { V.ibge = e.target.value; localStorage.setItem('sga_srv_mun', V.ibge); abrirAba(V.aba); };
+    document.getElementById('v-aba-sol').onclick = () => abrirAba('sol');
+    document.getElementById('v-aba-novo').onclick = () => abrirAba('novo');
+    V.ibge = document.getElementById('v-mun').value || null;
+    mostrar('t-srv'); abrirAba(V.aba);
+  };
+  function abrirAba(aba) {
+    V.aba = aba;
+    ['sol', 'novo'].forEach(k => { const b = document.getElementById('v-aba-' + k); if (b) b.className = 'btn ' + (k === aba ? 'btn-p' : 'btn-s'); });
+    const corpo = document.getElementById('v-corpo'); svcErro('v-erro');
+    if (!V.ibge) { corpo.innerHTML = '<div class="aviso">Escolha o município.</div>'; return; }
+    if (aba === 'novo') return novoPedido(corpo);
+    corpo.innerHTML = '<div class="card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="v-sit" style="flex:1"><option value="andamento">Em andamento</option><option value="rascunho">Rascunho</option>' +
+      '<option value="encerrada">Encerradas</option><option value="">Todas</option></select><label style="display:flex;gap:6px;align-items:center;font-weight:400;margin:0"><input type="checkbox" id="v-minhas" style="width:auto"> só as minhas</label></div>' +
+      '<div id="v-mapa" style="height:260px;border-radius:10px;margin-top:10px;background:#e7efeb"></div></div><div id="v-lista"></div>';
+    document.getElementById('v-sit').onchange = carregarLista; document.getElementById('v-minhas').onchange = carregarLista;
+    carregarLista();
+  }
+
+  /* ── solicitações no mapa e na lista (nº 152) ──────────────────────── */
+  async function carregarLista() {
+    const lista = document.getElementById('v-lista'); if (!lista) return;
+    const sit = document.getElementById('v-sit').value, minhas = document.getElementById('v-minhas').checked;
+    lista.innerHTML = '<div class="aviso">Carregando…</div>';
+    try {
+      const j = await api('GET', '/solicitacoes?' + (sit ? 'situacao=' + sit : '') + (minhas ? '&minhas=1' : ''));
+      V.itens = j.itens;
+      lista.innerHTML = j.itens.length ? j.itens.map(i => '<div class="card" data-vsol="' + i.id + '" style="cursor:pointer;border-left:6px solid ' + E(i.cor || (SIT[i.situacao] || [])[1] || '#ccc') + '">' +
+        '<b>' + E(i.codigo) + '</b> · ' + E(i.fluxo) + (i.categoria ? ' · ' + E(i.categoria) : '') + '<div class="aviso">' + chip(i.cor, i.etapa) + ' · ' + E((SIT[i.situacao] || [i.situacao])[0]) + (i.resultado ? ' — ' + E(i.resultado) : '') +
+        ' · analista: ' + E(i.analista_email || '—') + (i.requerente ? ' · ' + E(i.requerente) : '') + '</div>' + (i.lat != null ? '<button class="btn btn-s" data-vponto="' + i.id + '" style="padding:6px;margin-top:6px">📍 Ver no mapa</button>' : '') + '</div>').join('')
+        : '<div class="aviso">Nenhuma solicitação com este filtro.</div>';
+      lista.querySelectorAll('[data-vsol]').forEach(c => { c.onclick = ev => { if (ev.target.dataset.vponto) return; srvDetalhe(+c.dataset.vsol); }; });
+      lista.querySelectorAll('[data-vponto]').forEach(b => { b.onclick = () => destacar(+b.dataset.vponto); });
+      await desenharMapa(j.itens);
+    } catch (e) { lista.innerHTML = ''; erro('v-erro', e); }
+  }
+  async function desenharMapa(itens) {
+    let L; try { L = await svcCarregarLeaflet(); } catch (e) { const m = document.getElementById('v-mapa'); if (m) m.textContent = e.message; return; }
+    if (!document.getElementById('v-mapa')) return;
+    if (V.mapa) { V.mapa.remove(); V.mapa = null; }
+    const m = MUNICIPIOS.find(x => String(x.cod_ibge) === String(V.ibge));
+    V.mapa = L.map('v-mapa').setView(m && m.lat != null ? [m.lat, m.lng] : [-30, -51.2], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(V.mapa);
+    V.pontos = {};
+    const com = itens.filter(i => i.lat != null);
+    com.forEach(i => {
+      const p = L.circleMarker([i.lat, i.lon], { radius: 9, color: '#fff', weight: 2, fillColor: i.cor || '#5c6f66', fillOpacity: 0.95 }).addTo(V.mapa)
+        .bindTooltip(i.codigo + ' · ' + i.etapa).on('click', () => srvDetalhe(i.id));
+      p.options.vsol = i.id; V.pontos[i.id] = p;
+    });
+    if (com.length) V.mapa.fitBounds(L.latLngBounds(com.map(i => [i.lat, i.lon])).pad(0.3), { maxZoom: 17 });
+  }
+  function destacar(id) {
+    const p = V.pontos[id]; if (!p || !V.mapa) return;
+    Object.values(V.pontos).forEach(x => x.setStyle({ weight: 2, color: '#fff', radius: 9 }));
+    p.setStyle({ weight: 4, color: '#000', radius: 13 }); p.bringToFront(); p.openTooltip();
+    V.mapa.setView(p.getLatLng(), Math.max(V.mapa.getZoom(), 17));
+    document.getElementById('v-mapa').scrollIntoView({ block: 'center' });
+  }
+
+  /* ── novo pedido: inclusive as categorias privadas (só para quem está logado; nº 132) ── */
+  async function novoPedido(corpo) {
+    corpo.innerHTML = '<div class="aviso">Carregando…</div>';
+    try {
+      const [c, f] = await Promise.all([api('GET', '/categorias'), api('GET', '/solicitacoes/fluxos')]);
+      const cats = c.itens, raiz = id => { const x = cats.find(k => k.id === id); return x && x.pai_id ? cats.find(k => k.id === x.pai_id) || x : x; };
+      const privada = id => { const x = cats.find(k => k.id === id), p = x && x.pai_id ? cats.find(k => k.id === x.pai_id) : null; return !!((x && x.privada) || (p && p.privada)); };
+      const grupos = new Map();
+      f.itens.forEach(fl => { const r = fl.categoria_id != null ? raiz(fl.categoria_id) : null, k = r ? r.id : 0; if (!grupos.has(k)) grupos.set(k, { cat: r, fluxos: [] }); grupos.get(k).fluxos.push(fl); });
+      corpo.innerHTML = grupos.size ? [...grupos.values()].map(g => '<div class="card" data-vcat="' + (g.cat ? g.cat.id : 0) + '" style="border-left:6px solid ' + E((g.cat && g.cat.cor) || '#d7e2dc') + '"><h2 style="font-size:15px">' +
+        (g.cat ? (g.cat.tem_icone ? '<img alt="" src="' + API + '/api/processo/' + V.ibge + '/categoria/' + g.cat.id + '/icone" style="width:22px;height:22px;object-fit:contain;vertical-align:middle"> ' : '') + E(g.cat.nome) + (privada(g.cat.id) ? ' <span data-vpriv title="Categoria privada: não aparece para o cidadão">🔒 privada</span>' : '') : 'Outros serviços') + '</h2>' +
+        g.fluxos.map(fl => { const sub = fl.categoria_id != null ? cats.find(k => k.id === fl.categoria_id) : null;
+          return '<button class="btn btn-s" data-vfluxo="' + fl.id + '" style="text-align:left;margin-top:6px">' + E(fl.nome) + (sub && sub.pai_id ? ' <span class="aviso">· ' + E(sub.nome) + (sub.privada && !privada(g.cat && g.cat.id) ? ' 🔒' : '') + '</span>' : '') + '</button>'; }).join('') + '</div>').join('')
+        : '<div class="aviso">Nenhum serviço que o seu perfil possa abrir neste município.</div>';
+      corpo.querySelectorAll('[data-vfluxo]').forEach(b => { b.onclick = () => abrirNovo(f.itens.find(x => x.id === +b.dataset.vfluxo)); });
+    } catch (e) { corpo.innerHTML = ''; erro('v-erro', e); }
+  }
+  function abrirNovo(fl) {
+    const corpo = document.getElementById('v-corpo');
+    corpo.innerHTML = '<div class="card"><h2>' + E(fl.nome) + '</h2><div class="aviso">Começa em rascunho na etapa ' + E(fl.etapa_nome || '') + '.</div>' +
+      '<label>Nome do requerente *</label><input id="v-nreq" maxlength="200"><label>Observações</label><textarea id="v-nobs" maxlength="2000"></textarea>' +
+      '<button class="btn btn-p" id="v-nabrir" style="margin-top:10px">Abrir o pedido</button><button class="btn btn-s" id="v-nvolta" style="margin-top:6px">Voltar</button></div>';
+    document.getElementById('v-nvolta').onclick = () => abrirAba('novo');
+    document.getElementById('v-nabrir').onclick = async () => {
+      try { const r = await api('POST', '/solicitacoes', { fluxo_id: fl.id, requerente: { nome: document.getElementById('v-nreq').value }, observacoes: document.getElementById('v-nobs').value }); await srvDetalhe(r.id); }
+      catch (e) { erro('v-erro', e); }
+    };
+  }
+
+  /* ── detalhe: formulário, ações, respostas do boletim, fotos, mensagens e histórico ── */
+  function valor(c, v, d) {
+    if (Array.isArray(v)) return E(v.join(', '));
+    if (v && typeof v === 'object') {
+      if (c.tipo === 'arquivo') return '<a href="#" data-varq="' + E(v.arquivo_id) + '">📎 ' + E(v.nome) + '</a>';
+      if (c.tipo === 'mapa') return E(Number(v.lat).toFixed(6) + ', ' + Number(v.lon).toFixed(6));
+      if (c.tipo === 'imovel') return imovel(v.lote_id, (d.imoveis || {})[v.lote_id] || {});
+      return '';
+    }
+    return E(v);
+  }
+  function imovel(id, l) {
+    let h = 'Cadastro principal nº ' + E(id) + ' · identificação do lote ' + E(l.identificacao || l.cod_lote || '—') + ' · inscrição imobiliária <b>' + E(l.inscricao || '—') + '</b>';
+    if ('proprietarios' in l) h += '<div class="aviso">' + (l.proprietarios === null ? 'Proprietário: só o administrador e o técnico responsável veem.' : 'Proprietário: ' + (l.proprietarios.length ? E(l.proprietarios.map(p => p.nome).join(', ')) : 'não cadastrado')) + '</div>';
+    return h;
+  }
+  const podeFotos = d => d.situacao !== 'encerrada' && (d.pode.enviar || d.pode.corrigir || (d.pode.atuar && d.situacao === 'andamento'));
+  window.srvDetalhe = async function (id) {
+    const box = document.getElementById('v-det'); svcErro('v-det-erro'); svcErro('v-erro');
+    let d; try { d = await api('GET', '/solicitacao/' + id); } catch (e) { return erro(document.getElementById('t-srv-sol').classList.contains('on') ? 'v-det-erro' : 'v-erro', e); }
+    V.det = d; V.st = {};
+    const p = d.pode, rq = d.requerente, sit = SIT[d.situacao] || [d.situacao, '#5c6f66'];
+    let h = '<div class="card" id="v-cab"><h2>' + E(d.codigo) + '</h2><div class="aviso">' + E(d.fluxo) + (d.categoria ? ' · ' + E(d.categoria) : '') + '</div>' +
+      '<div style="margin-top:6px"><span class="status-pill" style="background:' + sit[1] + '">' + sit[0] + (d.resultado ? ' — ' + E(d.resultado) : '') + '</span></div>' +
+      '<div style="margin-top:6px" id="v-etapa">Etapa: ' + chip(d.etapa.cor, d.etapa.nome) + ' <span class="aviso">desde ' + quando(d.etapa.desde) + '</span></div>' +
+      '<div class="aviso">Analista: <b id="v-anal">' + E(d.analista_email || '—') + '</b>' + (d.equipe ? ' · equipe ' + E(d.equipe.nome) : '') + (d.prazo ? ' · prazo: ' + quando(d.prazo.vence_em) + ' → ' + E(d.prazo.destino_nome) : '') + '</div>' +
+      '<div class="aviso">Requerente: <b>' + E(rq.nome || '') + '</b>' + (d.pessoais ? (rq.cpf ? ' · CPF ' + E(rq.cpf) : '') + (rq.telefone ? ' · ' + E(rq.telefone) : '') + (rq.email ? ' · ' + E(rq.email) : '') : ' (contato: só o administrador e o técnico responsável veem)') + '</div>' +
+      (d.observacoes ? '<div class="aviso">Observações: ' + E(d.observacoes) + '</div>' : '') +
+      '<button class="btn btn-s" id="v-imprimir" style="margin-top:8px">🖨️ Imprimir a solicitação</button></div>';
+    if (d.local || d.lat != null) h += '<div class="card"><h2 style="font-size:15px">📍 Local</h2><div id="v-dend">' + E((d.local && d.local.endereco) || 'sem endereço de referência') + '</div><div id="v-dmapa" style="height:200px;border-radius:10px;margin-top:6px;background:#e7efeb"></div></div>';
+    if (d.formulario && d.formulario.oculto) h += '<div class="card aviso" id="v-foculto">O formulário desta etapa (' + E(d.formulario.nome) + ') não está liberado para o seu perfil.</div>';
+    else if (d.formulario) h += '<div class="card" id="v-form"><h2 style="font-size:15px">' + E(d.formulario.nome) + ' <span class="aviso">(etapa ' + E(d.etapa.nome) + ')</span></h2><div id="v-campos"></div></div>';
+    if (p.responder) h += '<button class="btn btn-s" id="v-grava">💾 Gravar respostas</button>';
+    if (p.enviar) h += '<button class="btn btn-p" id="v-envia" style="margin-top:6px">✅ Enviar a solicitação</button>';
+    if (p.assumir) h += '<button class="btn btn-s" id="v-assume" style="margin-top:6px">✋ Assumir</button>';
+    if (p.parecer) h += '<div class="card" id="v-parecer"><h2 style="font-size:15px">Parecer do formulário do requerente</h2>' + (d.parecer ? '<div class="aviso">Último: ' + E(d.parecer.situacao) + (d.parecer.texto ? ' — ' + E(d.parecer.texto) : '') + '</div>' : '') +
+      '<label>O que corrigir / observação</label><input id="v-prtx" maxlength="1000"><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px"><button class="btn btn-s" id="v-praprova">Aprovar</button><button class="btn btn-s" id="v-prreprova">Reprovar</button></div></div>';
+    if (p.atuar && d.opcoes.length) h += '<div class="card" id="v-tramitar"><h2 style="font-size:15px">Concluir a etapa</h2><label>Seguir para</label><select id="v-op">' + d.opcoes.map(o => '<option value="' + E(o.id) + '">' + E(o.rotulo) + '</option>').join('') + '</select>' +
+      '<label>Parecer</label><textarea id="v-par" maxlength="2000"></textarea><button class="btn btn-p" id="v-tram" style="margin-top:8px">Concluir a etapa</button></div>';
+    if (d.respostas.length) h += '<div class="card" id="v-resp"><h2 style="font-size:15px">Respostas das etapas</h2>' + d.respostas.map(r => '<div style="margin-top:6px"><b>' + E(r.etapa) + '</b>' + (r.formulario ? ' · ' + E(r.formulario) : '') +
+      (r.oculta ? ' <span class="aviso">(não liberadas para o seu perfil)</span>' : r.campos.filter(c => r.valores[c.chave] != null && r.valores[c.chave] !== '').map(c => '<div class="hist"><b>' + E(c.rotulo) + ':</b> ' + valor(c, r.valores[c.chave], d) + '</div>').join('')) + '</div>').join('') + '</div>';
+    const fotos = d.fotos || [], pf = podeFotos(d);
+    if (fotos.length || pf) h += '<div class="card" id="v-fotos"><h2 style="font-size:15px">📷 Fotos <span class="aviso">(' + fotos.length + ' de 10)</span></h2><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">' +
+      fotos.map(f => '<div style="position:relative" data-vfoto="' + f.id + '"><img alt="' + E(f.nome) + '" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#e7efeb">' + (f.minha && pf ? '<button data-vfx="' + f.id + '" style="position:absolute;top:2px;right:2px;border:none;border-radius:50%;width:26px;height:26px;background:#000a;color:#fff">✕</button>' : '') + '</div>').join('') + '</div>' +
+      (pf && fotos.length < 10 ? '<label class="btn btn-s" style="text-align:center;margin-top:8px">📷 Enviar foto<input type="file" id="v-fotoin" accept="image/jpeg,image/png" capture="environment" style="display:none"></label>' : '') + '</div>';
+    if (d.situacao !== 'rascunho') {
+      const ms = d.mensagens || [];
+      h += '<div class="card" id="v-msgs"><h2 style="font-size:15px">💬 Mensagens</h2>' + (ms.length ? ms.map(m => '<div class="hist" data-vmsg="' + m.id + '" style="' + (m.privada ? 'background:#fff8e1;' : '') + '"><b>' + (m.privada ? '🔒 interna' : m.autor === 'requerente' ? 'Requerente' : 'Prefeitura') + '</b> · ' + quando(m.em) + ' · ' + E(m.autor_email || '') +
+        '<div style="white-space:pre-wrap;color:var(--txt)">' + E(m.texto) + '</div></div>').join('') : '<div class="aviso">Nenhuma mensagem.</div>') +
+        (p.mensagem ? '<label>Nova mensagem</label><textarea id="v-msgtx" maxlength="2000"></textarea>' + (p.analista ? '<label style="display:flex;gap:8px;font-weight:400"><input type="checkbox" id="v-msgpriv" style="width:auto"> interna (só os analistas veem)</label>' : '') +
+          '<button class="btn btn-s" id="v-msgok">Enviar mensagem</button>' : '') + '</div>';
+    }
+    h += '<div class="card" id="v-hist"><h2 style="font-size:15px">Histórico</h2>' + d.historico.map(e => '<div class="hist">' + quando(e.em) + ' — <b>' + E(EVT[e.tipo] || e.tipo) + '</b> ' +
+      E([e.de_nome && e.para_nome && e.de_nome !== e.para_nome ? e.de_nome + ' → ' + e.para_nome : (e.para_nome || ''), e.texto || ''].filter(Boolean).join(' · ')) + ' <span class="aviso">' + E(e.por_email || 'sistema') + '</span></div>').join('') + '</div>';
+    box.innerHTML = h;
+    if (!document.getElementById('t-srv-sol').classList.contains('on')) mostrar('t-srv-sol'); else window.scrollTo(0, 0);
+    ligar(d);
+  };
+  async function depois(id, texto) { await srvDetalhe(id); const ok = document.createElement('div'); ok.className = 'card'; ok.id = 'v-ok'; ok.style.borderColor = 'var(--claro)'; ok.textContent = texto; document.getElementById('v-det').prepend(ok); }
+  function ligar(d) {
+    const sel = x => document.querySelector('#v-det ' + x), p = d.pode, form = d.formulario && !d.formulario.oculto ? campos(document.getElementById('v-campos'), d) : null;
+    const erros = e => { document.querySelectorAll('#v-det [data-verr]').forEach(x => { x.textContent = ''; }); const er = (e.dados && e.dados.erros) || {};
+      Object.keys(er).forEach(k => { const x = document.querySelector('#v-det [data-verr="' + CSS.escape(k) + '"]'); if (x) x.textContent = er[k]; }); erro('v-det-erro', e); };
+    const gravar = () => api('PUT', '/solicitacao/' + d.id + '/respostas', form ? { valores: form.coletar() } : {});
+    if (sel('#v-grava')) sel('#v-grava').onclick = async () => { try { await gravar(); await depois(d.id, 'Respostas gravadas.'); } catch (e) { erros(e); } };
+    if (sel('#v-envia')) sel('#v-envia').onclick = async () => { try { if (p.responder) await gravar(); await api('POST', '/solicitacao/' + d.id + '/enviar'); await depois(d.id, 'Solicitação ' + d.codigo + ' enviada.'); } catch (e) { erros(e); } };
+    if (sel('#v-assume')) sel('#v-assume').onclick = async () => { try { await api('POST', '/solicitacao/' + d.id + '/assumir'); await depois(d.id, 'Você assumiu a solicitação.'); } catch (e) { erro('v-det-erro', e); } };
+    if (sel('#v-tram')) sel('#v-tram').onclick = async () => {
+      try { if (p.responder) await gravar(); const r = await api('POST', '/solicitacao/' + d.id + '/tramitar', { opcao: sel('#v-op').value, parecer: sel('#v-par').value });
+        await depois(d.id, r.situacao === 'encerrada' ? 'Solicitação encerrada: ' + r.resultado + '.' : 'Etapa concluída.'); } catch (e) { erros(e); } };
+    const parecer = async s => { try { await api('POST', '/solicitacao/' + d.id + '/parecer', { situacao: s, texto: sel('#v-prtx').value }); await depois(d.id, 'Parecer: formulário do requerente ' + s + '.'); } catch (e) { erro('v-det-erro', e); } };
+    if (sel('#v-praprova')) sel('#v-praprova').onclick = () => parecer('aprovado');
+    if (sel('#v-prreprova')) sel('#v-prreprova').onclick = () => parecer('reprovado');
+    if (sel('#v-msgok')) sel('#v-msgok').onclick = async () => {
+      try { await api('POST', '/solicitacao/' + d.id + '/mensagem', { texto: sel('#v-msgtx').value, privada: !!(sel('#v-msgpriv') && sel('#v-msgpriv').checked) }); await depois(d.id, 'Mensagem enviada.'); } catch (e) { erro('v-det-erro', e); } };
+    document.querySelectorAll('#v-det [data-vfoto] img').forEach(async img => {
+      try { const r = await api('GET', '/solicitacao/' + d.id + '/foto/' + img.parentNode.dataset.vfoto + '/link'); img.src = r.url; img.onclick = () => window.open(r.url, '_blank', 'noopener'); } catch (_) { img.alt = 'foto indisponível'; } });
+    document.querySelectorAll('#v-det [data-vfx]').forEach(b => { b.onclick = async () => { try { await api('DELETE', '/solicitacao/' + d.id + '/foto/' + b.dataset.vfx); await depois(d.id, 'Foto retirada.'); } catch (e) { erro('v-det-erro', e); } }; });
+    if (sel('#v-fotoin')) sel('#v-fotoin').onchange = async ev => {
+      const a = ev.target.files[0]; if (!a) return; const fd = new FormData(); fd.append('arquivo', a, a.name);
+      try { const j = await api('POST', '/solicitacao/' + d.id + '/foto', undefined, fd); await depois(d.id, 'Foto ' + j.nome + ' enviada.'); } catch (e) { erro('v-det-erro', e); ev.target.value = ''; } };
+    document.querySelectorAll('#v-det [data-varq]').forEach(a => { a.onclick = async ev => { ev.preventDefault(); try { const r = await api('GET', '/solicitacao/' + d.id + '/arquivo/' + a.dataset.varq + '/link'); window.open(r.url, '_blank', 'noopener'); } catch (e) { erro('v-det-erro', e); } }; });
+    sel('#v-imprimir').onclick = () => imprimir(d);
+    const pt = d.local ? [d.local.lat, d.local.lon] : d.lat != null ? [d.lat, d.lon] : null;
+    if (pt) svcCarregarLeaflet().then(L => {
+      if (!document.getElementById('v-dmapa')) return; if (V.dmapa) { V.dmapa.remove(); V.dmapa = null; }
+      V.dmapa = L.map('v-dmapa').setView(pt, 17); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(V.dmapa);
+      L.circleMarker(pt, { radius: 9, color: '#fff', weight: 2, fillColor: d.etapa.cor || '#5c6f66', fillOpacity: 0.95 }).addTo(V.dmapa);
+    }).catch(() => {});
+  }
+  /** formulário da etapa com o login: os mesmos tipos do formulário do processo digital; devolve { coletar } */
+  function campos(box, d) {
+    const f = d.formulario, v = f.valores || {}, pode = !!f.pode_preencher, ro = pode ? '' : ' disabled', st = V.st;
+    const ob = k => (Object.prototype.hasOwnProperty.call(f.obrigatorios || {}, k) ? f.obrigatorios[k] : (f.campos.find(c => c.chave === k) || {}).obrigatorio);
+    box.innerHTML = f.campos.map(c => {
+      const k = E(c.chave), x = v[c.chave]; let inp = '';
+      if (c.tipo === 'texto') inp = '<input data-vr="' + k + '" value="' + E(x == null ? '' : x) + '"' + (c.mascara ? ' data-mask="' + c.mascara + '" inputmode="numeric"' : '') + ro + '>';
+      else if (c.tipo === 'unica') inp = '<select data-vr="' + k + '"' + ro + '><option value="">Selecione…</option>' + c.opcoes.map(o => '<option' + (x === o ? ' selected' : '') + '>' + E(o) + '</option>').join('') + '</select>';
+      else if (c.tipo === 'multipla') inp = c.opcoes.map(o => '<label style="display:flex;gap:8px;font-weight:400"><input type="checkbox" style="width:auto" data-vr="' + k + '" value="' + E(o) + '"' + (Array.isArray(x) && x.includes(o) ? ' checked' : '') + ro + '> ' + E(o) + '</label>').join('');
+      else if (c.tipo === 'data') inp = '<input type="date" data-vr="' + k + '" value="' + E(x || '') + '"' + ro + '>';
+      else if (c.tipo === 'arquivo') { st[c.chave] = x || null; inp = '<div data-vv="' + k + '">' + (x ? '📎 ' + E(x.nome) : '<span class="aviso">nenhum arquivo</span>') + '</div>' + (pode ? '<input type="file" data-varqin="' + k + '" accept=".pdf,.jpg,.jpeg,application/pdf,image/jpeg">' : ''); }
+      else if (c.tipo === 'mapa') { st[c.chave] = x || null; inp = '<div data-vv="' + k + '">' + (x ? '📍 ' + Number(x.lat).toFixed(6) + ', ' + Number(x.lon).toFixed(6) : '') + '</div>' + (pode ? '<button class="btn btn-s" data-vgps="' + k + '">📍 Usar minha localização</button>' : ''); }
+      else if (c.tipo === 'imovel') { st[c.chave] = x || null; inp = '<div data-vv="' + k + '">' + (x ? imovel(x.lote_id, (d.imoveis || {})[x.lote_id] || {}) : '') + '</div>' +
+        (pode ? '<input data-vbusca="' + k + '" placeholder="Inscrição ou código do lote"><button class="btn btn-s" data-vbus="' + k + '">🔎 Pesquisar</button><button class="btn btn-s" data-vlgps="' + k + '">📍 Lote onde estou</button><div data-vres="' + k + '"></div>' : ''); }
+      return '<div><label>' + E(c.rotulo) + (ob(c.chave) ? ' *' : '') + '</label>' + inp + '<div class="aviso" style="color:var(--red)" data-verr="' + k + '"></div></div>';
+    }).join('');
+    box.querySelectorAll('[data-mask]').forEach(svcMascara);
+    const vv = k => box.querySelector('[data-vv="' + CSS.escape(k) + '"]');
+    const gps = ok => navigator.geolocation.getCurrentPosition(q => ok({ lat: +q.coords.latitude.toFixed(7), lon: +q.coords.longitude.toFixed(7) }), () => svcErro('v-det-erro', 'Não foi possível obter a localização.'), { enableHighAccuracy: true, timeout: 12000 });
+    const pub = async c => { const r = await fetch(API + '/api/processo/' + V.ibge + c); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.erro || 'erro ' + r.status); return j; };
+    const lote = (k, l) => { st[k] = { lote_id: l.id }; vv(k).innerHTML = imovel(l.id, l); const r = box.querySelector('[data-vres="' + CSS.escape(k) + '"]'); if (r) r.innerHTML = ''; };
+    box.querySelectorAll('[data-varqin]').forEach(i => { i.onchange = async () => {
+      const k = i.dataset.varqin, a = i.files[0]; if (!a) return; const fd = new FormData(); fd.append('campo', k); fd.append('arquivo', a, a.name);
+      try { const j = await api('POST', '/solicitacao/' + d.id + '/arquivo', undefined, fd); st[k] = { arquivo_id: j.id, nome: j.nome }; vv(k).innerHTML = '📎 <b>' + E(j.nome) + '</b> (enviado; grave as respostas)'; } catch (e) { erro('v-det-erro', e); i.value = ''; } }; });
+    box.querySelectorAll('[data-vgps]').forEach(b => { b.onclick = () => gps(q => { st[b.dataset.vgps] = q; vv(b.dataset.vgps).textContent = '📍 ' + q.lat.toFixed(6) + ', ' + q.lon.toFixed(6); }); });
+    box.querySelectorAll('[data-vlgps]').forEach(b => { b.onclick = () => gps(async q => { try { lote(b.dataset.vlgps, await pub('/publico/lote-no-ponto?lon=' + q.lon + '&lat=' + q.lat)); } catch (e) { erro('v-det-erro', e); } }); });
+    box.querySelectorAll('[data-vbus]').forEach(b => { b.onclick = async () => {
+      const k = b.dataset.vbus, t = box.querySelector('[data-vbusca="' + CSS.escape(k) + '"]').value.trim(), res = box.querySelector('[data-vres="' + CSS.escape(k) + '"]');
+      try { const j = await pub('/publico/lotes?q=' + encodeURIComponent(t));
+        res.innerHTML = j.lotes.length ? j.lotes.map(l => '<button class="btn btn-s" data-vlote="' + l.id + '">' + E(l.inscricao || l.identificacao || l.id) + '</button>').join('') : '<div class="aviso">nenhum lote encontrado</div>';
+        res.querySelectorAll('[data-vlote]').forEach(x => { x.onclick = () => lote(k, j.lotes.find(l => l.id === +x.dataset.vlote)); });
+      } catch (e) { erro('v-det-erro', e); } }; });
+    return { coletar() {
+      const out = {};
+      f.campos.forEach(c => {
+        const k = c.chave, ins = [...box.querySelectorAll('[data-vr="' + CSS.escape(k) + '"]')];
+        if (c.tipo === 'multipla') out[k] = ins.filter(i => i.checked).map(i => i.value);
+        else if (c.tipo === 'arquivo') { if (st[k]) out[k] = { arquivo_id: st[k].arquivo_id }; }
+        else if (c.tipo === 'mapa' || c.tipo === 'imovel') { if (st[k]) out[k] = st[k]; }
+        else if (ins[0] && ins[0].value !== '') out[k] = ins[0].value;
+      });
+      return out;
+    } };
+  }
+
+  /* ── impressão: dados, mapa de localização, questionário, mensagens e histórico (nº 162) ── */
+  async function imprimir(d) {
+    const box = document.getElementById('v-impressao'), m = MUNICIPIOS.find(x => String(x.cod_ibge) === String(V.ibge)), s = sessao() || {};
+    const resp = d.respostas.filter(r => !r.oculta).concat(d.formulario && !d.formulario.oculto && Object.keys(d.formulario.valores || {}).length ? [{ etapa: d.etapa.nome + ' (atual)', formulario: d.formulario.nome, campos: d.formulario.campos, valores: d.formulario.valores }] : []);
+    const pt = d.local ? [d.local.lat, d.local.lon] : d.lat != null ? [d.lat, d.lon] : null;
+    box.innerHTML = '<div class="card"><h1 style="font-size:18px;margin:0">Solicitação ' + E(d.codigo) + ' — ' + E(d.fluxo) + '</h1><div class="aviso">' + E(m ? m.nome : V.ibge) + ' · impresso em ' + quando(new Date()) + ' por ' + E(s.email || '') + '</div>' +
+      '<p>Situação: <b>' + E((SIT[d.situacao] || [d.situacao])[0]) + (d.resultado ? ' — ' + E(d.resultado) : '') + '</b> · etapa ' + chip(d.etapa.cor, d.etapa.nome) + ' · analista ' + E(d.analista_email || '—') + '<br>Requerente: ' + E(d.requerente.nome || '') +
+      (d.categoria ? ' · categoria ' + E(d.categoria) : '') + ' · aberta em ' + quando(d.aberta_em) + '</p></div>' +
+      '<div class="card" id="v-plocal"><h2 style="font-size:15px">Localização</h2>' + (pt ? '<div>' + E((d.local && d.local.endereco) || '') + ' (' + pt[0].toFixed(6) + ', ' + pt[1].toFixed(6) + ')</div><div id="v-pmapa" style="width:640px;max-width:100%;height:300px;margin-top:6px"></div>' : '<div class="aviso">sem localização</div>') + '</div>' +
+      '<div class="card" id="v-pquest"><h2 style="font-size:15px">Questionário do fluxo</h2>' + (resp.length ? resp.map(r => '<div><b>' + E(r.etapa) + '</b>' + (r.formulario ? ' · ' + E(r.formulario) : '') +
+        r.campos.filter(c => r.valores[c.chave] != null && r.valores[c.chave] !== '').map(c => '<div class="hist"><b>' + E(c.rotulo) + ':</b> ' + valor(c, r.valores[c.chave], d) + '</div>').join('') + '</div>').join('') : '<div class="aviso">sem respostas</div>') + '</div>' +
+      '<div class="card" id="v-pmsgs"><h2 style="font-size:15px">Mensagens</h2>' + ((d.mensagens || []).length ? d.mensagens.map(x => '<div class="hist"><b>' + (x.privada ? 'Interna' : x.autor === 'requerente' ? 'Requerente' : 'Prefeitura') + '</b> · ' + quando(x.em) + '<div>' + E(x.texto) + '</div></div>').join('') : '<div class="aviso">sem mensagens</div>') + '</div>' +
+      '<div class="card" id="v-phist"><h2 style="font-size:15px">Histórico de alteração de fases</h2>' + d.historico.map(e => '<div class="hist">' + quando(e.em) + ' — ' + E(EVT[e.tipo] || e.tipo) + ' ' +
+        E([e.de_nome && e.para_nome && e.de_nome !== e.para_nome ? e.de_nome + ' → ' + e.para_nome : (e.para_nome || ''), e.texto || ''].filter(Boolean).join(' · ')) + ' · ' + E(e.por_email || 'sistema') + '</div>').join('') + '</div>';
+    // fora da tela, mas com tamanho, para o mapa carregar antes da impressão
+    box.style.cssText = 'display:block;position:absolute;left:-10000px;top:0;width:680px';
+    let feito = false; const fim = () => { if (feito) return; feito = true; window.print(); box.style.cssText = ''; };
+    if (!pt) return fim();
+    try {
+      const L = await svcCarregarLeaflet(), pm = L.map('v-pmapa', { zoomControl: false, attributionControl: true }).setView(pt, 17);
+      const cam = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(pm);
+      L.circleMarker(pt, { radius: 10, color: '#000', weight: 3, fillColor: d.etapa.cor || '#5c6f66', fillOpacity: 1 }).addTo(pm);
+      cam.on('load', () => setTimeout(fim, 300)); setTimeout(fim, 4000);   // imprime quando o fundo do mapa chega (ou depois de 4 s)
+    } catch (_) { fim(); }
+  }
+
+  if (location.hash === '#servidor') setTimeout(() => { history.replaceState(null, '', location.pathname); srvInicio(); }, 0);
+})();

@@ -76,3 +76,27 @@ test('mensagem do requerente: só depois de enviado, também encerrado', () => {
   assert.strictEqual(R.requerenteEscreve({ situacao: 'andamento' }), true);
   assert.strictEqual(R.requerenteEscreve({ situacao: 'encerrada' }), true);
 });
+
+test('avisos no celular: inscrição conferida e aviso sem dado pessoal', () => {
+  const ok = e => /^https:\/\/fcm\.googleapis\.com\//.test(String(e));
+  const i = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'BKx', auth: 'au' } };
+  assert.deepStrictEqual(R.conferirInscricao(i, ok), { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', p256dh: 'BKx', auth: 'au' });
+  for (const x of [null, { endpoint: 'https://mal.example/x', keys: i.keys }, { endpoint: i.endpoint }, { endpoint: i.endpoint, keys: { p256dh: 'a' } },
+                   { endpoint: i.endpoint, keys: { p256dh: '', auth: 'a' } }, { endpoint: i.endpoint, keys: { p256dh: 'a'.repeat(201), auth: 'a' } }, { endpoint: i.endpoint, keys: { p256dh: 'a', auth: 'a'.repeat(101) } }])
+    assert.throws(() => R.conferirInscricao(x, ok), e => e.status === 400, JSON.stringify(x));
+  assert.strictEqual(R.conferirInscricao({ endpoint: i.endpoint, keys: { p256dh: 'a'.repeat(200), auth: 'a'.repeat(100) } }, ok).auth.length, 100);
+  const s = { ibge: 4307906, codigo: '2026-000012', situacao: 'andamento', etapa: 'Vistoria', resultado: null, parecer: null };
+  const base = { titulo: 'Solicitação 2026-000012', tag: 'sol-4307906-2026-000012', url: '/app/#sol=4307906:2026-000012', nivel: null };
+  assert.deepStrictEqual(R.montarAviso('tramitacao', s), Object.assign({ corpo: 'O pedido passou para a etapa Vistoria.' }, base));
+  assert.strictEqual(R.montarAviso('temporizador', s).corpo, 'O pedido passou para a etapa Vistoria.');
+  assert.strictEqual(R.montarAviso('fase_manual', Object.assign({}, s, { situacao: 'encerrada', resultado: 'indeferido' })).corpo, 'O pedido foi encerrado: indeferido.');
+  assert.strictEqual(R.montarAviso('encerramento', Object.assign({}, s, { situacao: 'encerrada', resultado: 'deferido' })).corpo, 'O pedido foi encerrado: deferido.');
+  assert.strictEqual(R.montarAviso('encerramento', Object.assign({}, s, { situacao: 'encerrada' })).corpo, 'O pedido foi encerrado.');
+  assert.deepStrictEqual(R.montarAviso('parecer', Object.assign({}, s, { parecer: 'reprovado' })), Object.assign({}, base, { corpo: 'O analista pediu uma correção no formulário. Abra o pedido para ver o que mudar.', nivel: 'laranja' }));
+  assert.deepStrictEqual(R.montarAviso('parecer', Object.assign({}, s, { parecer: 'aprovado' })), Object.assign({}, base, { corpo: 'O formulário do pedido foi aprovado pelo analista.' }), 'aprovado: sem destaque');
+  assert.strictEqual(R.montarAviso('parecer', Object.assign({}, s, { parecer: 'corrigido' })), null, 'correção é do próprio requerente: sem aviso');
+  assert.strictEqual(R.montarAviso('mensagem', s).corpo, 'Nova mensagem da prefeitura. Abra o pedido para ler.');
+  assert.strictEqual(R.montarAviso('tramitacao', Object.assign({}, s, { etapa: null })), null);
+  assert.strictEqual(R.montarAviso('envio', s), null);
+  assert.strictEqual(R.montarAviso('assumiu', s), null);
+});

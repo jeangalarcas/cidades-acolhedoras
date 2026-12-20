@@ -81,5 +81,30 @@ function podeRetirarFoto(sol, foto, papel, email) {
 /** mensagem do requerente: depois de enviada a solicitação, também encerrada (nº 159); nunca no rascunho */
 const requerenteEscreve = sol => sol.situacao === 'andamento' || sol.situacao === 'encerrada';
 
-module.exports = { MAX_FOTOS, MAX_MENSAGEM, conferirLocal, enderecoTexto, dimensoes, conferirMensagem, mensagensPara, ultimaDaPrefeitura,
+/* ── avisos no celular (Web Push) sobre a solicitação ─────────────────── */
+const MAX_AVISOS = 5;                 // aparelhos por solicitação
+/** inscrição do navegador (PushSubscription.toJSON()): endereço de um serviço de notificação conhecido e as chaves */
+function conferirInscricao(i, endpointValido) {
+  i = i && typeof i === 'object' ? i : {};
+  const k = i.keys && typeof i.keys === 'object' ? i.keys : {};
+  if (!endpointValido(i.endpoint) || typeof k.p256dh !== 'string' || typeof k.auth !== 'string' || !k.p256dh || !k.auth || k.p256dh.length > 200 || k.auth.length > 100)
+    throw erro(400, 'inscrição de notificação inválida');
+  return { endpoint: String(i.endpoint), p256dh: k.p256dh, auth: k.auth };
+}
+/**
+ * O aviso: só o código, a etapa ou o resultado — nenhum dado pessoal, nenhum texto de mensagem ou de parecer.
+ * tipo: tramitacao | temporizador | fase_manual | encerramento | parecer | mensagem; s: { ibge, codigo, situacao, etapa, resultado, parecer }
+ */
+function montarAviso(tipo, s) {
+  let corpo = null;
+  if (tipo === 'mensagem') corpo = 'Nova mensagem da prefeitura. Abra o pedido para ler.';
+  else if (tipo === 'parecer') corpo = s.parecer === 'reprovado' ? 'O analista pediu uma correção no formulário. Abra o pedido para ver o que mudar.'
+    : s.parecer === 'aprovado' ? 'O formulário do pedido foi aprovado pelo analista.' : null;
+  else if (['tramitacao', 'temporizador', 'fase_manual', 'encerramento'].includes(tipo))
+    corpo = s.situacao === 'encerrada' ? 'O pedido foi encerrado' + (s.resultado ? ': ' + s.resultado : '') + '.' : s.etapa ? 'O pedido passou para a etapa ' + s.etapa + '.' : null;
+  if (!corpo) return null;
+  return { titulo: 'Solicitação ' + s.codigo, corpo, tag: 'sol-' + s.ibge + '-' + s.codigo, url: '/app/#sol=' + s.ibge + ':' + s.codigo, nivel: tipo === 'parecer' && s.parecer === 'reprovado' ? 'laranja' : null };
+}
+
+module.exports = { MAX_AVISOS, conferirInscricao, montarAviso, MAX_FOTOS, MAX_MENSAGEM, conferirLocal, enderecoTexto, dimensoes, conferirMensagem, mensagensPara, ultimaDaPrefeitura,
   podeMexerFotos, podeRetirarFoto, requerenteEscreve };

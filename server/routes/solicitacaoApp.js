@@ -15,6 +15,10 @@
  *   GET    /api/processo/:ibge/publico/solicitacao/:codigo/foto/:fid/link
  *   POST   /api/processo/:ibge/publico/solicitacao/:codigo/mensagem    { texto } · depois de enviada, também encerrada (nº 157, 159)
  *   GET    /api/processo/:ibge/publico/endereco-no-ponto?lon&lat   sem dado pessoal
+ *   POST   /api/processo/:ibge/publico/solicitacao/:codigo/avisos  { inscricao } · aviso no celular (Web Push) deste pedido
+ *   DELETE /api/processo/:ibge/publico/solicitacao/:codigo/avisos  { endpoint } · para de avisar este aparelho
+ * Avisos: quando a solicitação muda de etapa, é encerrada, recebe parecer ou mensagem da prefeitura, os aparelhos inscritos
+ * recebem só o código e a etapa ou o resultado (sem dado pessoal).
  */
 const express = require('express');
 const router = express.Router();
@@ -25,6 +29,8 @@ const R = require('../solicitacaoApp');
 const A = require('../armazenamento');
 const SOL = require('./solicitacoes');
 const H = SOL.h;
+const push = require('../push');
+const fs = require('fs');
 
 const minusc = v => String(v == null ? '' : v).trim().toLowerCase();
 const PONTO = `extensions.ST_SetSRID(extensions.ST_MakePoint($2, $3), 4674)`;
@@ -109,6 +115,7 @@ async function gravarMensagem(ibge, sol, m, autor, por) {
   const { rows } = await db.query(`INSERT INTO proc_solic_mensagens (solicitacao_id, cod_ibge, autor, autor_email, privada, texto) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, em`,
     [sol.id, ibge, autor, por, m.privada, m.texto]);
   await H.evento(sol.id, 'mensagem', { para_etapa: sol.etapa_id, texto: m.privada ? 'mensagem interna dos analistas' : autor === 'requerente' ? 'mensagem do requerente' : 'mensagem da prefeitura ao requerente', por });
+  if (autor === 'analista' && !m.privada) setImmediate(() => avisar(sol.id, 'mensagem'));
   return { id: Number(rows[0].id), em: rows[0].em, autor, privada: m.privada };
 }
 
@@ -195,5 +202,47 @@ router.get('/:ibge/publico/endereco-no-ponto', H.rotaPub(async (req, res, ibge) 
   res.json(await enderecoNoPonto(ibge, p.lon, p.lat));
 }));
 
+/* ── avisos no celular ────────────────────────────────────────────────── */
+/** envia o aviso a um aparelho; nos testes locais (SGA_AVISOS_TESTE), grava no arquivo em vez de chamar o serviço de notificação */
+async function enviarAviso(insc, payload) {
+  const arq = process.env.SGA_AVISOS_TESTE;
+  if (arq) { fs.appendFileSync(arq, JSON.stringify({ endpoint: insc.endpoint, payload }) + '\n'); return /\/expirada/.test(insc.endpoint) ? 'expirada' : 'ok'; }
+  return push.enviar(insc, payload);
+}
+/** avisa os aparelhos inscritos na solicitação; nunca lança (aviso não pode derrubar a operação) */
+async function avisar(sid, tipo) {
+  try {
+    const ins = (await db.query(`SELECT endpoint, p256dh, auth FROM proc_solic_avisos WHERE solicitacao_id = $1`, [sid])).rows;
+    if (!ins.length) return 0;
+    const r = (await db.query(`SELECT cod_ibge, id, aberta_em, situacao, etapa_id, resultado, fluxo_id, versao FROM proc_solicitacoes WHERE id = $1`, [sid])).rows[0];
+    if (!r) return 0;
+    const ver = await H.versaoDe(r.fluxo_id, r.versao), ultimo = tipo === 'parecer' ? S.ultimoParecer(await H.pareceresDe(sid)) : null;
+    const aviso = R.montarAviso(tipo, { ibge: r.cod_ibge, codigo: S.codigo(r.aberta_em, r.id), situacao: r.situacao, etapa: H.nomeNo(ver, r.etapa_id), resultado: r.resultado, parecer: ultimo && ultimo.situacao });
+    if (!aviso) return 0;
+    let n = 0;
+    for (const i of ins) {
+      const x = await enviarAviso(i, aviso);
+      if (x === 'expirada') await db.query(`DELETE FROM proc_solic_avisos WHERE solicitacao_id = $1 AND endpoint = $2`, [sid, i.endpoint]); else if (x === 'ok') n++;
+    }
+    return n;
+  } catch (e) { if (e.code !== '42P01') console.error('[avisos] solicitação', sid, e.message); return 0; }
+}
+router.post('/:ibge/publico/solicitacao/:codigo/avisos', H.rotaPub(async (req, res, ibge) => {
+  const { sol } = await H.acessoPublico(req, ibge), i = R.conferirInscricao((req.body || {}).inscricao, push.endpointValido);
+  H.limite(req, 'avisos', 30);
+  const n = Number((await db.query(`SELECT count(*) AS n FROM proc_solic_avisos WHERE solicitacao_id = $1 AND endpoint <> $2`, [sol.id, i.endpoint])).rows[0].n);
+  if (n >= R.MAX_AVISOS) throw H.erroHttp(409, 'esta solicitação já avisa ' + R.MAX_AVISOS + ' aparelhos');
+  await db.query(`INSERT INTO proc_solic_avisos (solicitacao_id, endpoint, p256dh, auth) VALUES ($1, $2, $3, $4)
+                  ON CONFLICT (solicitacao_id, endpoint) DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`, [sol.id, i.endpoint, i.p256dh, i.auth]);
+  res.status(201).json({ ok: true, aparelhos: n + 1 });
+}));
+router.delete('/:ibge/publico/solicitacao/:codigo/avisos', H.rotaPub(async (req, res, ibge) => {
+  const { sol } = await H.acessoPublico(req, ibge), endpoint = String((req.body || {}).endpoint || '');
+  if (!push.endpointValido(endpoint)) throw H.erroHttp(400, 'inscrição de notificação inválida');
+  const { rowCount } = await db.query(`DELETE FROM proc_solic_avisos WHERE solicitacao_id = $1 AND endpoint = $2`, [sol.id, endpoint]);
+  res.json({ ok: true, retirado: rowCount > 0 });
+}));
+
 module.exports = router;
 module.exports.extrasDe = extrasDe;
+module.exports.avisar = avisar;

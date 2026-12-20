@@ -207,6 +207,11 @@
   const SUPABASE_URL  = 'https://rprlpowscrnkomzapivy.supabase.co';
   const SUPABASE_KEY  = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJwcmxwb3dzY3Jua29temFwaXZ5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwOTM5MDMsImV4cCI6MjA5NjY2OTkwM30.JYIGBeSysBhQpV8kz2FtAbMvZNx-jfXnznqrI5wYWw4';
 
+  // ?volta=app: veio da área do servidor do aplicativo (só esse destino fixo, para não virar redirecionamento aberto)
+  function destinoDepoisDoLogin() {
+    return new URLSearchParams(window.location.search).get('volta') === 'app' ? '/app/#servidor' : 'selecionar.html';
+  }
+
   // Verificar se já está logado
   window.addEventListener('load', function() {
     if (abrirRecuperacao()) return;
@@ -215,7 +220,7 @@
       try {
         const s = JSON.parse(session);
         if (s.expires_at && new Date(s.expires_at * 1000) > new Date()) {
-          window.location.href = 'selecionar.html';
+          window.location.href = destinoDepoisDoLogin();
         }
       } catch(e) {
         localStorage.removeItem('sga_session');
@@ -268,7 +273,7 @@
             body: JSON.stringify({ evento: 'login' })
           }).catch(function(){});
         } catch (e) {}
-        window.location.href = 'selecionar.html';
+        window.location.href = destinoDepoisDoLogin();
       } else {
         throw new Error(data.error_description || 'Credenciais inválidas');
       }

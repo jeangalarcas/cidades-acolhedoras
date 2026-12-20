@@ -1,6 +1,6 @@
 /* SGA Cidadão — service worker: casca offline; API sempre pela rede */
-const CACHE = 'sga-cidadao-v6'; /* v6: local no mapa, fotos e mensagens das solicitações (20/12/2026) */
-const SHELL = ['/app/', '/app/servicos.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
+const CACHE = 'sga-cidadao-v7'; /* v7: avisos do pedido no celular e área do servidor (20/12/2026) */
+const SHELL = ['/app/', '/app/servicos.js', '/app/servidor.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -28,7 +28,8 @@ self.addEventListener('notificationclick', e => {
   e.notification.close();
   const url = (e.notification.data && e.notification.data.url) || '/app/';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
-    for (const c of lista) if (c.url.indexOf('/app') !== -1 && 'focus' in c) return c.focus();
+    // aba do aplicativo já aberta: vai para o endereço do aviso (o pedido) e traz para a frente
+    for (const c of lista) if (c.url.indexOf('/app') !== -1 && 'focus' in c) return (c.navigate ? c.navigate(url).catch(() => c) : Promise.resolve(c)).then(x => (x || c).focus());
     return self.clients.openWindow(url);
   }));
 });
