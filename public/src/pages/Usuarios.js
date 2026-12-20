@@ -25,7 +25,8 @@ const GestaoUsuarios = {
     const alvo = document.getElementById('ac-usu'); if (!alvo) return;
     const self = this, e = v => self._e(v);
     let d, mun;
-    try { [d, mun] = await Promise.all([this._req('GET', ''), this._nomes()]); }
+    try { [d, mun] = await Promise.all([this._req('GET', ''), this._nomes()]);
+      if (!d || !Array.isArray(d.usuarios)) throw new Error('resposta inesperada do servidor'); }
     catch (err) { alvo.innerHTML = '<div class="card"><div style="padding:14px;font-size:12px;color:var(--text-3)">Usuários indisponíveis: ' + e(err.message) + '</div></div>'; return; }
     this._d = d;
     const campo = 'padding:6px 8px;font-size:12px;border:1px solid var(--border);border-radius:6px;background:var(--bg-2,transparent);color:inherit';
