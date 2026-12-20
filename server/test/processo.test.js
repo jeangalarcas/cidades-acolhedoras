@@ -114,6 +114,11 @@ test('modelo do fluxo: cada erro que impede ativar', () => {
   tem(erros(NOS, LIG, Object.assign(copia(PROPS), { Analise: { cor: 'azul' } })), /cor inválida/);
   tem(erros(NOS, LIG, Object.assign(copia(PROPS), { Analise: { resultado: 'deferido' } })), /só o encerramento é deferido ou indeferido/);
   tem(erros(NOS, LIG.concat([{ id: 'z', de: 'Analise', para: 'Nada' }]), PROPS), /ligação z sem origem ou destino/);
+  // para executar: o início leva direto a uma única tarefa; o temporizador leva a uma tarefa ou a um encerramento
+  tem(erros(NOS, LIG.map(l => l.de === 'Inicio' ? Object.assign({}, l, { para: 'Decisao' }) : l), PROPS), /o início tem de levar direto a uma única tarefa/);
+  tem(erros(NOS, LIG.concat([{ id: 'i2', de: 'Inicio', para: 'Vistoria' }]), PROPS), /o início tem de levar direto a uma única tarefa/);
+  tem(erros(NOS, LIG.map(l => l.de === 'Prazo' ? Object.assign({}, l, { para: 'Decisao' }) : l), PROPS), /temporizador “2 dias” tem de levar a uma tarefa ou a um encerramento/);
+  assert.deepStrictEqual(erros(NOS, LIG.map(l => l.de === 'Prazo' ? Object.assign({}, l, { para: 'Indeferido' }) : l), PROPS).filter(e => /temporizador/.test(e)), []);
   const av = P.conferirModelo({ nos: NOS, ligacoes: LIG }, Object.assign(copia(PROPS), { Vistoria: {} }), CTX).avisos;
   assert.ok(av.includes('a tarefa “Vistoria” não tem equipe'));
   const lp = P.limparPropriedades({ nos: NOS }, Object.assign(copia(PROPS), { Sumiu: { cor: '#000000' }, Vistoria: { equipe_id: '3', lixo: 1, visualizadores: ['A@x.gov.br', 'a@x.gov.br'] } }));

@@ -43,6 +43,7 @@ app.use('/api/pgv',          require('./routes/pgvParametros')); // etapa 2: CUB
 app.use('/api/pgv',          require('./routes/pgvAvaliacao'));  // etapa 4: avaliação de imóvel pelas amostras num perímetro de interesse
 app.use('/api/rural',        require('./routes/rural'));         // cadastro rural e ITR
 app.use('/api/processo',     require('./routes/processo'));      // processo digital: fluxos BPMN, formulários, categorias e equipes
+app.use('/api/processo',     require('./routes/solicitacoes'));  // processo digital: solicitações que seguem os fluxos ativos
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
@@ -54,5 +55,7 @@ const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
   console.log(`SGA API rodando na porta ${PORT}`);
   purgarCacheRelatos();   // C03: tira da CDN as fotos de relatos guardadas quando o bucket era público
+  // processo digital: a cada minuto, a solicitação com o prazo do temporizador vencido vai sozinha para a fase de destino
+  setInterval(() => require('./routes/solicitacoes').vencidosTodos(), 60 * 1000).unref();
 });
 

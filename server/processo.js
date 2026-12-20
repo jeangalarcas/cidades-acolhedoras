@@ -231,13 +231,16 @@ function conferirModelo(modelo, propriedades, ctx) {
     const d = deIso(n.duracao); if (!d) erros.push('o temporizador ' + nome(n) + ' precisa de uma duração (meses, dias, horas ou minutos)');
     if (n.anexo_a != null) { const a = porId.get(String(n.anexo_a)); if (!a || a.tipo !== 'tarefa') erros.push('o temporizador ' + nome(n) + ' tem de estar numa tarefa'); }
     const s = sai.get(String(n.id)) || []; if (s.length !== 1) erros.push('o temporizador ' + nome(n) + ' precisa de exatamente uma ligação para a fase de destino');
+    else { const d = porId.get(s[0]); if (d && d.tipo !== 'tarefa' && d.tipo !== 'fim') erros.push('o temporizador ' + nome(n) + ' tem de levar a uma tarefa ou a um encerramento'); }
   });
   // caminhos: do início se chega a tudo; de cada tarefa se chega a um fim (o temporizador de borda sai da tarefa)
   const vizinhos = id => (sai.get(id) || []).concat(nos.filter(n => n.tipo === 'temporizador' && String(n.anexo_a) === id).map(n => String(n.id)));
   const alcance = ini => { const vis = new Set([ini]), fila = [ini]; while (fila.length) vizinhos(fila.shift()).forEach(x => { if (!vis.has(x)) { vis.add(x); fila.push(x); } }); return vis; };
   if (inicios.length === 1) {
     const ini = String(inicios[0].id), vis = alcance(ini);
-    if (!(sai.get(ini) || []).length) erros.push('o início não está ligado a nenhuma etapa');
+    const di = (sai.get(ini) || []).map(id => porId.get(id));
+    if (!di.length) erros.push('o início não está ligado a nenhuma etapa');
+    else if (di.length !== 1 || !di[0] || di[0].tipo !== 'tarefa') erros.push('o início tem de levar direto a uma única tarefa (a primeira etapa da solicitação)');
     nos.forEach(n => { if (!vis.has(String(n.id)) && n.tipo !== 'outro') erros.push('o elemento ' + nome(n) + ' não é alcançado a partir do início'); });
   }
   tarefas.forEach(n => { const v = alcance(String(n.id)); if (![...v].some(id => porId.get(id) && porId.get(id).tipo === 'fim')) erros.push('a tarefa ' + nome(n) + ' não leva a nenhum encerramento'); });
