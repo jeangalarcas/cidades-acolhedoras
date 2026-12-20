@@ -2,6 +2,8 @@
  * SGA — Planta Genérica de Valores, etapa 2: abas "Parâmetros" e "Simulação de IPTU" (public/src/services/pgvParametros.js)
  *
  * Parâmetros (o sistema não traz valor nenhum; só o administrador grava, os demais leem):
+ *   • tipologias de amostra (etapa 3): campos de cada tipo de imóvel (texto, número ou lista; obrigatório), usados no
+ *     formulário da amostra e com os mesmos nomes na fórmula de homogeneização;
  *   • CUB do mês de referência por tipologia, estrutura e padrão, com o coeficiente adotado e a fonte;
  *   • coeficientes de depreciação por estado de conservação e faixa de idade aparente;
  *   • homogeneização: fórmula (conferida pelo servidor), tabelas de fatores e lote paradigma;
@@ -23,10 +25,10 @@ window.PgvParametros = {
 
   /* ── aba Parâmetros ───────────────────────────────────────────────────── */
   async abaParametros() {
-    const el = document.getElementById('pgv-corpo'), subs = [['cub', 'CUB'], ['dep', 'Depreciação'], ['hom', 'Homogeneização'], ['cfg', 'Configuração do IPTU']];
+    const el = document.getElementById('pgv-corpo'), subs = [['tip', 'Tipologias'], ['cub', 'CUB'], ['dep', 'Depreciação'], ['hom', 'Homogeneização'], ['cfg', 'Configuração do IPTU']];
     el.innerHTML = '<div class="pgv-lin" id="pgv-subs">' + subs.map(([k, t]) => '<button class="cdt-b' + (k === this._sub ? ' cdt-pri' : '') + '" data-sub="' + k + '">' + t + '</button>').join('') + '</div><div id="pgv-par"></div><div id="pgv-pform"></div>';
     el.querySelectorAll('[data-sub]').forEach(b => { b.onclick = () => { this._sub = b.dataset.sub; this.abaParametros(); }; });
-    return ({ cub: () => this._cub(), dep: () => this._dep(), hom: () => this._hom(), cfg: () => this._cfg() })[this._sub]();
+    return ({ tip: () => this._tip(), cub: () => this._cub(), dep: () => this._dep(), hom: () => this._hom(), cfg: () => this._cfg() })[this._sub]();
   },
   _excluir(rota, id, rotulo, depois) {
     const el = document.getElementById('pgv-pform');
@@ -35,6 +37,39 @@ window.PgvParametros = {
     el.querySelector('#pgv-pxno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#pgv-pxok').onclick = async () => {
       try { await this.req('DELETE', '/' + rota + '/' + id, { motivo: el.querySelector('#pgv-pxmot').value.trim() }); el.innerHTML = ''; this.msg(rotulo.charAt(0).toUpperCase() + rotulo.slice(1) + ' excluída.'); await depois(); }
+      catch (e) { this.msg(e.message, true); }
+    };
+  },
+
+  /* tipologias de amostra */
+  async _tip() {
+    const el = document.getElementById('pgv-par'), adm = this._adm(), E = x => this.E(x), TIPO = { texto: 'texto', numero: 'número', lista: 'lista' };
+    let r; try { r = await this.req('GET', '/tipologias'); } catch (e) { el.innerHTML = this._sem(e); return; }
+    this._tips = r.itens; this.P()._s.tipologias = r.itens;
+    el.innerHTML = '<div class="pgv-caixa"><div class="cdt-nota">Cada tipologia (lote, casa, apartamento…) tem os campos que a amostra daquele tipo deve trazer. O nome do campo é o mesmo usado na fórmula de homogeneização ' +
+      '(sem acento e com _ no lugar de espaço: “Idade aparente” vira idade_aparente). Tipos sem tipologia seguem com características livres.</div>' + (adm ? '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-tipnovo">＋ Nova tipologia</button></div>' : '') + '</div>' +
+      (r.itens.length ? '<table class="pgv-t" id="pgv-tab-tip"><thead><tr><th>Tipologia</th><th>Campos</th><th></th></tr></thead><tbody>' + r.itens.map(t => '<tr data-id="' + t.id + '"><td>' + E(t.nome) + '</td><td>' +
+        (t.campos.map(c => E(c.nome) + ' (' + TIPO[c.tipo] + (c.tipo === 'lista' ? ': ' + E(c.opcoes.join(', ')) : '') + ')' + (c.obrigatorio ? ' *' : '')).join('; ') || '—') + '</td><td style="white-space:nowrap">' +
+        (adm ? '<button class="cdt-b" data-ted="' + t.id + '">Editar</button> <button class="cdt-b" data-tex="' + t.id + '">Excluir</button>' : '') + '</td></tr>').join('') + '</tbody></table><div class="cdt-cinza" style="font-size:12px">* obrigatório</div>'
+        : '<div class="cdt-nota">Nenhuma tipologia cadastrada.</div>');
+    if (el.querySelector('#pgv-tipnovo')) el.querySelector('#pgv-tipnovo').onclick = () => this._formTip(null);
+    el.querySelectorAll('[data-ted]').forEach(b => { b.onclick = () => this._formTip(this._tips.find(x => x.id === +b.dataset.ted)); });
+    el.querySelectorAll('[data-tex]').forEach(b => { b.onclick = () => this._excluir('tipologia', +b.dataset.tex, 'a tipologia', () => this._tip()); });
+  },
+  _formTip(x) {
+    const el = document.getElementById('pgv-pform'), E = v => this.E(v), o = x || { nome: '', campos: [] };
+    const lin = (c = { nome: '', tipo: 'texto', opcoes: [], obrigatorio: false }) => '<div class="pgv-lin" data-campo><input type="text" placeholder="campo (ex.: Idade aparente)" maxlength="60" style="width:180px" value="' + E(c.nome) + '">' +
+      '<select>' + [['texto', 'texto'], ['numero', 'número'], ['lista', 'lista']].map(([k, t]) => '<option value="' + k + '"' + (c.tipo === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+      '<input type="text" placeholder="opções da lista, separadas por ;" style="width:220px" value="' + E((c.opcoes || []).join('; ')) + '"><label><input type="checkbox"' + (c.obrigatorio ? ' checked' : '') + '> obrigatório</label></div>';
+    el.innerHTML = '<div class="pgv-caixa" id="pgv-ftip"><b>' + (x ? 'Corrigir a tipologia' : 'Nova tipologia') + '</b><div class="pgv-lin"><label>Nome <input type="text" id="pgv-ftnome" maxlength="60" style="width:200px" value="' + E(o.nome) + '"></label></div>' +
+      '<div id="pgv-ftcampos">' + o.campos.concat([undefined]).map(c => lin(c)).join('') + '</div><button class="cdt-b" id="pgv-ftmais">＋ campo</button>' +
+      '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-ftok">Gravar</button><button class="cdt-b" id="pgv-ftno">Cancelar</button></div></div>';
+    el.querySelector('#pgv-ftmais').onclick = () => { const d = document.createElement('div'); d.innerHTML = lin(); el.querySelector('#pgv-ftcampos').appendChild(d.firstChild); };
+    el.querySelector('#pgv-ftno').onclick = () => { el.innerHTML = ''; };
+    el.querySelector('#pgv-ftok').onclick = async () => {
+      const campos = [...el.querySelectorAll('[data-campo]')].map(r => { const i = r.querySelectorAll('input'), t = r.querySelector('select').value; return { nome: i[0].value.trim(), tipo: t, opcoes: t === 'lista' ? i[1].value : undefined, obrigatorio: i[2].checked }; }).filter(c => c.nome);
+      const corpo = { nome: el.querySelector('#pgv-ftnome').value.trim(), campos };
+      try { x ? await this.req('PUT', '/tipologia/' + x.id, corpo) : await this.req('POST', '/tipologias', corpo); el.innerHTML = ''; await this._tip(); this.msg('Tipologia “' + corpo.nome + '” gravada.'); }
       catch (e) { this.msg(e.message, true); }
     };
   },

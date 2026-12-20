@@ -10,6 +10,8 @@
  *   aplicação ao valor do m² das seções (só administrador, com motivo, histórico e desfazer).
  * • Etapa 2: homogeneização das amostras antes da regressão (fórmula salva ou trocada só no cálculo) e as abas Parâmetros
  *   e Simulação de IPTU (window.PgvParametros, pgvParametros.js). Servidor: server/routes/pgv.js, pgvParametros.js e server/pgv.js.
+ * • Etapa 3: campos da tipologia no formulário da amostra; filtros por data de cadastro, valor, área e característica (lista e
+ *   cálculo); "Consultar imóvel": o lote clicado (ficha e viabilidade), zona, seção de frente e as amostras num raio.
  */
 window.PgvCadastro = {
   SIT: { validada: ['Validada', '#00936e'], pendente: ['Pendente', '#c98a00'], reprovada: ['Reprovada', '#d63a3a'] },
@@ -59,6 +61,7 @@ window.PgvCadastro = {
     catch (e) { return C._status(e.status === 503 ? 'A planta de valores ainda não foi habilitada neste ambiente.' : 'Planta de valores: ' + e.message, true); }
     const adm = await C._admin();
     this._s = Object.assign(this._s || { filtro: { situacao: '' }, calc: { forma: 'linear', limite_z: 2, situacoes: ['validada'], descartar: [] } }, { polos, adm, aba: aba || (this._s && this._s.aba) || 'amostras' });
+    try { this._s.tipologias = (await this._req('GET', '/tipologias')).itens; } catch (_) { this._s.tipologias = []; }
     let d = document.getElementById('pgv-modal'); if (d) d.remove();
     d = document.createElement('div'); d.id = 'pgv-modal'; d.className = 'cdt-modal'; document.body.appendChild(d);
     d.innerHTML = '<div class="cdt-jan"><div class="cdt-barra"><b>Planta de valores — amostras, polos, cálculo, parâmetros e IPTU</b><span style="flex:1"></span><button class="cdt-b" id="pgv-fechar">Fechar</button></div><div class="cdt-folha">' +
@@ -83,20 +86,35 @@ window.PgvCadastro = {
   },
 
   /* ── amostras ─────────────────────────────────────────────────────────── */
-  _qs(f) { const p = []; ['de', 'ate', 'tipo', 'situacao', 'vu_min', 'vu_max'].forEach(k => { if (f[k]) p.push(k + '=' + encodeURIComponent(f[k])); }); return p.length ? '?' + p.join('&') : ''; },
+  FILTROS: ['de', 'ate', 'tipo', 'situacao', 'vu_min', 'vu_max', 'cad_de', 'cad_ate', 'valor_min', 'valor_max', 'area_min', 'area_max', 'car_nome', 'car_igual', 'car_de', 'car_ate'],
+  _qs(f) { const p = []; this.FILTROS.forEach(k => { if (f[k]) p.push(k + '=' + encodeURIComponent(f[k])); }); return p.length ? '?' + p.join('&') : ''; },
+  /** nome sem acento, minúsculo, _ no lugar de espaço (igual a server/formula.js nomeDe) */
+  _nome(x) { const t = String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); return /^[0-9]/.test(t) ? '_' + t : t; },
+  _tipologia(tipo) { const k = this._nome(tipo); return k ? (this._s.tipologias || []).find(t => this._nome(t.nome) === k) || null : null; },
+  _listaTipos() { const v = this.TIPOS.slice(); (this._s.tipologias || []).forEach(t => { if (!v.some(x => this._nome(x) === this._nome(t.nome))) v.push(t.nome); }); return '<datalist id="pgv-tipos">' + v.map(t => '<option value="' + this.esc(t) + '">').join('') + '</datalist>'; },
+  /** campos extras de filtro (data de cadastro, valor, área, característica), com prefixo de id e os valores atuais */
+  _maisFiltros(px, f) {
+    const E = x => this.esc(x), i = (k, w, ph, t) => '<input type="' + (t || 'text') + '" id="' + px + k + '" style="width:' + w + 'px"' + (ph ? ' placeholder="' + ph + '"' : '') + ' value="' + E(f[k] || '') + '">';
+    return '<div class="pgv-lin"><label>Cadastrada de ' + i('cad_de', 130, '', 'date') + '</label><label>até ' + i('cad_ate', 130, '', 'date') + '</label><label>Valor R$ de ' + i('valor_min', 90) + '</label><label>até ' + i('valor_max', 90) + '</label>' +
+      '<label>Área m² de ' + i('area_min', 60) + '</label><label>até ' + i('area_max', 60) + '</label></div>' +
+      '<div class="pgv-lin"><label>Característica ' + i('car_nome', 120, 'ex.: conservação') + '</label><label>= ' + i('car_igual', 90, 'valor') + '</label><label>ou de ' + i('car_de', 55) + '</label><label>até ' + i('car_ate', 55) + '</label></div>';
+  },
+  _lerMais(px, f) { ['cad_de', 'cad_ate', 'valor_min', 'valor_max', 'area_min', 'area_max', 'car_nome', 'car_igual', 'car_de', 'car_ate'].forEach(k => { const e = document.getElementById(px + k); if (e) f[k] = e.value.trim(); }); },
   async _abaAmostras() {
     const s = this._s, f = s.filtro, E = x => this.esc(x), el = document.getElementById('pgv-corpo');
     el.innerHTML = '<div class="pgv-caixa"><div class="pgv-lin"><label>De <input type="date" id="pgv-de" value="' + E(f.de || '') + '"></label><label>Até <input type="date" id="pgv-ate" value="' + E(f.ate || '') + '"></label>' +
-      '<label>Tipo <input type="text" id="pgv-tipo" list="pgv-tipos" style="width:120px" value="' + E(f.tipo || '') + '"></label><datalist id="pgv-tipos">' + this.TIPOS.map(t => '<option value="' + t + '">').join('') + '</datalist>' +
+      '<label>Tipo <input type="text" id="pgv-tipo" list="pgv-tipos" style="width:120px" value="' + E(f.tipo || '') + '"></label>' + this._listaTipos() +
       '<label>Situação <select id="pgv-sit"><option value="">todas</option>' + Object.keys(this.SIT).map(k => '<option value="' + k + '"' + (f.situacao === k ? ' selected' : '') + '>' + this.SIT[k][0] + '</option>').join('') + '</select></label>' +
       '<label>R$/m² de <input type="text" id="pgv-vmin" style="width:70px" value="' + E(f.vu_min || '') + '"></label><label>até <input type="text" id="pgv-vmax" style="width:70px" value="' + E(f.vu_max || '') + '"></label>' +
-      '<button class="cdt-b" id="pgv-filtrar">Filtrar</button></div>' +
+      '<button class="cdt-b" id="pgv-filtrar">Filtrar</button></div>' + this._maisFiltros('pgv-f-', f) +
       '<div class="pgv-lin">' + (s.adm ? '<button class="cdt-b cdt-pri" id="pgv-nova">＋ Nova amostra (clique no mapa)</button>' : '') + '<button class="cdt-b" id="pgv-csv-am">⬇ CSV</button>' +
+      '<button class="cdt-b" id="pgv-obs">🔎 Consultar imóvel (clique no mapa)</button><label>raio <input type="text" id="pgv-obsraio" style="width:50px" value="' + E(s.obsRaio || '500') + '"> m</label>' +
       '<span class="pgv-leg">' + Object.keys(this.SIT).map(k => '<span><i style="background:' + this.SIT[k][1] + '"></i>' + this.SIT[k][0] + '</span>').join('') + '</span></div></div><div id="pgv-lista"><div class="cdt-nota">Carregando…</div></div><div id="pgv-form"></div>';
-    const ler = () => { f.de = el.querySelector('#pgv-de').value; f.ate = el.querySelector('#pgv-ate').value; f.tipo = el.querySelector('#pgv-tipo').value.trim(); f.situacao = el.querySelector('#pgv-sit').value; f.vu_min = el.querySelector('#pgv-vmin').value.trim(); f.vu_max = el.querySelector('#pgv-vmax').value.trim(); };
+    const ler = () => { f.de = el.querySelector('#pgv-de').value; f.ate = el.querySelector('#pgv-ate').value; f.tipo = el.querySelector('#pgv-tipo').value.trim(); f.situacao = el.querySelector('#pgv-sit').value; f.vu_min = el.querySelector('#pgv-vmin').value.trim(); f.vu_max = el.querySelector('#pgv-vmax').value.trim(); this._lerMais('pgv-f-', f); };
     el.querySelector('#pgv-filtrar').onclick = () => { ler(); this._listarAmostras(); };
     el.querySelector('#pgv-csv-am').onclick = () => this._csvAmostras();
     if (el.querySelector('#pgv-nova')) el.querySelector('#pgv-nova').onclick = () => this._clique('Clique no mapa onde fica o imóvel da amostra.', ll => this._formAmostra(null, ll));
+    el.querySelector('#pgv-obs').onclick = () => { s.obsRaio = el.querySelector('#pgv-obsraio').value.trim() || '500'; this._clique('Clique no imóvel que quer consultar.', ll => this._observatorio(ll)); };
     await this._listarAmostras();
   },
   async _listarAmostras() {
@@ -121,27 +139,64 @@ window.PgvCadastro = {
     const E = x => this.esc(x), p = ft ? ft.properties : { tipo: 'lote', situacao: 'pendente', data: new Date().toISOString().slice(0, 10), caracteristicas: {} };
     const pos = ll || (ft ? { lat: ft.geometry.coordinates[1], lng: ft.geometry.coordinates[0] } : null);
     const el = document.getElementById('pgv-form'); if (!el) return;
-    const car = Object.entries(p.caracteristicas || {});
+    const tip0 = this._tipologia(p.tipo), naTip = k => !!tip0 && tip0.campos.some(c => this._nome(c.nome) === this._nome(k));
+    const car = Object.entries(p.caracteristicas || {}).filter(([k]) => !naTip(k));
+    const valTip = {}; Object.keys(p.caracteristicas || {}).forEach(k => { valTip[this._nome(k)] = p.caracteristicas[k]; });
     el.innerHTML = '<div class="pgv-caixa" id="pgv-f-am"><b>' + (ft ? 'Amostra nº ' + p.id : 'Nova amostra') + '</b> <span class="cdt-cinza">posição ' + pos.lat.toFixed(6) + ', ' + pos.lng.toFixed(6) + '</span>' +
       '<div class="pgv-lin"><label>Tipo <input type="text" id="pgv-ftipo" list="pgv-tipos" style="width:130px" value="' + E(p.tipo) + '"></label><label>Valor (R$) <input type="text" id="pgv-fvalor" style="width:110px" placeholder="ex.: 250.000,00" value="' + E(p.valor != null ? this._n(p.valor) : '') + '"></label>' +
       '<label>Área (m²) <input type="text" id="pgv-farea" style="width:80px" value="' + E(p.area_m2 != null ? this._n(p.area_m2) : '') + '"></label><label>Data <input type="date" id="pgv-fdata" value="' + E(p.data) + '"></label>' +
       '<label>Situação <select id="pgv-fsit">' + Object.keys(this.SIT).map(k => '<option value="' + k + '"' + (p.situacao === k ? ' selected' : '') + '>' + this.SIT[k][0] + '</option>').join('') + '</select></label></div>' +
       '<div class="pgv-lin"><label>Fonte <input type="text" id="pgv-ffonte" style="width:220px" maxlength="200" placeholder="anúncio, imobiliária, ITBI…" value="' + E(p.fonte || '') + '"></label><label>Observação <input type="text" id="pgv-fobs" style="width:260px" maxlength="500" value="' + E(p.observacao || '') + '"></label></div>' +
-      '<div><b style="font-size:12.5px">Características</b> <span class="cdt-cinza">(livres: idade aparente, conservação, padrão, esquina, topografia…)</span><div id="pgv-car">' +
+      '<div id="pgv-ftipc"></div>' +
+      '<div><b style="font-size:12.5px">Outras características</b> <span class="cdt-cinza">(livres: esquina, topografia, vista…)</span><div id="pgv-car">' +
       car.concat([['', '']]).map(([k, v]) => '<div class="pgv-lin" data-car><input type="text" placeholder="característica" style="width:150px" value="' + E(k) + '"><input type="text" placeholder="valor" style="width:150px" value="' + E(v) + '"></div>').join('') +
       '</div><button class="cdt-b" id="pgv-mais">＋ característica</button></div>' +
       '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-fok">Gravar</button><button class="cdt-b" id="pgv-fcancel">Cancelar</button></div></div>';
+    // campos da tipologia do tipo digitado (refeitos ao mudar o tipo, sem perder o que já foi digitado)
+    const tc = () => {
+      el.querySelectorAll('[data-tc]').forEach(i => { valTip[this._nome(i.dataset.tc)] = i.value; });
+      const t = this._tipologia(el.querySelector('#pgv-ftipo').value), box = el.querySelector('#pgv-ftipc');
+      box.innerHTML = !t || !t.campos.length ? '' : '<div><b style="font-size:12.5px">Campos da tipologia “' + E(t.nome) + '”</b> <span class="cdt-cinza">(* obrigatório)</span><div class="pgv-lin">' + t.campos.map(c => {
+        const v = valTip[this._nome(c.nome)] == null ? '' : String(valTip[this._nome(c.nome)]), lab = E(c.nome) + (c.obrigatorio ? ' *' : '');
+        return '<label>' + lab + ' ' + (c.tipo === 'lista' ? '<select data-tc="' + E(c.nome) + '"><option value=""></option>' + c.opcoes.map(o => '<option' + (this._nome(o) === this._nome(v) ? ' selected' : '') + '>' + E(o) + '</option>').join('') + '</select>'
+          : '<input type="text" data-tc="' + E(c.nome) + '" style="width:' + (c.tipo === 'numero' ? 70 : 130) + 'px" value="' + E(v) + '"' + (c.tipo === 'numero' ? ' inputmode="decimal"' : '') + '>') + '</label>';
+      }).join('') + '</div></div>';
+    };
+    tc(); el.querySelector('#pgv-ftipo').addEventListener('input', tc);
     el.querySelector('#pgv-mais').onclick = () => { const r = document.createElement('div'); r.className = 'pgv-lin'; r.setAttribute('data-car', ''); r.innerHTML = '<input type="text" placeholder="característica" style="width:150px"><input type="text" placeholder="valor" style="width:150px">'; el.querySelector('#pgv-car').appendChild(r); };
     el.querySelector('#pgv-fcancel').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#pgv-fok').onclick = async () => {
       const v = id => el.querySelector('#' + id).value.trim(), caracteristicas = {};
       el.querySelectorAll('[data-car]').forEach(r => { const i = r.querySelectorAll('input'); if (i[0].value.trim() && i[1].value.trim()) caracteristicas[i[0].value.trim()] = i[1].value.trim(); });
+      el.querySelectorAll('[data-tc]').forEach(i => { if (i.value.trim()) caracteristicas[i.dataset.tc] = i.value.trim(); });
       const corpo = { tipo: v('pgv-ftipo'), valor: v('pgv-fvalor'), area_m2: v('pgv-farea'), data: v('pgv-fdata'), situacao: v('pgv-fsit'), fonte: v('pgv-ffonte'), observacao: v('pgv-fobs'), caracteristicas, lon: pos.lng, lat: pos.lat };
       try {
         const r = ft ? await this._req('PUT', '/amostra/' + p.id, corpo) : await this._req('POST', '/amostras', corpo);
         el.innerHTML = ''; await this._listarAmostras(); this._msg('Amostra nº ' + r.id + ' gravada (R$ ' + this._n(r.valor_unitario) + '/m²).');
       } catch (e) { this._msg(e.message, true); }
     };
+  },
+  /** o imóvel clicado e o mercado em volta: lote (ficha e viabilidade), zona, seção de frente e amostras no raio */
+  async _observatorio(ll) {
+    const s = this._s, E = x => this.esc(x), el = document.getElementById('pgv-form'), m = this._m(); if (!el) return;
+    let r; try { r = await this._req('GET', '/observatorio?lon=' + ll.lng + '&lat=' + ll.lat + '&raio=' + encodeURIComponent(s.obsRaio || '500')); } catch (e) { return this._msg('Consulta: ' + e.message, true); }
+    if (this._lObs) m.removeLayer(this._lObs);
+    this._lObs = L.layerGroup([L.circle([ll.lat, ll.lng], { radius: r.raio_m, color: '#7a1fa2', weight: 1.5, fill: false, dashArray: '5 4' }), L.circleMarker([ll.lat, ll.lng], { radius: 6, color: '#7a1fa2', fillOpacity: 1 })]).addTo(m);
+    const v = r.validadas, l = r.lote;
+    el.innerHTML = '<div class="pgv-caixa" id="pgv-obsres"><b>Imóvel consultado</b> <span class="cdt-cinza">(' + ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6) + ')</span><table class="pgv-t"><tbody>' +
+      '<tr><th>Lote</th><td>' + (l ? E(l.cod_lote || '—') + ' · inscrição ' + E(l.inscricao || '—') + ' · ' + this._n(l.area_m2) + ' m² <button class="cdt-b" id="pgv-obsficha">Ficha do lote</button>' +
+        (window.ViabilidadeCadastro && ViabilidadeCadastro.habilitado && ViabilidadeCadastro.habilitado() ? ' <button class="cdt-b" id="pgv-obsviab">Viabilidade</button>' : '') : '<span class="cdt-cinza">nenhum lote neste ponto</span>') + '</td></tr>' +
+      '<tr><th>Zona</th><td>' + (r.zona ? E(r.zona.sigla) + ' — ' + E(r.zona.nome || '') : '—') + '</td></tr>' +
+      '<tr><th>Seção de frente</th><td>' + (r.secao ? E(r.secao.codigo) + ' · ' + E(r.secao.logradouro || '—') + ' · valor do m²: ' + (r.secao.valor_m2 == null ? 'sem valor' : 'R$ ' + this._n(r.secao.valor_m2)) : '—') + '</td></tr>' +
+      '<tr><th>Amostras a até ' + this._n(r.raio_m, 0) + ' m</th><td>' + r.amostras.length + (r.mais_de_50 ? ' (as 50 mais próximas)' : '') + (v.n ? ' · validadas: ' + v.n + ', R$ ' + this._n(v.minimo) + ' a R$ ' + this._n(v.maximo) + '/m², média R$ ' + this._n(v.media) + '/m²' : ' · nenhuma validada') + '</td></tr></tbody></table>' +
+      (r.amostras.length ? '<div class="pgv-rol"><table class="pgv-t" id="pgv-tab-obs"><thead><tr><th>Nº</th><th>Distância (m)</th><th>Tipo</th><th>Data</th><th>R$/m²</th><th>Situação</th><th></th></tr></thead><tbody>' +
+        r.amostras.map(a => '<tr data-id="' + a.id + '"><td class="n">' + a.id + '</td><td class="n">' + this._n(a.dist_m, 1) + '</td><td>' + E(a.tipo) + '</td><td>' + E(a.data.split('-').reverse().join('/')) + '</td><td class="n">' + this._n(a.valor_unitario) +
+          '</td><td><span class="pgv-sit" style="background:' + this.SIT[a.situacao][1] + '">' + this.SIT[a.situacao][0] + '</span></td><td><button class="cdt-b" data-oloc="' + a.id + '">🔍</button></td></tr>').join('') + '</tbody></table></div>' : '') +
+      '<div class="cdt-cinza" style="font-size:12px">Consulta: nada foi gravado. Distâncias no plano UTM.</div></div>';
+    this._msg('');
+    if (el.querySelector('#pgv-obsficha')) el.querySelector('#pgv-obsficha').onclick = () => { this._ocultar(true); this._voltar('Lote ' + (l.cod_lote || l.id)); this._C().abrirLote(l.id); };
+    if (el.querySelector('#pgv-obsviab')) el.querySelector('#pgv-obsviab').onclick = () => { this._ocultar(true); this._voltar('Viabilidade do lote ' + (l.cod_lote || l.id)); ViabilidadeCadastro.abrirConsulta(l.id); };
+    el.querySelectorAll('[data-oloc]').forEach(b => { b.onclick = () => { const a = r.amostras.find(x => x.id === +b.dataset.oloc); this._ocultar(true); this._voltar('Amostra nº ' + a.id); m.setView([a.lat, a.lon], 18); }; });
   },
   _formExcluir(tipo, id) {
     const el = document.getElementById('pgv-form'); if (!el) return;
@@ -236,7 +291,7 @@ window.PgvCadastro = {
       '<label>Espúria se |resíduo padronizado| > <input type="number" id="pgv-cz" min="0.5" max="10" step="0.1" style="width:60px" value="' + E(c.limite_z) + '"></label></div>' +
       '<div class="pgv-lin"><span>Amostras:</span>' + Object.keys(this.SIT).map(k => '<label><input type="checkbox" data-csit="' + k + '"' + (c.situacoes.includes(k) ? ' checked' : '') + '> ' + this.SIT[k][0].toLowerCase() + 's</label>').join('') +
       '<label>de <input type="date" id="pgv-cde" value="' + E(c.de || '') + '"></label><label>até <input type="date" id="pgv-cate" value="' + E(c.ate || '') + '"></label><label>tipo <input type="text" id="pgv-ctipo" list="pgv-tipos" style="width:110px" value="' + E(c.tipo || '') + '"></label>' +
-      '<datalist id="pgv-tipos">' + this.TIPOS.map(t => '<option value="' + t + '">').join('') + '</datalist></div>' +
+      this._listaTipos() + '</div>' + this._maisFiltros('pgv-c-', c) +
       (s.homs ? '<div class="pgv-lin"><label>Homogeneização <select id="pgv-chom"><option value="">sem homogeneização</option>' + homs.map(h => '<option value="' + h.id + '"' + (hsel === String(h.id) ? ' selected' : '') + '>' + E(h.nome) + '</option>').join('') +
         '<option value="_"' + (hsel === '_' ? ' selected' : '') + '>fórmula só neste cálculo</option></select></label><label id="pgv-chaltl"' + (hsel && hsel !== '_' ? '' : ' style="display:none"') + '><input type="checkbox" id="pgv-chalt"' + (c.hom_alt ? ' checked' : '') + '> mudar a fórmula só neste cálculo</label></div>' +
         '<div id="pgv-cformw"' + (hsel === '_' || (hsel && c.hom_alt) ? '' : ' style="display:none"') + '><textarea id="pgv-cform" rows="2" maxlength="1000" style="width:100%;font:13px ui-monospace,Consolas,monospace" placeholder="ex.: vu × (p_testada ÷ testada)^0,25">' + E(homF) + '</textarea></div>' : '') +
@@ -257,6 +312,7 @@ window.PgvCadastro = {
     c.forma = (document.querySelector('input[name=pgv-forma]:checked') || {}).value || 'linear'; c.limite_z = q('pgv-cz').value;
     c.situacoes = [...document.querySelectorAll('[data-csit]')].filter(i => i.checked).map(i => i.dataset.csit); c.de = q('pgv-cde').value; c.ate = q('pgv-cate').value; c.tipo = q('pgv-ctipo').value.trim();
     if (q('pgv-chom')) { c.hom = q('pgv-chom').value; c.hom_alt = q('pgv-chalt').checked; c.hom_formula = q('pgv-cform').value; }
+    this._lerMais('pgv-c-', c);
   },
   /** homogeneização pedida: a salva, a salva com a fórmula trocada, ou só uma fórmula (com as tabelas de um cálculo salvo, se houver) */
   _homCorpo() {
@@ -267,7 +323,10 @@ window.PgvCadastro = {
   _corpo() {
     const c = this._s.calc;
     return { polo_id: c.polo_id, setor_id: c.setor_id, forma: c.forma, limite_z: c.limite_z, descartar: c.descartar, homogeneizacao: this._homCorpo(),
-             filtros: { situacoes: c.situacoes, de: c.de || undefined, ate: c.ate || undefined, tipos: c.tipo ? [c.tipo] : undefined, so_no_setor: !!c.so_no_setor } };
+             filtros: { situacoes: c.situacoes, de: c.de || undefined, ate: c.ate || undefined, tipos: c.tipo ? [c.tipo] : undefined, so_no_setor: !!c.so_no_setor,
+                        cad_de: c.cad_de || undefined, cad_ate: c.cad_ate || undefined, valor_min: c.valor_min || undefined, valor_max: c.valor_max || undefined,
+                        area_min: c.area_min || undefined, area_max: c.area_max || undefined,
+                        caracteristicas: c.car_nome ? [{ nome: c.car_nome, igual: c.car_igual || undefined, de: c.car_de || undefined, ate: c.car_ate || undefined }] : undefined } };
   },
   async calcular() {
     this._lerCalc(); const s = this._s, corpo = this._corpo();
