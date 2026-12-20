@@ -9,6 +9,7 @@
  *   temporizador (Planalto nº 97 e 128).
  * • Permissões do formulário (Planalto nº 101): quem preenche e quem vê, por perfil ou equipe; o administrador sempre pode.
  */
+const crypto = require('node:crypto');
 const P = require('./processo');
 
 const erro = (status, m) => Object.assign(new Error(m), { status });
@@ -67,13 +68,13 @@ function casa(lista, quem) {
   return (lista || []).some(x => {
     const m = /^(perfil|equipe):(.+)$/.exec(String(x)); if (!m) return false;
     if (m[1] === 'equipe') return (quem.equipes || []).map(String).includes(m[2]);
-    return m[2] === 'admin' ? !!quem.admin : m[2] === 'tecnico' ? !!quem.tecnico : m[2] === 'usuario' ? !!quem.email : false;   // cidadão: aplicativo
+    return m[2] === 'admin' ? !!quem.admin : m[2] === 'tecnico' ? !!quem.tecnico : m[2] === 'usuario' ? !!quem.email : m[2] === 'cidadao' ? !!quem.cidadao : false;
   });
 }
 const podePreencher = (perm, quem) => !!quem.admin || !(perm && (perm.preencher || []).length) || casa(perm.preencher, quem);
 const podeVerRespostas = (perm, quem) => !!quem.admin || !(perm && (perm.ver || []).length) || casa(perm.ver, quem) || casa(perm.preencher, quem);
-/** perfil do usuário entre os do fluxo (cidadão abre pelo aplicativo) */
-const podeAbrir = (perfis, quem) => !!quem.admin || (perfis || []).some(p => (p === 'tecnico' && quem.tecnico) || (p === 'usuario' && !!quem.email));
+/** perfil do usuário entre os do fluxo (o cidadão abre pelo aplicativo: quem = { cidadao: true }) */
+const podeAbrir = (perfis, quem) => !!quem.admin || (perfis || []).some(p => (p === 'tecnico' && quem.tecnico) || (p === 'usuario' && !!quem.email) || (p === 'cidadao' && !!quem.cidadao));
 /** atua na etapa: administrador; membro da equipe da etapa; sem equipe na etapa, o técnico responsável */
 function atuaNaEtapa(sol, quem) {
   if (quem.admin) return true;
@@ -132,5 +133,60 @@ const codigo = (abertaEm, id) => new Date(abertaEm).getUTCFullYear() + '-' + Str
 /** número da solicitação a partir do que foi digitado na pesquisa (o código inteiro ou só o número) */
 function idDoCodigo(s) { const m = /^\s*(?:\d{4}-)?0*(\d{1,12})\s*$/.exec(String(s || '')); return m ? Number(m[1]) : null; }
 
+/* ── etapa 3: parecer do formulário do requerente, chave do aplicativo, tempos e contagens ── */
+/** o requerente corrige o formulário dele (o da primeira etapa) quando o último parecer é "reprovado" e a solicitação anda */
+const podeCorrigir = (sol, parecer) => !!sol && sol.situacao === 'andamento' && !!parecer && parecer.situacao === 'reprovado';
+const ultimoParecer = lista => (lista && lista.length ? lista[lista.length - 1] : null);
+/** chave de acesso do aplicativo: 10 caracteres, sem os que se confundem (0/O, 1/I/L) */
+const ALFA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function novaChave() {
+  let out = '';
+  while (out.length < 10) { const b = crypto.randomBytes(16); for (const x of b) { if (x < 248 && out.length < 10) out += ALFA[x % 31]; } }   // 248 = 8 × 31: sem viés
+  return out;
+}
+const limparChave = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const resumoChave = c => crypto.createHash('sha256').update(limparChave(c)).digest('hex');
+function chaveConfere(c, hash) {
+  if (limparChave(c).length !== 10 || !/^[0-9a-f]{64}$/.test(String(hash || ''))) return false;
+  return crypto.timingSafeEqual(Buffer.from(resumoChave(c), 'hex'), Buffer.from(hash, 'hex'));
+}
+const ENTRADAS = ['envio', 'tramitacao', 'temporizador', 'fase_manual', 'encerramento'];
+/** permanência nas etapas a partir do histórico de UMA solicitação (em ordem): [{ etapa, de, ate, horas }], só as concluídas */
+function permanencias(eventos) {
+  const out = []; let cur = null;
+  (eventos || []).forEach(e => {
+    if (!ENTRADAS.includes(e.tipo) || !e.para_etapa) return;
+    const em = new Date(e.em);
+    if (cur) out.push({ etapa: cur.etapa, de: cur.desde.toISOString(), ate: em.toISOString(), horas: Math.round((em - cur.desde) / 36e3) / 100 });
+    cur = e.tipo === 'encerramento' ? null : { etapa: String(e.para_etapa), desde: em };
+  });
+  return out;
+}
+/** de uma etapa a outra numa solicitação: a primeira entrada em "a" e a primeira entrada em "b" depois dela (null se nunca entrou em "a") */
+function entreEtapas(eventos, a, b) {
+  let ini = null;
+  for (const e of eventos || []) {
+    if (!ENTRADAS.includes(e.tipo) || !e.para_etapa) continue;
+    if (!ini && String(e.para_etapa) === String(a)) { ini = new Date(e.em); continue; }
+    if (ini && String(e.para_etapa) === String(b)) { const fim = new Date(e.em); return { de: ini.toISOString(), ate: fim.toISOString(), horas: Math.round((fim - ini) / 36e3) / 100 }; }
+  }
+  return ini ? { de: ini.toISOString(), ate: null, horas: null } : null;   // entrou em "a" e ainda não chegou a "b"
+}
+/** n, média, mediana, mínimo e máximo (duas casas) */
+function estat(nums) {
+  const v = (nums || []).filter(x => Number.isFinite(x)).sort((x, y) => x - y), n = v.length; if (!n) return { n: 0, media: null, mediana: null, min: null, max: null };
+  const r = x => Math.round(x * 100) / 100, med = n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+  return { n, media: r(v.reduce((s, x) => s + x, 0) / n), mediana: r(med), min: r(v[0]), max: r(v[n - 1]) };
+}
+/** contagem das opções escolhidas nos campos de escolha (única e múltipla) de um formulário */
+function contarOpcoes(campos, listaValores) {
+  return (campos || []).filter(c => c.tipo === 'unica' || c.tipo === 'multipla').map(c => {
+    const k = c.chave || c.id, n = Object.fromEntries((c.opcoes || []).map(o => [o, 0])); let respostas = 0;
+    (listaValores || []).forEach(v => { const x = v && v[k]; if (x == null || x === '' || (Array.isArray(x) && !x.length)) return; respostas++; (Array.isArray(x) ? x : [x]).forEach(o => { if (o in n) n[o]++; }); });
+    return { chave: k, rotulo: c.rotulo, tipo: c.tipo, respostas, contagem: Object.keys(n).map(o => ({ opcao: o, n: n[o] })) };
+  });
+}
+
 module.exports = { indice, etapaInicial, opcoes, entrar, fases, casa, podePreencher, podeVerRespostas, podeAbrir, atuaNaEtapa, ehAnalista, podeVer, vePessoais,
-  conferirRequerente, textosBusca, mascarar, pontoDe, codigo, idDoCodigo, sensivel };
+  conferirRequerente, textosBusca, mascarar, pontoDe, codigo, idDoCodigo, sensivel,
+  podeCorrigir, ultimoParecer, novaChave, resumoChave, chaveConfere, permanencias, entreEtapas, estat, contarOpcoes };

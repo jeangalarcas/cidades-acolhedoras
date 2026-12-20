@@ -32,7 +32,7 @@ Object.assign(window.ProcessoDigital, {
       inp('analista', 'Analista', 150) + '<label><input type="checkbox" data-sf="minhas"' + (f.minhas ? ' checked' : '') + '> só as minhas</label><label><input type="checkbox" data-sf="sem_analista"' + (f.sem_analista ? ' checked' : '') + '> sem analista</label></div>' +
       '<div class="prc-lin">Criada de ' + inp('criada_de', '', 130, 'date') + ' até ' + inp('criada_ate', '', 130, 'date') + ' · Última atualização de ' + inp('atualizada_de', '', 130, 'date') + ' até ' + inp('atualizada_ate', '', 130, 'date') + '</div>' +
       '<div class="prc-lin"><button class="cdt-b cdt-pri" id="prc-solbusca">Pesquisar</button><button class="cdt-b" id="prc-sollimpa">Limpar</button><button class="cdt-b" id="prc-solnova">＋ Nova solicitação</button>' +
-      '<button class="cdt-b" id="prc-solmapa">🗺 Ver no mapa</button><button class="cdt-b" id="prc-solxls">Baixar planilha (.xlsx)</button><button class="cdt-b" id="prc-solpdf">Imprimir / salvar PDF</button>' +
+      '<button class="cdt-b" id="prc-solind">📊 Indicadores</button><button class="cdt-b" id="prc-solmapa">🗺 Ver no mapa</button><button class="cdt-b" id="prc-solxls">Baixar planilha (.xlsx)</button><button class="cdt-b" id="prc-solpdf">Imprimir / salvar PDF</button>' +
       (s.adm ? '<button class="cdt-b" id="prc-soltransf">Transferir solicitações</button>' : '') + '</div></div><div id="prc-solaux"></div><div id="prc-soltab"></div><div id="prc-soldet"></div>';
     const sel = x => el.querySelector(x);
     sel('#prc-solbusca').onclick = () => this._buscarSol();
@@ -40,6 +40,7 @@ Object.assign(window.ProcessoDigital, {
     sel('#prc-sollimpa').onclick = () => { this._sol.filtros = {}; this._abaSolicitacoes(); };
     sel('#prc-solnova').onclick = () => this._novaSol();
     sel('#prc-solmapa').onclick = () => this._mapaSol(null);
+    sel('#prc-solind').onclick = () => this._indicadores();
     sel('#prc-solxls').onclick = () => this._xlsSol();
     sel('#prc-solpdf').onclick = () => this._pdfSol();
     if (sel('#prc-soltransf')) sel('#prc-soltransf').onclick = () => this._transferirSol();
@@ -167,6 +168,52 @@ Object.assign(window.ProcessoDigital, {
       : d.slice(0, 11).replace(/^(\d{2})(\d)/, '($1) $2').replace(/(\d)(\d{4})$/, '$1-$2'); }; });
   },
 
+  /* ── indicadores de gestão e tempo entre etapas (Planalto nº 105 e 106) ──── */
+  _barras(itens, rotulo, valor, cor, sufixo) {
+    const E = x => this.esc(x), max = Math.max(1, ...itens.map(valor));
+    return itens.length ? '<table class="prc-t prc-bar">' + itens.map(x => '<tr><td style="width:38%">' + rotulo(x) + '</td><td><div style="display:flex;align-items:center;gap:6px"><div style="height:12px;border-radius:0 4px 4px 0;background:' +
+      E(cor(x) || '#2f6db0') + ';width:' + (valor(x) > 0 ? Math.max(2, Math.round(valor(x) / max * 100)) : 0) + '%"></div><b>' + E(String(valor(x)).replace('.', ',')) + (sufixo || '') + '</b></div></td></tr>').join('') + '</table>' : '<div class="cdt-cinza">sem dados</div>';
+  },
+  async _indicadores(formularioId) {
+    const el = document.getElementById('prc-solaux'), E = x => this.esc(x), f = this._filtrosSol(), q = {};
+    ['categoria_id', 'criada_de', 'criada_ate'].forEach(k => { if (f[k]) q[k] = f[k]; }); if (formularioId) q.formulario_id = formularioId;
+    let d; try { d = await this._req('GET', '/solicitacoes/indicadores' + (Object.keys(q).length ? '?' + this._qsSol(q) : '')); } catch (e) { return this._msg(e.message, true); }
+    this._ind = d; const ps = d.por_situacao, pr = d.por_resultado;
+    let h = '<div class="prc-cx" id="prc-ind"><div class="prc-lin"><b>Indicadores de gestão</b> <span class="cdt-cinza">(com os filtros de categoria e de data de criação acima)</span><span style="flex:1"></span><button class="cdt-b" id="prc-indfecha">Fechar</button></div>' +
+      '<div class="prc-lin" id="prc-indtot"><span>Total: <b>' + d.total + '</b></span><span>Em andamento: <b>' + ps.andamento + '</b></span><span>Rascunhos: <b>' + ps.rascunho + '</b></span><span>Encerradas: <b>' + ps.encerrada + '</b> (deferidas ' + pr.deferido + ', indeferidas ' + pr.indeferido + ')</span></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+      '<div><b>Em andamento, por etapa</b><div id="prc-indetapa">' + this._barras(d.por_etapa, x => E(x.etapa) + ' <span class="cdt-cinza">' + E(x.fluxo) + '</span>', x => x.n, x => x.cor) + '</div></div>' +
+      '<div><b>Por categoria</b><div id="prc-indcat">' + this._barras(d.por_categoria, x => E(x.categoria), x => x.n, () => '#2f6db0') + '</div></div>' +
+      '<div><b>Tempo médio nas etapas concluídas (horas)</b><div id="prc-indtempo">' + this._barras(d.tempo_etapas, x => E(x.etapa) + ' <span class="cdt-cinza">' + E(x.fluxo) + ' · ' + x.n + ' passagem(ns), mediana ' + String(x.mediana).replace('.', ',') + ' h</span>', x => x.media, () => '#8a5a00', ' h') + '</div></div>' +
+      '<div><b>Por mês</b><table class="prc-t" id="prc-indmes"><thead><tr><th>Mês</th><th>Abertas</th><th>Encerradas</th></tr></thead><tbody>' + d.por_mes.map(m => '<tr><td>' + E(m.mes) + '</td><td>' + m.abertas + '</td><td>' + m.encerradas + '</td></tr>').join('') + '</tbody></table></div></div>' +
+      '<div class="prc-cx"><b>Respostas dos formulários</b> <select id="prc-indform"><option value="">escolha o formulário</option>' + d.formularios.map(x => '<option value="' + x.id + '"' + (String(formularioId) === String(x.id) ? ' selected' : '') + '>' + E(x.nome) + '</option>').join('') + '</select>' +
+      '<div id="prc-indresp">' + (d.respostas ? '<div class="cdt-cinza">' + d.respostas.solicitacoes + ' solicitação(ões) com este formulário</div>' + (d.respostas.campos.length ? d.respostas.campos.map(c => '<div style="margin-top:6px"><b>' + E(c.rotulo) + '</b> <span class="cdt-cinza">(' + c.respostas + ' resposta(s))</span>' +
+        this._barras(c.contagem, x => E(x.opcao), x => x.n, () => '#2f6db0') + '</div>').join('') : '<div class="cdt-cinza">o formulário não tem campos de escolha</div>') : '') + '</div></div>' +
+      '<div class="prc-cx" id="prc-indrel"><b>Tempo entre etapas</b> <span class="cdt-cinza">(analítico e sintético)</span><div class="prc-lin"><label>Fluxo <select id="prc-relfl">' + d.fluxos.map(x => '<option value="' + x.id + '">' + E(x.nome) + '</option>').join('') + '</select></label>' +
+      '<label>De <select id="prc-relde"></select></label><label>Até <select id="prc-relate"></select></label><button class="cdt-b" id="prc-relok">Calcular</button><button class="cdt-b" id="prc-relxls">Baixar planilha (.xlsx)</button></div><div id="prc-relres"></div></div></div>';
+    el.innerHTML = h;
+    const sel = x => el.querySelector(x);
+    sel('#prc-indfecha').onclick = () => { el.innerHTML = ''; };
+    sel('#prc-indform').onchange = () => this._indicadores(sel('#prc-indform').value || null);
+    const fases = () => { const fl = d.fluxos.find(x => String(x.id) === sel('#prc-relfl').value), o = fl ? fl.fases.map(x => '<option value="' + E(x.id) + '">' + E(x.nome) + '</option>').join('') : '';
+      sel('#prc-relde').innerHTML = o; sel('#prc-relate').innerHTML = o; if (fl && fl.fases.length > 1) sel('#prc-relate').selectedIndex = fl.fases.length - 1; };
+    if (sel('#prc-relfl')) { sel('#prc-relfl').onchange = fases; fases(); }
+    const qs = () => this._qsSol(Object.assign({}, q.categoria_id ? { categoria_id: q.categoria_id } : {}, q.criada_de ? { criada_de: q.criada_de } : {}, q.criada_ate ? { criada_ate: q.criada_ate } : {}, { fluxo_id: sel('#prc-relfl').value, de: sel('#prc-relde').value, ate: sel('#prc-relate').value }));
+    sel('#prc-relok').onclick = async () => {
+      try { const r = await this._req('GET', '/solicitacoes/relatorio-etapas?' + qs()), st = r.sintetico, n = x => (x == null ? '—' : String(x).replace('.', ',') + ' h');
+        sel('#prc-relres').innerHTML = '<div id="prc-relsint">' + r.passaram + ' passaram por “' + E(r.de.nome) + '”; ' + r.chegaram + ' chegaram a “' + E(r.ate.nome) + '” · média ' + n(st.media) + ' · mediana ' + n(st.mediana) + ' · mínimo ' + n(st.min) + ' · máximo ' + n(st.max) + '</div>' +
+          '<table class="prc-t" id="prc-relt"><thead><tr><th>Código</th><th>Situação</th><th>Etapa atual</th><th>Entrou</th><th>Chegou</th><th>Horas</th></tr></thead><tbody>' + r.itens.map(i => '<tr><td>' + E(i.codigo) + '</td><td>' + this.SIT[i.situacao] + '</td><td>' + E(i.etapa_atual) +
+          '</td><td>' + this._quando(i.entrou_em) + '</td><td>' + this._quando(i.chegou_em) + '</td><td>' + n(i.horas) + '</td></tr>').join('') + '</tbody></table>';
+      } catch (e) { this._msg(e.message, true); } };
+    sel('#prc-relxls').onclick = async () => {
+      const C = this._C();
+      try { const r = await fetch(this._base() + '/solicitacoes/relatorio-etapas?' + qs() + '&formato=xlsx', { headers: C._cab() }); if (!r.ok) { let j = {}; try { j = await r.json(); } catch (_) {} throw new Error(j.erro || 'erro ' + r.status); }
+        const b = await r.blob(), nome = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'tempo_entre_etapas.xlsx';
+        const l = document.createElement('a'); l.href = URL.createObjectURL(b); l.download = nome; document.body.appendChild(l); l.click(); setTimeout(() => { URL.revokeObjectURL(l.href); l.remove(); }, 1500); this._msg('Planilha ' + nome + ' baixada.');
+      } catch (e) { this._msg(e.message, true); } };
+    this._msg('Indicadores de ' + d.total + ' solicitação(ões).');
+  },
+
   /* ── detalhe da solicitação ────────────────────────────────────────────── */
   async _detSol(id) {
     const el = document.getElementById('prc-soldet'), E = x => this.esc(x); if (!el) return;
@@ -183,6 +230,12 @@ Object.assign(window.ProcessoDigital, {
       '<div class="prc-lin">Requerente: <b>' + E(rq.nome || '') + '</b>' + (d.pessoais ? (rq.cpf ? ' · CPF ' + E(rq.cpf) : '') + (rq.telefone ? ' · ' + E(rq.telefone) : '') + (rq.email ? ' · ' + E(rq.email) : '')
         : ' <span class="cdt-cinza" id="prc-sdrestrito">(CPF, telefone e e-mail: só o administrador e os técnicos responsáveis veem)</span>') + '</div>';
     h += '<label>Observações<br><textarea id="prc-sdobs" rows="2" style="width:100%"' + (p.responder ? '' : ' readonly') + '>' + E(d.observacoes || '') + '</textarea></label>';
+    // formulário do requerente: parecer do analista e correção (Planalto nº 111)
+    if (d.parecer || p.parecer) h += '<div class="prc-cx" id="prc-sdfr"><b>Formulário do requerente</b> ' + (d.parecer ? '<span id="prc-sdfrsit">' + E({ aprovado: 'aprovado', reprovado: 'reprovado', corrigido: 'corrigido pelo requerente (aguarda novo parecer)' }[d.parecer.situacao]) + '</span>' +
+      (d.parecer.texto && d.parecer.situacao !== 'corrigido' ? ' — ' + E(d.parecer.texto) : '') + ' <span class="cdt-cinza">(' + this._quando(d.parecer.em) + ')</span>' : '<span class="cdt-cinza" id="prc-sdfrsit">sem parecer</span>') +
+      (p.parecer ? '<div class="prc-lin"><label>O que corrigir / observação <input type="text" id="prc-sdfrtx" style="width:320px"></label><button class="cdt-b" id="prc-sdfrapr">Aprovar</button><button class="cdt-b" id="prc-sdfrrep">Reprovar</button></div>' : '') + '</div>';
+    if (p.corrigir && d.correcao) h += '<div class="prc-cx prc-form" id="prc-sdcor"><b>Corrigir: ' + E(d.correcao.nome) + '</b> <span class="prc-err">reprovado — ' + E(d.correcao.parecer.texto || '') + '</span><div id="prc-sdcorcampos"></div>' +
+      '<div class="prc-lin"><button class="cdt-b cdt-pri" id="prc-sdcorok">Enviar correção</button></div></div>';
     // formulário da etapa
     if (d.formulario && d.formulario.oculto) h += '<div class="cdt-nota" id="prc-sdoculto">O formulário desta etapa (' + E(d.formulario.nome) + ') não está liberado para o seu perfil.</div>';
     else if (d.formulario) h += '<div class="prc-cx prc-form" id="prc-sdform"><b>' + E(d.formulario.nome) + '</b> <span class="cdt-cinza">(etapa ' + E(d.etapa.nome) + ')</span><div id="prc-sdcampos"></div></div>';
@@ -222,6 +275,14 @@ Object.assign(window.ProcessoDigital, {
         await depois(r.situacao === 'encerrada' ? 'Solicitação encerrada: ' + r.resultado + '.' : 'Etapa concluída.'); } catch (e) { erros(e); } };
     if (sel('#prc-sdfok')) sel('#prc-sdfok').onclick = async () => { try { await this._req('POST', '/solicitacao/' + d.id + '/fase', { etapa_id: sel('#prc-sdfdest').value, motivo: sel('#prc-sdfmot').value }); await depois('Fase mudada.'); } catch (e) { this._msg(e.message, true); } };
     el.querySelectorAll('[data-sdarq]').forEach(b => { b.onclick = () => this._abrirArqSol(d.id, +b.dataset.sdarq); });
+    const parecer = async sit => { try { await this._req('POST', '/solicitacao/' + d.id + '/parecer', { situacao: sit, texto: sel('#prc-sdfrtx').value }); await depois('Parecer: formulário do requerente ' + sit + '.'); } catch (e) { this._msg(e.message, true); } };
+    if (sel('#prc-sdfrapr')) sel('#prc-sdfrapr').onclick = () => parecer('aprovado');
+    if (sel('#prc-sdfrrep')) sel('#prc-sdfrrep').onclick = () => parecer('reprovado');
+    if (sel('#prc-sdcor')) {
+      const cor = this._camposSol(sel('#prc-sdcorcampos'), { id: d.id, imoveis: d.imoveis, formulario: d.correcao }, true, { corrigir: true });
+      sel('#prc-sdcorok').onclick = async () => { try { await this._req('PUT', '/solicitacao/' + d.id + '/respostas', { corrigir: true, valores: cor.coletar() }); await depois('Correção enviada.'); }
+        catch (e) { el.querySelectorAll('#prc-sdcor [data-rerr]').forEach(x => { x.textContent = ''; }); const er = (e.dados && e.dados.erros) || {}; Object.keys(er).forEach(k => { const x = el.querySelector('#prc-sdcor [data-rerr="' + CSS.escape(k) + '"]'); if (x) x.textContent = er[k]; }); this._msg(e.message, true); } };
+    }
   },
   _valorSol(c, v, d) {
     const E = x => this.esc(x);
@@ -229,7 +290,7 @@ Object.assign(window.ProcessoDigital, {
     if (v && typeof v === 'object') {
       if (c.tipo === 'arquivo') return '<button class="cdt-b" data-sdarq="' + E(v.arquivo_id) + '">' + E(v.nome) + '</button>';
       if (c.tipo === 'mapa') return E(Number(v.lat).toFixed(6) + ', ' + Number(v.lon).toFixed(6));
-      if (c.tipo === 'imovel') { const l = (d.imoveis || {})[v.lote_id] || {}; return 'Lote nº ' + E(v.lote_id) + ' · inscrição ' + E(l.inscricao || '—') + ' · código ' + E(l.cod_lote || '—'); }
+      if (c.tipo === 'imovel') { const l = (d.imoveis || {})[v.lote_id] || {}; return this._imovelTxt(v.lote_id, l) + this._donos(l); }
       return '';
     }
     return E(v);
@@ -238,7 +299,12 @@ Object.assign(window.ProcessoDigital, {
     try { const r = await this._req('GET', '/solicitacao/' + sid + '/arquivo/' + aid + '/link'); window.open(r.url, '_blank', 'noopener'); this._msg('Arquivo ' + r.nome + ' aberto em outra aba.'); } catch (e) { this._msg(e.message, true); }
   },
   /** campos do formulário da etapa, com as respostas gravadas; devolve { coletar } */
-  _camposSol(box, d, pode) {
+  /** proprietários do imóvel (Planalto nº 110): só chegam para o administrador e o técnico responsável */
+  _donos(l) { const E = x => this.esc(x); if (!l || !('proprietarios' in l)) return '';
+    return Array.isArray(l.proprietarios) ? '<div data-sdprop>Proprietário(s): ' + (l.proprietarios.length ? E(l.proprietarios.map(x => x.nome + (x.percentual ? ' (' + x.percentual + '%)' : '')).join(', ')) : '<span class="cdt-cinza">nenhum cadastrado</span>') + '</div>'
+      : '<div class="cdt-cinza" data-sdprop>proprietário: só o administrador e os técnicos responsáveis veem</div>'; },
+  _imovelTxt(id, l) { const E = x => this.esc(x); return 'Cadastro principal nº ' + E(id) + ' · identificação do lote ' + E(l.identificacao || l.cod_lote || '—') + ' · inscrição imobiliária <b>' + E(l.inscricao || '—') + '</b>'; },
+  _camposSol(box, d, pode, opts) {
     const E = x => this.esc(x), f = d.formulario, val = Object.assign({}, f.valores || {}), ro = pode ? '' : ' disabled', st = {};
     const ob = k => (Object.prototype.hasOwnProperty.call(f.obrigatorios || {}, k) ? f.obrigatorios[k] : (f.campos.find(c => c.chave === k) || {}).obrigatorio);
     let grupo = null;
@@ -254,7 +320,7 @@ Object.assign(window.ProcessoDigital, {
       else if (c.tipo === 'mapa') { st[c.chave] = v || null; inp = (pode ? '<button class="cdt-b" data-rmapa="' + k + '">📍 Marcar no mapa</button> ' : '') + '<span data-rv="' + k + '">' + (v ? E(Number(v.lat).toFixed(6) + ', ' + Number(v.lon).toFixed(6)) : '') + '</span>'; }
       else if (c.tipo === 'imovel') { st[c.chave] = v || null; const l = v ? (d.imoveis || {})[v.lote_id] || {} : null;
         inp = (pode ? '<button class="cdt-b" data-rimc="' + k + '">🖱 Escolher no mapa</button> <input type="text" data-rbusca="' + k + '" placeholder="ou pesquise a inscrição" style="width:180px"> <button class="cdt-b" data-rbus="' + k + '">Pesquisar</button> ' : '') +
-          '<span data-rv="' + k + '">' + (v ? 'Lote nº ' + E(v.lote_id) + ' · inscrição <b>' + E(l.inscricao || '—') + '</b> · código ' + E(l.cod_lote || '—') : '') + '</span><div data-rres="' + k + '"></div>'; }
+          '<span data-rv="' + k + '">' + (v ? this._imovelTxt(v.lote_id, l) : '') + '</span>' + (v ? this._donos(l) : '') + '<div data-rres="' + k + '"></div>'; }
       return h + '<div class="prc-q" data-q="' + k + '"><label>' + E(c.rotulo) + (ob(c.chave) ? ' <span class="prc-err">*</span>' : '') + '</label>' + inp + '<div class="prc-e" data-rerr="' + k + '"></div></div>';
     }).join('');
     this._mascaras(box);
@@ -262,7 +328,7 @@ Object.assign(window.ProcessoDigital, {
     box.querySelectorAll('[data-sdarq]').forEach(b => { b.onclick = () => this._abrirArqSol(d.id, +b.dataset.sdarq); });
     box.querySelectorAll('[data-rarq]').forEach(i => { i.onchange = async () => {
       const k = i.dataset.rarq, a = i.files[0]; if (!a) return;
-      const fd = new FormData(); fd.append('campo', k); fd.append('arquivo', a, a.name);
+      const fd = new FormData(); fd.append('campo', k); if (opts && opts.corrigir) fd.append('corrigir', '1'); fd.append('arquivo', a, a.name);
       try {
         const r = await fetch(this._base() + '/solicitacao/' + d.id + '/arquivo', { method: 'POST', headers: C._cab(), body: fd }), j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.erro || 'erro ' + r.status);
@@ -270,7 +336,7 @@ Object.assign(window.ProcessoDigital, {
       } catch (e) { this._msg(e.message, true); i.value = ''; }
     }; });
     box.querySelectorAll('[data-rmapa]').forEach(b => { b.onclick = () => this._clique('Clique no mapa para marcar a posição.', ll => { st[b.dataset.rmapa] = { lon: ll.lng, lat: ll.lat }; sel('[data-rv="' + CSS.escape(b.dataset.rmapa) + '"]').textContent = ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6); }); });
-    const imovel = (k, l) => { st[k] = { lote_id: l.id }; sel('[data-rv="' + CSS.escape(k) + '"]').innerHTML = 'Lote nº ' + E(l.id) + ' · inscrição <b>' + E(l.inscricao || '—') + '</b> · código ' + E(l.cod_lote || '—'); sel('[data-rres="' + CSS.escape(k) + '"]').innerHTML = ''; };
+    const imovel = (k, l) => { st[k] = { lote_id: l.id }; sel('[data-rv="' + CSS.escape(k) + '"]').innerHTML = this._imovelTxt(l.id, l); sel('[data-rres="' + CSS.escape(k) + '"]').innerHTML = ''; };
     box.querySelectorAll('[data-rimc]').forEach(b => { b.onclick = () => this._clique('Clique no lote do imóvel.', async ll => { try { imovel(b.dataset.rimc, await this._req('GET', '/lote-no-ponto?lon=' + ll.lng + '&lat=' + ll.lat)); } catch (e) { this._msg(e.message, true); } }); });
     box.querySelectorAll('[data-rbus]').forEach(b => { b.onclick = async () => {
       const k = b.dataset.rbus, t = sel('[data-rbusca="' + CSS.escape(k) + '"]').value.trim();
