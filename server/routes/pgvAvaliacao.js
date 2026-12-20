@@ -7,6 +7,8 @@
  *   POST   /:ibge/avaliacoes               grava uma avaliação nova (versão 1)          — só administrador
  *   PUT    /:ibge/avaliacao/:id            grava a avaliação alterada como nova versão  — só administrador
  *   DELETE /:ibge/avaliacao/:id            exclusão lógica, com motivo                  — só administrador
+ *   GET    /:ibge/avaliacao/:id/versao/:v/laudo   dados do laudo completo e da ficha resumida de uma versão (etapa 5)
+ *   GET    /:ibge/outorga · PUT /:ibge/outorga    fórmula da outorga onerosa (a gravação é só do administrador)
  *
  * Corpo do cálculo: { ponto: { lon, lat }, avaliando: { tipo, area_m2, caracteristicas, observacao },
  *   perimetro: { tipo: "raio", raio_m } | { tipo: "poligono", coordenadas: [[lon, lat], …] },
@@ -25,6 +27,7 @@ const pgv = require('./pgv');
 const parametros = require('./pgvParametros');
 const A = require('../avaliacao');
 const T = require('../tipologias');
+const PT = require('../potencial');
 
 const MAX_AMOSTRAS = 2000, MAX_AREA_M2 = 500e6, SITUACOES = ['pendente', 'validada', 'reprovada'];
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
@@ -131,7 +134,9 @@ function paraGravar(c, r) {
                   filtros: r.filtros, homogeneizacao: c.homogeneizacao || null, paradigma_avaliando: r.paradigma_avaliando, limite: r.limite, descartar: r.descartadas, observacao: (c.observacao == null ? null : String(c.observacao).trim().slice(0, 1000)) || null };
   const resultado = { estatistica: r.estatistica, valor_unitario: r.valor_unitario, valor_total: r.valor_total, tendencia: r.tendencia, usadas: r.usadas, espurias: r.espurias,
     total_pendencias: r.total_pendencias, avisos: r.avisos, lote: r.lote, perimetro_area_m2: r.perimetro.area_m2, homogeneizacao: r.homogeneizacao,
-    amostras: r.amostras.map(a => ({ id: a.id, tipo: a.tipo, situacao: a.situacao, valor_unitario: a.valor_unitario, valor_calculo: a.valor_calculo, dist_m: a.dist_m, usada: a.usada, espuria: a.espuria, descartada: a.descartada, pendencias: a.pendencias.map(p => p.texto) })) };
+    amostras: r.amostras.map(a => ({ id: a.id, tipo: a.tipo, situacao: a.situacao, valor_unitario: a.valor_unitario, valor_calculo: a.valor_calculo, dist_m: a.dist_m, usada: a.usada, espuria: a.espuria, descartada: a.descartada, pendencias: a.pendencias.map(p => p.texto),
+      // etapa 5: o laudo mostra a amostra como estava na gravação
+      data: a.data, fonte: a.fonte, valor: a.valor, area_m2: a.area_m2, caracteristicas: a.caracteristicas, observacao: a.observacao, lon: a.lon, lat: a.lat, vh: a.vh, erro_homogeneizacao: a.erro_homogeneizacao, homogeneizacao_nome: a.homogeneizacao_nome })) };
   return { dados, resultado };
 }
 const titulo = c => { const t = String((c && c.titulo) || '').trim().slice(0, 120); if (!t) throw erroHttp(400, 'informe o título da avaliação'); return t; };
@@ -217,6 +222,107 @@ router.delete('/:ibge/avaliacao/:id', exigirAdmin, async (req, res) => {
     const { rows } = await db.query(`UPDATE pgv_avaliacoes SET excluido_em = now(), excluido_por_email = $3, motivo_exclusao = $4 WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING id`, [ibge, id, quem(req), m]);
     if (!rows[0]) return res.status(404).json({ erro: 'avaliação não encontrada' });
     res.json({ id, excluida: true });
+  } catch (e) { falha(res, e); }
+});
+
+/* ── outorga onerosa (etapa 5) ────────────────────────────────────────── */
+const outSaida = r => (r ? { formula: r.formula, base_legal: r.base_legal, observacao: r.observacao, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em } : null);
+async function outorgaDe(ibge) {
+  if (!(await cad._temTabela('pgv_outorga'))) return { habilitado: false, config: null };
+  const { rows } = await db.query(`SELECT formula, base_legal, observacao, atualizado_por_email, atualizado_em FROM pgv_outorga WHERE cod_ibge = $1`, [ibge]);
+  return { habilitado: true, config: outSaida(rows[0]) };
+}
+router.get('/:ibge/outorga', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try { res.set('Cache-Control', 'no-store').json(Object.assign(await outorgaDe(ibge), { nomes: PT.NOMES_OUTORGA.map(([nome, rotulo]) => ({ nome, rotulo })) })); } catch (e) { falha(res, e); }
+});
+router.put('/:ibge/outorga', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try {
+    const o = PT.conferirOutorga(req.body || {});
+    if (!(await cad._temTabela('pgv_outorga'))) throw erroHttp(503, 'a outorga onerosa ainda não foi habilitada neste ambiente');
+    const { rows } = await db.query(`INSERT INTO pgv_outorga (cod_ibge, formula, base_legal, observacao, atualizado_por_email, atualizado_em) VALUES ($1, $2, $3, $4, $5, now())
+                                     ON CONFLICT (cod_ibge) DO UPDATE SET formula = EXCLUDED.formula, base_legal = EXCLUDED.base_legal, observacao = EXCLUDED.observacao, atualizado_por_email = EXCLUDED.atualizado_por_email, atualizado_em = now()
+                                     RETURNING formula, base_legal, observacao, atualizado_por_email, atualizado_em`, [ibge, o.formula, o.base_legal, o.observacao, quem(req)]);
+    res.json(Object.assign(outSaida(rows[0]), { nomes_usados: o.nomes }));
+  } catch (e) { falha(res, e); }
+});
+
+/* ── laudo de uma versão (etapa 5) ────────────────────────────────────── */
+/**
+ * Tudo o que o laudo completo e a ficha resumida mostram, de uma versão gravada: a avaliação como foi gravada (imóvel,
+ * perímetro, amostras, homogeneização, estatística, pendências, quem gravou e quando) e, na data da emissão, o lote do
+ * cadastro, a zona e seus parâmetros, o potencial construtivo e a outorga onerosa pela fórmula configurada.
+ */
+router.get('/:ibge/avaliacao/:id/versao/:v/laudo', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const id = idDe(req.params.id), ve = idDe(req.params.v); if (id == null || ve == null) return res.status(400).json({ erro: 'versão inválida' });
+  try {
+    const vr = await db.query(`SELECT v.avaliacao_id AS id, v.titulo, v.lote_id, v.versao, v.dados, v.resultado, extensions.ST_X(v.ponto) AS lon, extensions.ST_Y(v.ponto) AS lat,
+                                      extensions.ST_AsGeoJSON(v.perimetro, 7)::json AS perimetro, v.criado_por_email, v.criado_em, a.versao AS versao_atual
+                                 FROM pgv_avaliacao_versoes v JOIN pgv_avaliacoes a ON a.id = v.avaliacao_id AND a.excluido_em IS NULL WHERE v.cod_ibge = $1 AND v.avaliacao_id = $2 AND v.versao = $3`, [ibge, id, ve]);
+    const v = vr.rows[0]; if (!v) return res.status(404).json({ erro: 'versão não encontrada' });
+    const r = v.resultado || {}, d = v.dados || {}, avisos = [];
+    const u = await cad._epsgDoMunicipio(ibge); if (!u) throw erroHttp(422, 'município sem quadras no cadastro ou fora dos fusos UTM atendidos');
+    // o lote, hoje
+    let lote = null;
+    if (v.lote_id != null) {
+      const lr = await db.query(`SELECT id, cod_lote, inscricao, extensions.ST_Area(extensions.ST_Transform(geom, $3::int)) AS area, extensions.ST_AsGeoJSON(geom, 7)::json AS geometry
+                                   FROM cad_lotes WHERE cod_ibge = $1 AND id = $2`, [ibge, v.lote_id, u.epsg]);
+      if (lr.rows[0]) lote = { id: Number(lr.rows[0].id), cod_lote: lr.rows[0].cod_lote, inscricao: lr.rows[0].inscricao, area_m2: r2(Number(lr.rows[0].area)), geometry: lr.rows[0].geometry };
+      else avisos.push('o lote da avaliação não está mais no cadastro');
+    }
+    // a zona (a que cobre a maior parte do lote, como na viabilidade; sem lote, a do ponto) e seus parâmetros
+    let zona = null;
+    if (await cad._temTabela('cad_zonas')) {
+      const zr = lote
+        ? await db.query(`SELECT upper(btrim(z.sigla)) AS sigla, max(z.nome) AS nome, sum(extensions.ST_Area(extensions.ST_Intersection(extensions.ST_Transform(z.geom, $3::int), extensions.ST_Transform(l.geom, $3::int)))) AS area
+                              FROM cad_zonas z, cad_lotes l WHERE l.cod_ibge = $1 AND l.id = $2 AND z.cod_ibge = $1 AND z.sigla IS NOT NULL AND z.geom OPERATOR(extensions.&&) l.geom AND extensions.ST_Intersects(z.geom, l.geom)
+                             GROUP BY 1 ORDER BY 3 DESC LIMIT 2`, [ibge, lote.id, u.epsg])
+        : await db.query(`SELECT upper(btrim(sigla)) AS sigla, nome FROM cad_zonas WHERE cod_ibge = $1 AND sigla IS NOT NULL AND extensions.ST_Contains(geom, extensions.ST_SetSRID(extensions.ST_MakePoint($2::float8, $3::float8), 4674)) ORDER BY extensions.ST_Area(geom) LIMIT 1`, [ibge, v.lon, v.lat]);
+      if (zr.rows[0]) {
+        zona = { sigla: zr.rows[0].sigla, nome: zr.rows[0].nome, parametros: {}, base_legal: null, regra: false };
+        if (zr.rows.length > 1) avisos.push('o lote está em mais de uma zona: o potencial usa a que cobre a maior parte dele (' + zona.sigla + ')');
+        if (await cad._temTabela('cad_zona_regras')) {
+          const rg = await db.query(`SELECT nome, parametros, base_legal FROM cad_zona_regras WHERE cod_ibge = $1 AND sigla = $2`, [ibge, zona.sigla]);
+          if (rg.rows[0]) Object.assign(zona, { nome: rg.rows[0].nome || zona.nome, parametros: rg.rows[0].parametros || {}, base_legal: rg.rows[0].base_legal, regra: true });
+        }
+        if (!zona.regra) avisos.push('a zona ' + zona.sigla + ' não tem parâmetros cadastrados na viabilidade');
+      } else avisos.push('o imóvel não está em nenhuma zona cadastrada');
+    } else avisos.push('o zoneamento não está habilitado neste ambiente');
+    // valor do m² da seção de frente, na planta de valores de hoje
+    let secao = null;
+    if (lote && await cad._temTabela('cad_secoes')) {
+      const sr = await db.query(
+        `SELECT s.codigo, s.logradouro, s.valor_m2, x.t FROM cad_lotes l, cad_secoes s,
+                LATERAL (SELECT extensions.ST_Length(extensions.ST_Intersection(extensions.ST_Boundary(extensions.ST_Transform(l.geom, $3::int)),
+                                extensions.ST_Buffer(extensions.ST_Transform(s.geom, $3::int), 1.0, 'endcap=flat'))) AS t) x
+          WHERE l.cod_ibge = $1 AND l.id = $2 AND s.cod_ibge = $1 AND s.geom OPERATOR(extensions.&&) extensions.ST_Expand(l.geom, 0.0002) AND x.t >= 1.0 ORDER BY x.t DESC, s.id LIMIT 1`, [ibge, lote.id, u.epsg]);
+      if (sr.rows[0]) secao = { codigo: sr.rows[0].codigo, logradouro: sr.rows[0].logradouro, valor_m2: sr.rows[0].valor_m2 == null ? null : Number(sr.rows[0].valor_m2) };
+    }
+    // amostras: como foram gravadas; versões antigas sem os detalhes recebem os de hoje (marcados)
+    const am = Array.isArray(r.amostras) ? r.amostras : [];
+    const semDet = am.filter(a => a.data === undefined).map(a => a.id);
+    if (semDet.length) {
+      const dr = await db.query(`SELECT id, to_char(data, 'YYYY-MM-DD') AS data, fonte, valor, area_m2, caracteristicas, observacao, extensions.ST_X(geom) AS lon, extensions.ST_Y(geom) AS lat, excluida_em
+                                   FROM pgv_amostras WHERE cod_ibge = $1 AND id = ANY($2::bigint[])`, [ibge, semDet]);
+      const det = new Map(dr.rows.map(x => [Number(x.id), x]));
+      am.forEach(a => { const x = det.get(a.id); if (a.data !== undefined) return;
+        Object.assign(a, x ? { data: x.data, fonte: x.fonte, valor: Number(x.valor), area_m2: Number(x.area_m2), caracteristicas: x.caracteristicas || {}, observacao: x.observacao, lon: Number(x.lon), lat: Number(x.lat), detalhes_de_hoje: true, excluida: !!x.excluida_em } : { detalhes_de_hoje: true, excluida: true }); });
+      avisos.push('esta versão foi gravada antes da etapa 5: data, fonte e características das amostras são as de hoje');
+    }
+    // potencial construtivo e outorga onerosa
+    const pot = PT.potencial(lote ? lote.area_m2 : null, zona ? zona.parametros : null);
+    const out = await outorgaDe(ibge);
+    const valores = { area_lote: pot.area_lote, ca_basico: pot.ca_basico, ca_maximo: pot.ca_maximo, area_basica: pot.area_basica, area_maxima: pot.area_maxima, area_adquirivel: pot.area_adquirivel,
+                      vu: r.valor_unitario, valor_total: r.valor_total, valor_secao: secao ? secao.valor_m2 : null };
+    const oc = out.habilitado ? PT.calcularOutorga(out.config, valores) : { valor: null, aviso: 'a outorga onerosa ainda não foi habilitada neste ambiente' };
+    res.set('Cache-Control', 'no-store').json({
+      id: Number(v.id), titulo: v.titulo, versao: Number(v.versao), versao_atual: Number(v.versao_atual), gravado_por_email: v.criado_por_email, gravado_em: v.criado_em,
+      emitido_em: new Date().toISOString(), emitido_por_email: quem(req), ponto: { lon: Number(v.lon), lat: Number(v.lat) }, perimetro: v.perimetro, dados: d,
+      resultado: Object.assign({}, r, { amostras: am }), lote, zona, secao, potencial: pot,
+      outorga: { config: out.config, valor: oc.valor, aviso: oc.aviso, valores }, avisos,
+    });
   } catch (e) { falha(res, e); }
 });
 

@@ -8,6 +8,7 @@
 const PARAMETROS = [
   { chave: 'taxa_ocupacao_pct',       rotulo: 'Taxa de ocupação máxima',              unidade: '%',  min: 0, max: 100 },
   { chave: 'coef_aproveitamento',     rotulo: 'Coeficiente de aproveitamento máximo', unidade: '',   min: 0, max: 50 },
+  { chave: 'coef_aproveitamento_basico', rotulo: 'Coeficiente de aproveitamento básico', unidade: '', min: 0, max: 50 },   // potencial construtivo e outorga (PGV, etapa 5)
   { chave: 'taxa_permeabilidade_pct', rotulo: 'Taxa de permeabilidade mínima',        unidade: '%',  min: 0, max: 100 },
   { chave: 'altura_max_m',            rotulo: 'Altura máxima',                        unidade: 'm',  min: 0, max: 500 },
   { chave: 'pavimentos_max',          rotulo: 'Número máximo de pavimentos',          unidade: '',   min: 1, max: 200, inteiro: true },
@@ -45,6 +46,8 @@ function conferirRegra(c) {
     if (!(v >= d.min && v <= d.max) || (d.inteiro && !Number.isInteger(v))) throw erro(d.rotulo + ': valor inválido (de ' + d.min + ' a ' + d.max + (d.inteiro ? ', inteiro' : '') + ')');
     parametros[d.chave] = v;
   }
+  if (parametros.coef_aproveitamento_basico != null && parametros.coef_aproveitamento != null && parametros.coef_aproveitamento_basico > parametros.coef_aproveitamento)
+    throw erro('o coeficiente de aproveitamento básico não pode ser maior que o máximo');
   return { sigla: siglaLimpa(c.sigla), nome: txt(c.nome, 120), parametros, base_legal: txt(c.base_legal, 500), observacao: txt(c.observacao, 1000) };
 }
 /** Código CNAE só com os dígitos ("47.11-3/02" → "4711302"). Tamanho fora de divisão/grupo/classe/subclasse → null. */

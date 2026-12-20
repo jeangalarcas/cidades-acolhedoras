@@ -8,7 +8,8 @@
  *   • coeficientes de depreciação por estado de conservação e faixa de idade aparente;
  *   • homogeneização: fórmula (conferida pelo servidor), tabelas de fatores, lote paradigma e (etapa 4) os tipos de imóvel em
  *     que a fórmula vale, para o cálculo "por tipo de imóvel";
- *   • configuração da simulação: de onde vêm o IPTU atual, o uso do lote e os dados das edificações (BIC ou atributo).
+ *   • configuração da simulação: de onde vêm o IPTU atual, o uso do lote e os dados das edificações (BIC ou atributo);
+ *   • outorga onerosa (etapa 5): a fórmula da contrapartida, escrita pelo administrador conforme a lei municipal.
  * Simulação de IPTU: alíquotas por uso e zona, percentual do valor venal e limite de aumento digitados pelo usuário;
  * comparativo do IPTU atual com o simulado e o sugerido, somas e CSV. Nada é lançado nem gravado.
  * Usa os auxiliares de window.PgvCadastro (pgvCadastro.js). Servidor: server/routes/pgvParametros.js.
@@ -26,10 +27,10 @@ window.PgvParametros = {
 
   /* ── aba Parâmetros ───────────────────────────────────────────────────── */
   async abaParametros() {
-    const el = document.getElementById('pgv-corpo'), subs = [['tip', 'Tipologias'], ['cub', 'CUB'], ['dep', 'Depreciação'], ['hom', 'Homogeneização'], ['cfg', 'Configuração do IPTU']];
+    const el = document.getElementById('pgv-corpo'), subs = [['tip', 'Tipologias'], ['cub', 'CUB'], ['dep', 'Depreciação'], ['hom', 'Homogeneização'], ['cfg', 'Configuração do IPTU'], ['out', 'Outorga onerosa']];
     el.innerHTML = '<div class="pgv-lin" id="pgv-subs">' + subs.map(([k, t]) => '<button class="cdt-b' + (k === this._sub ? ' cdt-pri' : '') + '" data-sub="' + k + '">' + t + '</button>').join('') + '</div><div id="pgv-par"></div><div id="pgv-pform"></div>';
     el.querySelectorAll('[data-sub]').forEach(b => { b.onclick = () => { this._sub = b.dataset.sub; this.abaParametros(); }; });
-    return ({ tip: () => this._tip(), cub: () => this._cub(), dep: () => this._dep(), hom: () => this._hom(), cfg: () => this._cfg() })[this._sub]();
+    return ({ tip: () => this._tip(), cub: () => this._cub(), dep: () => this._dep(), hom: () => this._hom(), cfg: () => this._cfg(), out: () => this._out() })[this._sub]();
   },
   _excluir(rota, id, rotulo, depois) {
     const el = document.getElementById('pgv-pform');
@@ -188,6 +189,26 @@ window.PgvParametros = {
       const corpo = { nome: el.querySelector('#pgv-fhnome').value.trim(), formula: el.querySelector('#pgv-fhform').value, fatores, paradigma };
       if (el.querySelector('#pgv-fhtipos')) corpo.tipos = el.querySelector('#pgv-fhtipos').value.split(';').map(t => t.trim()).filter(Boolean);
       try { x ? await this.req('PUT', '/homogeneizacao/' + x.id, corpo) : await this.req('POST', '/homogeneizacoes', corpo); el.innerHTML = ''; await this._hom(); this.msg('Homogeneização “' + corpo.nome + '” gravada.'); this.P()._s.homs = null; }
+      catch (e) { this.msg(e.message, true); }
+    };
+  },
+
+  /* outorga onerosa (etapa 5) */
+  async _out() {
+    const el = document.getElementById('pgv-par'), adm = this._adm(), E = x => this.E(x);
+    let r; try { r = await this.req('GET', '/outorga'); } catch (e) { el.innerHTML = this._sem(e); return; }
+    if (!r.habilitado) { el.innerHTML = '<div class="cdt-aviso">A outorga onerosa ainda não foi habilitada neste ambiente.</div>'; return; }
+    const c = r.config || { formula: '', base_legal: '', observacao: '' };
+    el.innerHTML = '<div class="pgv-caixa" id="pgv-fout"><div class="cdt-nota">Fórmula da contrapartida da outorga onerosa do direito de construir, conforme a lei do município (o sistema não traz nenhuma). ' +
+      'O laudo da avaliação calcula o valor com ela. O coeficiente de aproveitamento básico e o máximo vêm dos parâmetros da zona (viabilidade). Nomes que a fórmula pode usar: ' +
+      r.nomes.map(n => '<b>' + E(n.nome) + '</b> (' + E(n.rotulo) + ')').join(', ') + '. Contas: + − × ÷ ^ ( ) min(a; b) max(a; b).</div>' +
+      '<div><label>Fórmula<br><textarea id="pgv-foform" rows="2" maxlength="1000" style="width:100%;font:13px ui-monospace,Consolas,monospace"' + (adm ? '' : ' readonly') + ' placeholder="ex.: area_adquirivel × vu × 0,5">' + E(c.formula || '') + '</textarea></label></div>' +
+      '<div class="pgv-lin"><label>Base legal <input type="text" id="pgv-folei" maxlength="500" style="width:360px"' + (adm ? '' : ' readonly') + ' value="' + E(c.base_legal || '') + '"></label>' +
+      '<label>Observação <input type="text" id="pgv-foobs" maxlength="1000" style="width:300px"' + (adm ? '' : ' readonly') + ' value="' + E(c.observacao || '') + '"></label></div>' +
+      (r.config ? '<div class="cdt-cinza" style="font-size:12px" id="pgv-foquem">Gravada por ' + E(r.config.atualizado_por_email || '') + ' em ' + new Date(r.config.atualizado_em).toLocaleString('pt-BR') + '</div>' : '<div class="cdt-cinza" style="font-size:12px">Ainda não há fórmula: o laudo mostra o potencial construtivo, mas não o valor da outorga.</div>') +
+      (adm ? '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-fook">Gravar</button></div>' : '') + '</div>';
+    if (el.querySelector('#pgv-fook')) el.querySelector('#pgv-fook').onclick = async () => {
+      try { await this.req('PUT', '/outorga', { formula: el.querySelector('#pgv-foform').value, base_legal: el.querySelector('#pgv-folei').value, observacao: el.querySelector('#pgv-foobs').value }); await this._out(); this.msg('Fórmula da outorga onerosa gravada.'); }
       catch (e) { this.msg(e.message, true); }
     };
   },

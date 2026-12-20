@@ -9,6 +9,9 @@
  *   distribuição com a média e os limites; gráfico dos valores observados × homogeneizados com a linha de tendência.
  * • Espúrias (fora dos limites) apontadas; descartar ou restaurar refaz o cálculo na hora; pendências de cada amostra.
  * • Avaliações gravadas (só o administrador grava), cada gravação como uma versão nova; as anteriores ficam guardadas.
+ * • Etapa 5: laudo completo e ficha resumida de cada versão (impressão/PDF e download em HTML), com o croqui do perímetro,
+ *   as amostras como foram gravadas, a homogeneização, a estatística, os gráficos, as pendências, o potencial construtivo do
+ *   lote pelos parâmetros da zona e a outorga onerosa pela fórmula do administrador.
  * Nenhum critério de norma técnica é embutido. Usa os auxiliares de window.PgvCadastro. Servidor: server/routes/pgvAvaliacao.js.
  */
 window.PgvAvaliacao = {
@@ -87,7 +90,8 @@ window.PgvAvaliacao = {
       '<button class="cdt-b" id="pgv-avfecha">Fechar</button></div>' +
       (a.versoes && a.versoes.length ? '<div><b style="font-size:12.5px">Versões gravadas</b><table class="pgv-t" id="pgv-tab-avv"><thead><tr><th>Versão</th><th>R$/m²</th><th>Valor (R$)</th><th>Gravada em</th><th>Por</th><th></th></tr></thead><tbody>' +
         a.versoes.map(v => '<tr data-v="' + v.versao + '"><td class="n">' + v.versao + '</td><td class="n">' + this.n(v.valor_unitario) + '</td><td class="n">' + this.n(v.valor_total) + '</td><td>' + new Date(v.criado_em).toLocaleString('pt-BR') + '</td><td>' + E(v.criado_por_email || '') +
-          '</td><td><button class="cdt-b" data-avver="' + v.versao + '">Ver como ficou</button></td></tr>').join('') + '</tbody></table><div id="pgv-avversao"></div></div>' : '') + '</div>';
+          '</td><td style="white-space:nowrap"><button class="cdt-b" data-avver="' + v.versao + '">Ver como ficou</button> <button class="cdt-b" data-avlaudo="' + v.versao + '">📄 Laudo</button> ' +
+          '<button class="cdt-b" data-avficha="' + v.versao + '">📄 Ficha</button> <button class="cdt-b" data-avbaixa="' + v.versao + '" title="Baixar o laudo completo (HTML)">⬇ Laudo</button></td></tr>').join('') + '</tbody></table><div id="pgv-avversao"></div></div>' : '') + '</div>';
     // características: os campos da tipologia do tipo e as livres
     const car = a.avaliando.caracteristicas || {}, tc = () => {
       const t = P._tipologia(el.querySelector('#pgv-avtipo').value), box = el.querySelector('#pgv-avtc'), vals = {};
@@ -112,6 +116,9 @@ window.PgvAvaliacao = {
     if (el.querySelector('#pgv-avgrava')) el.querySelector('#pgv-avgrava').onclick = () => this.gravar();
     el.querySelector('#pgv-avfecha').onclick = () => { this._st = null; el.innerHTML = ''; document.getElementById('pgv-avr').innerHTML = ''; this._limparMapa(); };
     el.querySelectorAll('[data-avver]').forEach(b => { b.onclick = () => this._versao(+b.dataset.avver); });
+    el.querySelectorAll('[data-avlaudo]').forEach(b => { b.onclick = () => this.laudo(+b.dataset.avlaudo, true, 'imprimir'); });
+    el.querySelectorAll('[data-avficha]').forEach(b => { b.onclick = () => this.laudo(+b.dataset.avficha, false, 'imprimir'); });
+    el.querySelectorAll('[data-avbaixa]').forEach(b => { b.onclick = () => this.laudo(+b.dataset.avbaixa, true, 'baixar'); });
     if (!P._s.homs) this.req('GET', '/homogeneizacoes').then(r => { P._s.homs = r.itens; if (this._st && this._st.atual === a) { this._ler(); this._form(); } }).catch(() => { P._s.homs = []; });
   },
   /** lê o formulário para o estado atual */
@@ -174,6 +181,116 @@ window.PgvAvaliacao = {
     el.querySelector('#pgv-avvx').onclick = () => { el.innerHTML = ''; };
   },
 
+  /* ── laudo e ficha (etapa 5) ─────────────────────────────────────────── */
+  /** busca os dados do laudo da versão v e imprime (ou baixa) o laudo completo ou a ficha resumida */
+  async laudo(v, completo, acao) {
+    const a = this._st && this._st.atual; if (!a || !a.id) return;
+    let j; try { j = await this.req('GET', '/avaliacao/' + a.id + '/versao/' + v + '/laudo'); } catch (e) { return this.msg(e.message, true); }
+    const C = this.P()._C(), titulo = (completo ? 'Laudo de avaliação' : 'Ficha resumida') + ' nº ' + j.id + ' - versão ' + j.versao;
+    const corpo = this._doc(j, completo), html = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + this.E(titulo) + '</title><style>@page{size:A4;margin:14mm 13mm}body{margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}' + C._cssDoc() +
+      '.pgv-leg{display:flex;gap:12px;flex-wrap:wrap;font-size:10.5px;margin:2px 0}.pgv-leg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:middle}.doc .grf svg{max-width:100%;height:auto}' +
+      '.doc .aviso{border:1px solid #c98a00;background:#fff8e6;padding:4px 8px;margin:6px 0;font-size:11px}</style></head><body>' + corpo + '</body></html>';
+    this._ultimoLaudo = { completo, acao, html, dados: j };
+    if (acao === 'baixar') {
+      const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' })); l.download = 'laudo_avaliacao_' + j.id + '_v' + j.versao + '.html';
+      document.body.appendChild(l); l.click(); setTimeout(() => { URL.revokeObjectURL(l.href); l.remove(); }, 1500);
+    } else {
+      const antigo = document.getElementById('cad-print'); if (antigo) antigo.remove();
+      const fr = document.createElement('iframe'); fr.id = 'cad-print'; fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'; document.body.appendChild(fr);
+      const doc = fr.contentWindow.document; doc.open(); doc.write(html); doc.close();
+      setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.print(); } }, 250);
+    }
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', (completo ? 'laudo' : 'ficha') + ' da avaliação ' + j.id + ' v' + j.versao);
+    this.msg((completo ? 'Laudo' : 'Ficha resumida') + ' da avaliação nº ' + j.id + ' (versão ' + j.versao + ') ' + (acao === 'baixar' ? 'baixado.' : 'pronto para imprimir ou salvar em PDF.'));
+  },
+  /** croqui do perímetro, do lote, das amostras e do imóvel (plano local em metros; norte para cima) */
+  _croqui(j, W = 640, H = 400) {
+    const r = j.resultado || {}, am = (r.amostras || []).filter(a => isFinite(a.lon) && isFinite(a.lat)), anel = g => (g ? (g.type === 'MultiPolygon' ? g.coordinates.map(p => p[0]) : g.type === 'Polygon' ? [g.coordinates[0]] : []) : []);
+    const per = anel(j.perimetro), lote = j.lote ? anel(j.lote.geometry) : [];
+    const pts = per.flat().concat(lote.flat()).concat(am.map(a => [a.lon, a.lat])).concat([[j.ponto.lon, j.ponto.lat]]); if (!pts.length) return '';
+    const lat0 = j.ponto.lat * Math.PI / 180, kx = 111320 * Math.cos(lat0), ky = 110540, P = ([lo, la]) => [(lo - j.ponto.lon) * kx, (la - j.ponto.lat) * ky];
+    const xy = pts.map(P), xs = xy.map(p => p[0]), ys = xy.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const pad = 24, esc = Math.min((W - 2 * pad) / Math.max(1, x1 - x0), (H - 2 * pad) / Math.max(1, y1 - y0)), ox = (W - (x1 - x0) * esc) / 2, oy = (H - (y1 - y0) * esc) / 2;
+    const T = p => { const [x, y] = P(p); return [(ox + (x - x0) * esc).toFixed(1), (H - oy - (y - y0) * esc).toFixed(1)]; };
+    const caminho = a => 'M' + a.map(T).map(q => q.join(' ')).join('L') + 'Z';
+    const cor = a => (a.espuria ? '#d63a3a' : a.usada ? '#257de0' : '#8a8f8d');
+    const passos = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000], alvo = (W / 4) / esc, bar = passos.reduce((b, s) => (s <= alvo ? s : b), 1);
+    let svg = '<svg id="pgv-lcroqui" viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:' + W + 'px;font:10px Arial" role="img" aria-label="Croqui do perímetro de interesse, do lote e das amostras">' +
+      '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#fff"/>';
+    per.forEach(a => { svg += '<path d="' + caminho(a) + '" fill="#7a1fa2" fill-opacity=".06" stroke="#7a1fa2" stroke-width="1.5" stroke-dasharray="6 4"/>'; });
+    lote.forEach(a => { svg += '<path d="' + caminho(a) + '" fill="#f2c94c" fill-opacity=".55" stroke="#8a6d00" stroke-width="1.2"/>'; });
+    const rot = [];                                          // números das amostras só onde não cobrem outro (todos estão na tabela)
+    am.forEach(a => {
+      const [x, y] = T([a.lon, a.lat]), lx = +x + 6, ly = +y - 5, lw = String(a.id).length * 6 + 2;
+      svg += '<circle data-am="' + a.id + '" cx="' + x + '" cy="' + y + '" r="4.5" fill="' + cor(a) + '" stroke="#fff" stroke-width="1.2"/>';
+      if (!rot.some(q => lx < q[0] + q[2] && q[0] < lx + lw && Math.abs(ly - q[1]) < 11)) { rot.push([lx, ly, lw]); svg += '<text x="' + lx + '" y="' + ly + '" fill="#333">' + a.id + '</text>'; }
+    });
+    const [ax, ay] = T([j.ponto.lon, j.ponto.lat]);
+    svg += '<circle cx="' + ax + '" cy="' + ay + '" r="6.5" fill="#fff" stroke="#7a1fa2" stroke-width="3"/>' +
+      '<g transform="translate(' + (W - 26) + ' 30)"><path d="M0 -16 L6 2 L0 -3 L-6 2 Z" fill="#333"/><text x="0" y="14" text-anchor="middle" font-weight="700">N</text></g>' +
+      '<g transform="translate(16 ' + (H - 14) + ')"><rect x="0" y="-4" width="' + (bar * esc).toFixed(1) + '" height="4" fill="#333"/><text x="' + (bar * esc / 2).toFixed(1) + '" y="-8" text-anchor="middle">' + bar.toLocaleString('pt-BR') + ' m</text></g></svg>';
+    return svg + '<div class="pgv-leg"><span><i style="background:#fff;border:2px solid #7a1fa2"></i>imóvel avaliado</span><span><i style="background:#f2c94c;border-radius:0"></i>lote</span><span style="color:#7a1fa2">╌ perímetro de interesse</span>' +
+      '<span><i style="background:#257de0"></i>amostra usada</span><span><i style="background:#d63a3a"></i>fora dos limites</span><span><i style="background:#8a8f8d"></i>fora do cálculo ou descartada</span></div>';
+  },
+  /** documento do laudo (completo) ou da ficha resumida */
+  _doc(j, completo) {
+    const E = x => this.E(x), n = (v, c) => this.n(v, c), d = j.dados || {}, r = j.resultado || {}, e = r.estatistica, av = d.avaliando || {}, pot = j.potencial || {}, out = j.outorga || {}, z = j.zona, h = r.homogeneizacao;
+    const dt = x => (x ? new Date(x).toLocaleString('pt-BR') : '—'), mun = (window.SGA && SGA.config && SGA.config.municipioAtivo) ? SGA.config.municipioAtivo.nome : '';
+    const lim = d.limite ? (d.limite.criterio === 'desvios' ? 'média ± ' + String(d.limite.k).replace('.', ',') + ' desvio(s) padrão' : 'média ± ' + String(d.limite.k).replace('.', ',') + '%') : '—';
+    const car = o => Object.keys(o || {}).map(k => k + ': ' + o[k]).join('; ') || '—';
+    const am = r.amostras || [], pend = am.filter(a => (a.pendencias || []).length);
+    const vr = (k, v) => '<tr><th>' + k + '</th><td>' + v + '</td></tr>';
+    const potTab = '<table class="id" id="pgv-lpot">' + vr('Zona', z ? E(z.sigla) + (z.nome ? ' — ' + E(z.nome) : '') + (z.base_legal ? ' · ' + E(z.base_legal) : '') : '—') +
+      vr('Área do lote', n(pot.area_lote) + ' m²') + vr('Coeficiente de aproveitamento básico / máximo', (pot.ca_basico == null ? '—' : n(pot.ca_basico, 2)) + ' / ' + (pot.ca_maximo == null ? '—' : n(pot.ca_maximo, 2))) +
+      vr('Área básica', pot.area_basica == null ? '—' : n(pot.area_basica) + ' m²') + vr('Potencial construtivo máximo', pot.area_maxima == null ? '—' : '<b>' + n(pot.area_maxima) + ' m²</b>') +
+      vr('Área passível de aquisição', pot.area_adquirivel == null ? '—' : '<b>' + n(pot.area_adquirivel) + ' m²</b>') +
+      vr('Taxa de ocupação / projeção máxima', (pot.taxa_ocupacao_pct == null ? '—' : n(pot.taxa_ocupacao_pct, 2) + '%') + ' / ' + (pot.projecao_max == null ? '—' : n(pot.projecao_max) + ' m²')) +
+      vr('Pavimentos (estimativa)', pot.pavimentos_estimados == null ? '—' : '<b>' + pot.pavimentos_estimados + '</b> para usar o potencial máximo' + (pot.pavimentos_max != null ? ' · máximo da zona: ' + pot.pavimentos_max : '') + (pot.altura_max_m != null ? ' · altura máxima: ' + n(pot.altura_max_m, 2) + ' m' : '')) +
+      vr('Outorga onerosa', out.valor != null ? '<b id="pgv-lout">R$ ' + n(out.valor) + '</b> · fórmula: ' + E(out.config.formula) + (out.config.base_legal ? ' · ' + E(out.config.base_legal) : '') : '<span id="pgv-lout">' + E(out.aviso || '—') + '</span>') + '</table>' +
+      ((pot.avisos || []).length ? '<div class="aviso">' + pot.avisos.map(E).join(' · ') + '</div>' : '');
+    const cab = '<div class="doc" id="pgv-ldoc"><h1>' + (completo ? 'LAUDO DE AVALIAÇÃO DE IMÓVEL' : 'FICHA RESUMIDA DA AVALIAÇÃO DE IMÓVEL') + '</h1>' +
+      '<table class="id">' + vr('Município', E(mun || '—')) + vr('Avaliação', 'nº ' + j.id + ' — ' + E(j.titulo) + ' · versão ' + j.versao + (j.versao_atual !== j.versao ? ' (a versão atual é a ' + j.versao_atual + ')' : '')) +
+      vr('Gravada', dt(j.gravado_em) + ' por ' + E(j.gravado_por_email || '—')) + vr('Emitida', dt(j.emitido_em) + ' por ' + E(j.emitido_por_email || '—')) + '</table>' +
+      (j.avisos.length ? '<div class="aviso">' + j.avisos.map(E).join(' · ') + '</div>' : '');
+    const imovel = '<h2>Imóvel avaliado</h2><table class="id" id="pgv-limovel">' + vr('Lote', j.lote ? E(j.lote.cod_lote || j.lote.id) + ' · inscrição ' + E(j.lote.inscricao || '—') + ' · ' + n(j.lote.area_m2) + ' m² no cadastro' : '—') +
+      vr('Tipo e área avaliada', E(av.tipo || '—') + ' · ' + n(av.area_m2) + ' m²') + vr('Características', E(car(av.caracteristicas))) +
+      vr('Localização', Number(j.ponto.lat).toFixed(6) + ', ' + Number(j.ponto.lon).toFixed(6) + ' (SIRGAS 2000)') + vr('Seção de frente', j.secao ? E(j.secao.codigo) + ' · ' + E(j.secao.logradouro || '—') + ' · R$ ' + n(j.secao.valor_m2) + '/m² na planta' : '—') + '</table>';
+    const valor = '<table class="id" id="pgv-lvalor">' + vr('Valor do m² de referência', e ? '<b>R$ ' + n(r.valor_unitario) + '/m²</b> (média das amostras no cálculo)' : '—') +
+      vr('Valor de referência do imóvel', e ? '<b>R$ ' + n(r.valor_total) + '</b> = R$ ' + n(r.valor_unitario) + '/m² × ' + n(av.area_m2) + ' m²' : '—') +
+      vr('Amostras', (r.usadas || 0) + ' no cálculo, de ' + am.length + ' dentro do perímetro · ' + (r.espurias || []).length + ' fora dos limites · ' + am.filter(a => a.descartada).length + ' descartada(s)') +
+      vr('Estatística', e ? 'média R$ ' + n(e.media) + ' · desvio padrão ' + n(e.desvio) + ' · coef. de variação ' + n(e.cv * 100, 2) + '% · mínimo ' + n(e.minimo) + ' · máximo ' + n(e.maximo) : '—') +
+      vr('Limites admissíveis', e ? 'R$ ' + n(e.li) + ' a R$ ' + n(e.ls) + '/m² (' + E(lim) + ', escolhido por quem avaliou)' : '—') + '</table>';
+    const nota = '<p class="txt" style="font-size:10.5px;color:#444;margin-top:10px">Documento emitido pelo SGA com as amostras de mercado, as fórmulas, os fatores e os parâmetros cadastrados no sistema. ' +
+      'A escolha das amostras, da homogeneização, dos limites e a conclusão são de quem assina como responsável técnico. O potencial construtivo e a outorga usam os parâmetros da zona e a fórmula vigentes na data da emissão.</p>' +
+      '<div class="ass">______________________________________________<br>Responsável técnico (nome, registro profissional e assinatura)</div><div class="rod">SGA · Cidades Acolhedoras · emitido em ' + dt(j.emitido_em) + '</div></div>';
+    if (!completo) {
+      const potCurto = '<table class="id" id="pgv-lpot">' + vr('Zona', z ? E(z.sigla) + (z.nome ? ' — ' + E(z.nome) : '') : '—') +
+        vr('Potencial máximo / área passível de aquisição', (pot.area_maxima == null ? '—' : '<b>' + n(pot.area_maxima) + ' m²</b>') + ' / ' + (pot.area_adquirivel == null ? '—' : '<b>' + n(pot.area_adquirivel) + ' m²</b>') + ' (CA ' + (pot.ca_basico == null ? '—' : n(pot.ca_basico, 2)) + ' a ' + (pot.ca_maximo == null ? '—' : n(pot.ca_maximo, 2)) + ')') +
+        vr('Pavimentos (estimativa)', pot.pavimentos_estimados == null ? '—' : pot.pavimentos_estimados + (pot.pavimentos_max != null ? ' (máximo da zona: ' + pot.pavimentos_max + ')' : '')) +
+        vr('Outorga onerosa', out.valor != null ? '<b id="pgv-lout">R$ ' + n(out.valor) + '</b>' : '<span id="pgv-lout">' + E(out.aviso || '—') + '</span>') + '</table>' +
+        ((pot.avisos || []).length ? '<div class="aviso">' + pot.avisos.map(E).join(' · ') + '</div>' : '');
+      const valorP = valor.replace('</table>', vr('Pendências', pend.length ? pend.length + ' amostra(s) com pendência (ver o laudo completo)' : 'nenhuma') + '</table>');
+      return cab + imovel + '<h2>Resultado</h2>' + valorP + '<h2>Potencial construtivo</h2>' + potCurto + '<div class="croqui bloco" style="margin-top:6px">' + this._croqui(j, 520, 160) + '</div>' + nota.replace('<div class="ass">', '<div class="ass" style="margin-top:26px">');
+    }
+    const per = d.perimetro || {}, f = d.filtros || {};
+    const hom = !h ? 'Sem homogeneização: valor do m² das amostras.' : E(h.nome) + (h.por_tipo ? ': ' + E((h.formulas || []).map(x => x.nome + ' (' + (x.tipos || []).join(', ') + '): ' + x.formula + (Object.keys(x.fatores || {}).length ? ' · fatores: ' + Object.keys(x.fatores).map(t => t + ' [' + Object.keys(x.fatores[t]).map(c => c + ' ' + String(x.fatores[t][c]).replace('.', ',')).join(', ') + ']').join('; ') : '')).join(' | ') || '—')
+      : ': ' + E(h.formula || '') + (Object.keys(h.fatores || {}).length ? ' · fatores: ' + E(Object.keys(h.fatores).map(t => t + ' [' + Object.keys(h.fatores[t]).map(c => c + ' ' + String(h.fatores[t][c]).replace('.', ',')).join(', ') + ']').join('; ')) : '')) +
+      (d.paradigma_avaliando !== false ? ' · o imóvel avaliado é o lote paradigma' : '') + ' · ' + (h.homogeneizadas || 0) + ' amostra(s) homogeneizada(s)';
+    return cab + imovel +
+      '<h2>Perímetro de interesse e localização</h2><p class="txt">' + (per.tipo === 'raio' ? 'Raio de ' + n(per.raio_m, 0) + ' m em volta do imóvel' : 'Polígono desenhado no mapa (' + ((per.coordenadas || []).length - 1) + ' vértices)') +
+        ' · amostras de situação ' + E((f.situacoes || ['validada']).join(', ')) + ' no cálculo' + ((f.tipos || []).length ? ' · tipo ' + E(f.tipos.join(', ')) : '') + (f.de ? ' · desde ' + E(f.de) : '') + (f.ate ? ' · até ' + E(f.ate) : '') + '</p>' +
+      '<div class="croqui bloco">' + this._croqui(j) + '</div>' +
+      '<h2>Amostras de mercado</h2><table class="v" id="pgv-lamostras"><tr><th>Nº</th><th>Tipo</th><th>Data</th><th>Fonte</th><th>Área (m²)</th><th>Valor (R$)</th><th>R$/m²</th>' + (h ? '<th>R$/m² homog.</th>' : '') + '<th>Dist. (m)</th><th>Situação</th><th>No cálculo</th><th>Características</th></tr>' +
+        am.map(a => '<tr data-id="' + a.id + '"><td>' + a.id + '</td><td>' + E(a.tipo) + '</td><td>' + E(a.data ? a.data.split('-').reverse().join('/') : '—') + '</td><td>' + E(a.fonte || '—') + '</td><td class="n">' + n(a.area_m2) + '</td><td class="n">' + n(a.valor) + '</td><td class="n">' + n(a.valor_unitario) + '</td>' +
+          (h ? '<td class="n">' + n(a.vh) + '</td>' : '') + '<td class="n">' + n(a.dist_m, 1) + '</td><td>' + E(a.situacao) + '</td><td>' + (a.espuria ? 'fora dos limites' : a.usada ? 'usada' : a.descartada ? 'descartada' : 'fora') + '</td><td>' + E(car(a.caracteristicas)) + (a.observacao ? ' · ' + E(a.observacao) : '') + '</td></tr>').join('') + '</table>' +
+      '<h2>Homogeneização</h2><p class="txt">' + hom + '</p>' +
+      '<h2>Tratamento estatístico e resultado</h2>' + valor +
+      (e ? '<div class="grf bloco">' + this._distribuicao(r) + '</div>' : '') + (h && r.tendencia ? '<div class="grf bloco"><div style="font-size:11px">Observados × homogeneizados: homogeneizado = ' + n(r.tendencia.a, 2) + (r.tendencia.b < 0 ? ' − ' : ' + ') + n(Math.abs(r.tendencia.b), 4) + ' × observado · R² = ' + n(r.tendencia.r2, 4) + '</div>' + this._observados(r) + '</div>' : '') +
+      '<h2>Potencial construtivo do lote (parâmetros da zona na data da emissão)</h2>' + potTab +
+      '<h2>Pendências</h2>' + (pend.length ? '<ul class="obs" id="pgv-lpend">' + pend.map(a => a.pendencias.map(t => '<li>Amostra nº ' + a.id + ': ' + E(t) + '</li>').join('')).join('') + '</ul>' : '<p class="txt">Nenhuma pendência.</p>') +
+      (d.observacao ? '<h2>Observação</h2><p class="txt">' + E(d.observacao) + '</p>' : '') + nota;
+  },
+
   /* ── resultado ───────────────────────────────────────────────────────── */
   _mostrar(r) {
     const el = document.getElementById('pgv-avr'), E = x => this.E(x), P = this.P(); if (!el) return;
@@ -204,8 +321,10 @@ window.PgvAvaliacao = {
   /** gráfico da distribuição: cada amostra (em ordem de valor) com a média e os limites inferior e superior */
   _distribuicao(r, larg = 640, alt = 240) {
     const e = r.estatistica, as = r.amostras.filter(a => a.valor_calculo != null && (a.usada || a.descartada)).sort((a, b) => a.valor_calculo - b.valor_calculo); if (!as.length) return '';
-    const ys = as.map(a => a.valor_calculo).concat([e.li, e.ls]), y0 = Math.min(0, Math.min(...ys)), y1 = Math.max(...ys) * 1.08 || 1;
-    const pad = { e: 64, d: 16, t: 12, b: 30 }, W = larg - pad.e - pad.d, H = alt - pad.t - pad.b, X = i => pad.e + (as.length === 1 ? W / 2 : i / (as.length - 1) * W), Y = y => pad.t + H - (y - y0) / (y1 - y0) * H;
+    const ys = as.map(a => a.valor_calculo).concat([e.li, e.ls]), lo = Math.min(...ys), hi = Math.max(...ys), folga = (hi - lo || Math.abs(hi) * 0.1 || 1) * 0.15;
+    const y0 = Math.max(0, lo - folga), y1 = hi + folga;
+    const pad = { e: 64, d: 16, t: 12, b: 30 }, W = larg - pad.e - pad.d, H = alt - pad.t - pad.b, PW = W - 150;     // à direita, os rótulos das linhas
+    const X = i => pad.e + 14 + (as.length === 1 ? PW / 2 : i / (as.length - 1) * PW), Y = y => pad.t + H - (y - y0) / (y1 - y0) * H;
     let s = '<svg id="pgv-avgdist" viewBox="0 0 ' + larg + ' ' + alt + '" width="100%" style="max-width:' + larg + 'px;font:11px system-ui" role="img" aria-label="Gráfico: valor de cada amostra com a média e os limites admissíveis">';
     const tk = (a, b, n) => { const st = Math.pow(10, Math.floor(Math.log10((b - a) / n || 1))), k = [1, 2, 5, 10].find(f => (b - a) / (st * f) <= n) * st; const o = []; for (let v = Math.ceil(a / k) * k; v <= b; v += k) o.push(v); return o; };
     tk(y0, y1, 5).forEach(v => { s += '<line x1="' + pad.e + '" x2="' + (pad.e + W) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#e3e7e5"/><text x="' + (pad.e - 6) + '" y="' + (Y(v) + 4) + '" text-anchor="end" fill="#555">' + this.n(v, 0) + '</text>'; });
