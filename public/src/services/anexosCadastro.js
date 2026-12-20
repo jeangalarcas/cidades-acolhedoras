@@ -2,7 +2,7 @@
  *
  * Arquivos (PDF, JPEG, PNG, WebP, DOCX, XLSX, até 10 MB) ligados a um lote ou a uma quadra, e arquivos gerais
  * do município organizados em pastas. Ficam num local privado do servidor: para abrir ou baixar, o sistema pede
- * um endereço que vale por 10 minutos. Qualquer usuário logado vê e abre; só o administrador anexa e exclui
+ * um endereço que vale por 10 minutos. Ver e abrir, e anexar e excluir, seguem o perfil do usuário no município (F018); o administrador sempre pode
  * (a exclusão pede o motivo e fica registrada).
  * Enquanto os anexos não estiverem habilitados no servidor, nada disto aparece na tela.
  */
@@ -17,7 +17,7 @@ const AnexosCadastro = {
   async _resp(r) {
     let j = null; try { j = await r.json(); } catch (_) {}
     if (r.ok) return j;
-    const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador anexa e exclui arquivos.' : (j && j.erro) || ('erro ' + r.status));
+    const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? ((j && j.erro) || 'Seu perfil neste município não permite esta ação com arquivos.') : (j && j.erro) || ('erro ' + r.status));
     e.status = r.status; throw e;
   },
   /** { habilitado, itens } — habilitado:false quando o servidor ainda não tem os anexos */
@@ -114,12 +114,12 @@ const AnexosCadastro = {
     if (!el) return;
     this._css();
     let r, adm;
-    try { [r, adm] = await Promise.all([this.listar(camada, id), this._C()._admin()]); }
+    try { [r, adm] = await Promise.all([this.listar(camada, id), this._C()._pode('arquivos_gravar')]); }
     catch (e) { el.innerHTML = '<div class="cdt-nota">Anexos: ' + this._C().esc(e.message) + '</div>'; return; }
     if (!el.isConnected) return;
     if (!r.habilitado) { el.innerHTML = ''; return; }
     el.innerHTML = '<details class="ax-bloco"' + (r.itens.length || aviso ? ' open' : '') + '><summary><b>📎 Anexos (' + r.itens.length + ')</b></summary>' +
-      (r.itens.length ? r.itens.map(a => this._linha(a, adm)).join('') : '<div class="cdt-nota">Nenhum arquivo anexado' + (adm ? '.' : '. Só o administrador anexa.') + '</div>') +
+      (r.itens.length ? r.itens.map(a => this._linha(a, adm)).join('') : '<div class="cdt-nota">Nenhum arquivo anexado' + (adm ? '.' : '. Seu perfil não inclui anexar arquivos.') + '</div>') +
       (adm ? this._form({ camada }) : '') + '<div class="ax-msg">' + this._C().esc(aviso || '') + '</div></details>';
     this._ligar(el, { camada, id }, txt => this.naFeicao(el, camada, id, txt));
   },
@@ -146,7 +146,7 @@ const AnexosCadastro = {
     d.querySelector('#ax-fechar').onclick = () => d.remove();
     const folha = d.querySelector('#ax-folha');
     let r, adm;
-    try { [r, adm] = await Promise.all([this.listar(), C._admin()]); }
+    try { [r, adm] = await Promise.all([this.listar(), C._pode('arquivos_gravar')]); }
     catch (e) { folha.innerHTML = '<div class="cdt-aviso">' + E(e.message) + '</div>'; return; }
     if (!r.habilitado) { folha.innerHTML = '<div class="cdt-aviso">Os anexos ainda não estão habilitados neste ambiente.</div>'; return; }
     const por = c => r.itens.filter(a => a.camada === c), gerais = por('projeto');
@@ -163,7 +163,7 @@ const AnexosCadastro = {
       '<details class="ax-grupo" open id="ax-gerais"><summary>📁 Arquivos gerais (' + gerais.length + ')</summary>' +
         (gerais.length ? pastas.map(p => p ? '<details open><summary>📁 ' + E(p) + ' (' + gerais.filter(a => (a.pasta || '') === p).length + ')</summary>' + lista(gerais.filter(a => (a.pasta || '') === p)) + '</details>'
                                            : lista(gerais.filter(a => !a.pasta))).join('')
-                       : '<div class="cdt-nota" style="margin-left:18px">Nenhum arquivo geral' + (adm ? '.' : '. Só o administrador inclui.') + '</div>') +
+                       : '<div class="cdt-nota" style="margin-left:18px">Nenhum arquivo geral' + (adm ? '.' : '. Seu perfil não inclui anexar arquivos.') + '</div>') +
         (adm ? '<div class="ax-lista">' + this._form({ camada: 'projeto' }) + '<datalist id="ax-pastas">' + pastas.filter(Boolean).map(p => '<option value="' + E(p) + '">').join('') + '</datalist></div>' : '') + '</details>' +
       grupoFeicoes('lotes', 'Lote') + grupoFeicoes('quadras', 'Quadra') + grupoFeicoes('logradouros', 'Trecho') +
       '<div class="ax-msg">' + E(aviso || '') + '</div>' +

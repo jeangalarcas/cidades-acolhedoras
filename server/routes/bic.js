@@ -31,6 +31,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
+const PERM = require('../permissoes');   // F018: configurar os campos do BIC conforme o perfil
 const P = require('../cadastroPessoas');
 
 const PAPEIS = ['proprietario', 'coproprietario', 'possuidor', 'usufrutuario', 'responsavel'];
@@ -95,7 +96,8 @@ async function edificacaoExiste(ibge, id) {
 /* ── técnicos responsáveis ──────────────────────────────────────────────── */
 router.get('/:ibge/permissoes/eu', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
-  try { const tecnico = await ehTecnico(req.usuario, ibge); res.json({ habilitado: true, admin: !!req.usuario.admin, tecnico, pessoais: !!req.usuario.admin || tecnico }); } catch (e) { falha(res, e); }
+  try { const tecnico = await ehTecnico(req.usuario, ibge), configurar = await PERM.pode(req, ibge, 'configuracao');
+        res.json({ habilitado: true, admin: !!req.usuario.admin, tecnico, pessoais: !!req.usuario.admin || tecnico, configurar }); } catch (e) { falha(res, e); }
 });
 router.get('/:ibge/permissoes', exigirAdmin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
@@ -149,11 +151,11 @@ router.get('/:ibge/bic/campos/:entidade', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return; const ent = entidadeDe(req, res); if (!ent) return;
   try { const c = await camposDe(ibge, ent); res.json({ habilitado: true, entidade: ent, campos: req.usuario.admin ? c : c.filter(x => x.ativo) }); } catch (e) { falha(res, e); }
 });
-router.get('/:ibge/bic/modelo/:entidade', exigirAdmin, (req, res) => {
+router.get('/:ibge/bic/modelo/:entidade', PERM.exigirPermissao('configuracao'), (req, res) => {
   const ent = entidadeDe(req, res); if (!ent) return;
   res.json({ entidade: ent, campos: ent === 'lote' ? P.conferirCampos(P.MODELO_LOTE) : ent === 'edificacao' ? P.conferirCampos(P.MODELO_EDIFICACAO) : [] });
 });
-router.put('/:ibge/bic/campos/:entidade', exigirAdmin, async (req, res) => {
+router.put('/:ibge/bic/campos/:entidade', PERM.exigirPermissao('configuracao'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return; const ent = entidadeDe(req, res); if (!ent) return;
   try {
     const lista = P.conferirCampos(req.body && req.body.campos);

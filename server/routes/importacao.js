@@ -16,7 +16,8 @@ const express = require('express');
 const crypto = require('node:crypto');
 const router = express.Router();
 const db = require('../db');
-const { exigirAdmin } = require('../auth');
+const PERM = require('../permissoes');   // F018: quem tem permissão de editar a camada
+const semPermissao = async (req, res, ibge, camada) => { if (await PERM.pode(req, ibge, 'edicao:' + camada)) return false; res.status(403).json({ erro: PERM.texto403('edicao:' + camada) }); return true; };
 const cad = require('./cadastro');
 const { CAMADAS } = cad;
 const H = cad._h;
@@ -68,9 +69,10 @@ const SQL_GEOM = (def, comDup) => `
      ORDER BY t.id LIMIT 1)` : 'NULL::bigint'} AS dup
     FROM (SELECT ${H.GEOM_ENTRADA('$1', def.extrai)} AS geom) g`;
 
-router.post('/:ibge/importacao/conferir', exigirAdmin, corpo, async (req, res) => {
+router.post('/:ibge/importacao/conferir', PERM.exigirPermissao('*edicao'), corpo, async (req, res) => {
   const ibge = H.ibgeDe(req, res); if (ibge == null) return;
   const e = entrada(req, res); if (!e) return;
+  if (await semPermissao(req, res, ibge, req.body.camada)) return;
   try {
     const itens = [];
     let epsg = null;
@@ -91,9 +93,10 @@ router.post('/:ibge/importacao/conferir', exigirAdmin, corpo, async (req, res) =
   } catch (x) { H.falhaEdicao(res, x); }
 });
 
-router.post('/:ibge/importacao/gravar', exigirAdmin, corpo, async (req, res) => {
+router.post('/:ibge/importacao/gravar', PERM.exigirPermissao('*edicao'), corpo, async (req, res) => {
   const ibge = H.ibgeDe(req, res); if (ibge == null) return;
   const e = entrada(req, res); if (!e) return;
+  if (await semPermissao(req, res, ibge, req.body.camada)) return;
   const motivo = H.motivoDe(req, res); if (motivo == null) return;
   const c = req.body, def = e.def;
   if (c.grupo != null && !UUID.test(String(c.grupo))) return res.status(400).json({ erro: 'grupo da importação inválido' });
@@ -137,11 +140,12 @@ router.post('/:ibge/importacao/gravar', exigirAdmin, corpo, async (req, res) => 
   } catch (x) { H.falhaEdicao(res, x); }
 });
 
-router.post('/:ibge/importacao/desfazer', exigirAdmin, corpo, async (req, res) => {
+router.post('/:ibge/importacao/desfazer', PERM.exigirPermissao('*edicao'), corpo, async (req, res) => {
   const ibge = H.ibgeDe(req, res); if (ibge == null) return;
   const c = req.body || {}, def = CAMADAS[c.camada];
   if (!def) return res.status(400).json({ erro: 'camada inválida' });
   if (!UUID.test(String(c.grupo || ''))) return res.status(400).json({ erro: 'informe o grupo da importação' });
+  if (await semPermissao(req, res, ibge, c.camada)) return;
   const motivo = H.motivoDe(req, res); if (motivo == null) return;
   try {
     const r = await H.transacao(async q => {

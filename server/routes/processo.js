@@ -23,6 +23,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
+const PERM = require('../permissoes');   // F025: criar equipes e incluir membros conforme o perfil no município
 const P = require('../processo');
 
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
@@ -60,12 +61,12 @@ router.get('/:ibge/equipes', exigirLogin, rota(async (req, res, ibge) => {
   const { rows } = await db.query(`SELECT ${COLS_EQ} FROM proc_equipes WHERE cod_ibge = $1 AND excluido_em IS NULL ORDER BY lower(nome)`, [ibge]);
   res.set('Cache-Control', 'no-store').json({ itens: rows.map(n) });
 }));
-router.post('/:ibge/equipes', exigirAdmin, rota(async (req, res, ibge) => {
+router.post('/:ibge/equipes', PERM.exigirPermissao('equipes'), rota(async (req, res, ibge) => {
   const o = P.conferirEquipe(req.body);
   const { rows } = await db.query(`INSERT INTO proc_equipes (cod_ibge, nome, descricao, membros, criado_por_email, atualizado_por_email) VALUES ($1, $2, $3, $4, $5, $5) RETURNING ${COLS_EQ}`, [ibge, o.nome, o.descricao, o.membros, quem(req)]);
   res.status(201).json(n(rows[0]));
 }));
-router.put('/:ibge/equipe/:id', exigirAdmin, rota(async (req, res, ibge, id) => {
+router.put('/:ibge/equipe/:id', PERM.exigirPermissao('equipes'), rota(async (req, res, ibge, id) => {
   const o = P.conferirEquipe(req.body);
   const { rows } = await db.query(`UPDATE proc_equipes SET nome = $3, descricao = $4, membros = $5, atualizado_por_email = $6, atualizado_em = now() WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING ${COLS_EQ}`,
     [ibge, id, o.nome, o.descricao, o.membros, quem(req)]);
@@ -77,7 +78,7 @@ async function usoDaEquipe(ibge, id) {
   const g = await db.query(`SELECT nome FROM proc_formularios WHERE cod_ibge = $1 AND excluido_em IS NULL AND (permissoes->'ver' ? $2 OR permissoes->'preencher' ? $2) ORDER BY nome LIMIT 5`, [ibge, 'equipe:' + id]);
   return f.rows.map(x => 'fluxo ' + x.nome).concat(g.rows.map(x => 'formulário ' + x.nome));
 }
-router.delete('/:ibge/equipe/:id', exigirAdmin, rota(async (req, res, ibge, id) => {
+router.delete('/:ibge/equipe/:id', PERM.exigirPermissao('equipes'), rota(async (req, res, ibge, id) => {
   const uso = await usoDaEquipe(ibge, id); if (uso.length) throw erroHttp(409, 'a equipe é usada em: ' + uso.join(', '));
   const { rows } = await db.query(`UPDATE proc_equipes SET excluido_em = now(), excluido_por_email = $3 WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING id`, [ibge, id, quem(req)]);
   if (!rows[0]) throw erroHttp(404, 'equipe não encontrada'); res.json({ ok: true });

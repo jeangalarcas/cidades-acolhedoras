@@ -53,6 +53,7 @@ async function usuarioDoToken(token) {
 
   const u = await r.json().catch(() => null);
   if (!u || !u.id) return null;
+  if (u.banned_until && Date.parse(u.banned_until) > agora) return null;   // usuário inativado pelo administrador (F022): token ainda válido não serve mais
   const usuario = {
     id: u.id,
     email: u.email || '',
@@ -86,4 +87,7 @@ function exigirAdmin(req, res, next) {
   });
 }
 
-module.exports = { exigirLogin, exigirAdmin, usuarioDaRequisicao, usuarioDoToken, tokenDe, _cache };
+/** esquece as validações em cache de um usuário (inativado, perfil mudado): a próxima requisição dele confere de novo */
+function limparCacheDoUsuario(id) { for (const [t, c] of _cache) if (c.usuario && c.usuario.id === id) _cache.delete(t); }
+
+module.exports = { exigirLogin, exigirAdmin, usuarioDaRequisicao, usuarioDoToken, tokenDe, limparCacheDoUsuario, _cache };

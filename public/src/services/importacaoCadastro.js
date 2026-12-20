@@ -54,7 +54,7 @@ window.ImportacaoCadastro = {
   async abrir() {
     const C = this._C(); if (!C || !C._ibge) return;
     if (!C._logado()) return C._status('Entre com seu usuário para usar o cadastro.', true);
-    if (!(await C._admin())) return C._status('Só o perfil administrador importa arquivos para o cadastro.', true);
+    if (!(await C._podeAlgumaEdicao())) return C._status('Seu perfil neste município não permite importar para o cadastro.', true);
     this._css(); this._s = null;
     let d = document.getElementById('imc-modal'); if (d) d.remove();
     d = document.createElement('div'); d.id = 'imc-modal'; d.className = 'cdt-modal'; document.body.appendChild(d);

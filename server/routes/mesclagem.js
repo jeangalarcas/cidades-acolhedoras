@@ -17,7 +17,8 @@ const express = require('express');
 const crypto = require('node:crypto');
 const router = express.Router();
 const db = require('../db');
-const { exigirAdmin } = require('../auth');
+const PERM = require('../permissoes');   // F018: quem tem permissão de editar a camada
+const semPermissao = async (req, res, ibge, camada) => { if (await PERM.pode(req, ibge, 'edicao:' + camada)) return false; res.status(403).json({ erro: PERM.texto403('edicao:' + camada) }); return true; };
 const cad = require('./cadastro');
 const { CAMADAS } = cad;
 const H = cad._h;
@@ -59,7 +60,7 @@ async function registros(q, ibge, p) {
   return r.rows.map(x => ({ id: Number(x.id), est: x.est, h: x.h }));
 }
 
-router.get('/:ibge/mesclagem/campos/:camada', exigirAdmin, async (req, res) => {
+router.get('/:ibge/mesclagem/campos/:camada', PERM.exigirPermissao(req => 'edicao:' + req.params.camada), async (req, res) => {
   const ibge = H.ibgeDe(req, res); if (ibge == null) return;
   const def = CAMADAS[req.params.camada]; if (!def) return res.status(400).json({ erro: 'camada inválida' });
   try {
@@ -72,9 +73,10 @@ router.get('/:ibge/mesclagem/campos/:camada', exigirAdmin, async (req, res) => {
   } catch (e) { H.falhaEdicao(res, e); }
 });
 
-router.post('/:ibge/mesclagem/conferir', exigirAdmin, corpo, async (req, res) => {
+router.post('/:ibge/mesclagem/conferir', PERM.exigirPermissao('*edicao'), corpo, async (req, res) => {
   const ibge = H.ibgeDe(req, res); if (ibge == null) return;
   const p = pedido(req, res, MAX_CONFERIR); if (!p) return;
+  if (await semPermissao(req, res, ibge, req.body.camada)) return;
   try {
     const regs = await registros((s, v) => db.query(s, v), ibge, p);
     const pl = ML.planejar({ def: p.def, linhas: p.linhas, registros: regs, chave: p.chave, mascara: p.mascara, modo: p.modo });
@@ -91,9 +93,10 @@ router.post('/:ibge/mesclagem/conferir', exigirAdmin, corpo, async (req, res) =>
   } catch (e) { H.falhaEdicao(res, e); }
 });
 
-router.post('/:ibge/mesclagem/gravar', exigirAdmin, corpo, async (req, res) => {
+router.post('/:ibge/mesclagem/gravar', PERM.exigirPermissao('*edicao'), corpo, async (req, res) => {
   const ibge = H.ibgeDe(req, res); if (ibge == null) return;
   const p = pedido(req, res, MAX_GRAVAR); if (!p) return;
+  if (await semPermissao(req, res, ibge, req.body.camada)) return;
   const motivo = H.motivoDe(req, res); if (motivo == null) return;
   const c = req.body || {};
   if (c.grupo != null && !UUID.test(String(c.grupo))) return res.status(400).json({ erro: 'grupo inválido' });
@@ -139,11 +142,12 @@ router.post('/:ibge/mesclagem/gravar', exigirAdmin, corpo, async (req, res) => {
   } catch (x) { H.falhaEdicao(res, x); }
 });
 
-router.post('/:ibge/mesclagem/desfazer', exigirAdmin, corpo, async (req, res) => {
+router.post('/:ibge/mesclagem/desfazer', PERM.exigirPermissao('*edicao'), corpo, async (req, res) => {
   const ibge = H.ibgeDe(req, res); if (ibge == null) return;
   const c = req.body || {}, def = CAMADAS[c.camada];
   if (!def) return res.status(400).json({ erro: 'camada inválida' });
   if (!UUID.test(String(c.grupo || ''))) return res.status(400).json({ erro: 'informe o grupo da mesclagem' });
+  if (await semPermissao(req, res, ibge, c.camada)) return;
   const motivo = H.motivoDe(req, res); if (motivo == null) return;
   try {
     const r = await H.transacao(async q => {

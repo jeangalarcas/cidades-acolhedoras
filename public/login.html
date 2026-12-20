@@ -412,20 +412,20 @@
     }
   }
 
-  // ── Link de recuperação: #access_token=…&type=recovery ──────────────────
-  let modoNovaSenha = false, tokenRecuperacao = null;
+  // ── Link de recuperação (#access_token=…&type=recovery) ou de convite (type=invite, F023): a pessoa cria a própria senha ──
+  let modoNovaSenha = false, tokenRecuperacao = null, viaConvite = false;
   window.addEventListener('hashchange', function() { abrirRecuperacao(); });
   function abrirRecuperacao() {
     const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     if (h.get('error_code') || h.get('error')) {
       history.replaceState(null, '', window.location.pathname);
       mensagem('erro', h.get('error_code') === 'otp_expired'
-        ? 'O link de recuperação expirou ou já foi usado. Peça um novo em "Esqueci minha senha".'
+        ? 'O link expirou ou já foi usado. Peça um novo em "Esqueci minha senha" (ou, se era um convite, peça ao administrador que convide de novo).'
         : 'Link inválido: ' + (h.get('error_description') || h.get('error')).replace(/\+/g, ' '));
       return false;
     }
-    if (h.get('type') !== 'recovery' || !h.get('access_token')) return false;
-    tokenRecuperacao = h.get('access_token');
+    if (!['recovery', 'invite'].includes(h.get('type')) || !h.get('access_token')) return false;
+    tokenRecuperacao = h.get('access_token'); viaConvite = h.get('type') === 'invite';
     history.replaceState(null, '', window.location.pathname);   // tira o token da barra de endereço
     modoNovaSenha = true;
     document.getElementById('bloco-login').style.display = 'none';
@@ -434,7 +434,9 @@
     const lbl = document.querySelector('label[for="email"]'); if (lbl) lbl.style.display = 'none';
     const btn = document.getElementById('btn-login');
     btn.innerHTML = 'Salvar nova senha'; btn.onclick = salvarNovaSenha;
-    const h2 = document.querySelector('h2'); if (h2) h2.textContent = 'Criar nova senha';
+    const h2 = document.querySelector('h2'); if (h2) h2.textContent = viaConvite ? 'Criar sua senha' : 'Criar nova senha';
+    if (viaConvite) { const l1 = document.querySelector('label[for="nova1"]'); if (l1) l1.textContent = 'Sua senha';
+      mensagem('aviso', 'Bem-vindo ao SGA. Crie a sua senha para concluir o convite.'); }
     return true;
   }
 
@@ -460,9 +462,9 @@
       const h2 = document.querySelector('h2'); if (h2) h2.textContent = 'Acesso ao Sistema';
       btn.onclick = fazerLogin;
       if (d.email) document.getElementById('email').value = d.email;
-      mensagem('aviso', 'Senha alterada. Entre agora com a nova senha.');
+      mensagem('aviso', viaConvite ? 'Senha criada. Entre agora com o seu e-mail e a senha.' : 'Senha alterada. Entre agora com a nova senha.');
     } catch (e) {
-      mensagem('erro', 'Não foi possível salvar a nova senha (' + e.message + '). Se o link expirou, peça outro em "Esqueci minha senha".');
+      mensagem('erro', 'Não foi possível salvar a senha (' + e.message + '). Se o link expirou, peça outro em "Esqueci minha senha".');
     } finally {
       btn.disabled = false;
       if (modoNovaSenha) btn.innerHTML = 'Salvar nova senha'; else btn.innerHTML = 'Entrar no Sistema';

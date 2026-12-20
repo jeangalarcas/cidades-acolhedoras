@@ -522,7 +522,7 @@ const EditorMapa = {
     // a seleção é uma feição trazida do cadastro (ficha da entidade → Levar ao editor) e a camada escolhida é a dela: a gravação atualiza a geometria
     const reGrava = !!(um && p1.cad_feicao && p1.cad_camada === cam);
     const op = (v, t) => '<option value="' + v + '"' + (cam === v ? ' selected' : '') + '>' + t + '</option>';
-    return '<h4>Gravar no cadastro (administrador)</h4><div class="edm-caixa">' +
+    return '<h4>Gravar no cadastro (conforme o seu perfil)</h4><div class="edm-caixa">' +
       '<div class="edm-linha"><label>Camada <select id="edg-cam" onchange="EditorMapa._desenhar()">' + op('lotes', 'Lotes') + op('quadras', 'Quadras') + op('logradouros', 'Eixos de logradouro') + (temEdif ? op('edificacoes', 'Edificações') : '') + (temZon ? op('zonas', 'Zoneamento') : '') + (DV ? Object.keys(DV).map(k => op(k, DV[k].rotulo)).join('') : '') + (SEC ? op('secoes', 'Seções (faces de quadra)') : '') + '</select></label></div>' +
       (div && !reGrava ? '<div class="edm-linha"><label>Nome <input type="text" id="edg-dn" style="width:150px" maxlength="120" value="' + V('edg-dn', '') + '"></label>' +
         '<label>Código <input type="text" id="edg-dc" style="width:70px" maxlength="40" value="' + V('edg-dc', '') + '"></label></div>' +

@@ -172,6 +172,7 @@ const BicCadastro = {
       [campos, tecnicos, acessos] = await Promise.all([this._req('GET', '/bic/campos/' + ent), eu.admin ? this._req('GET', '/permissoes') : null, eu.admin ? this._req('GET', '/acessos-pessoais') : null]);
     } catch (e) { folha.innerHTML = '<div class="cdt-aviso">' + E(e.status === 503 ? 'O BIC e os proprietários ainda não estão habilitados neste ambiente.' : e.message) + '</div>'; return; }
     const quando = t => E(new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
+    const cfg = !!(eu.admin || eu.configurar);    // F018: o perfil com "configuração" também ajusta os campos do BIC e o que é público
     const linhaCampo = c => '<tr data-chave="' + E(c.chave || '') + '"' + (c.ativo === false ? ' class="inativo"' : '') + '>' +
       '<td style="white-space:nowrap"><button class="cdt-b" data-mv="-1" title="Sobe">↑</button><button class="cdt-b" data-mv="1" title="Desce">↓</button></td>' +
       '<td><input type="text" class="bcc-rot" maxlength="80" value="' + E(c.rotulo || '') + '" placeholder="Nome do campo"></td><td><input type="text" class="bcc-grupo" maxlength="60" value="' + E(c.grupo || 'Geral') + '"></td>' +
@@ -183,7 +184,7 @@ const BicCadastro = {
       '<div class="cdt-nota" style="margin-top:0">Seu acesso neste município: ' + (eu.admin ? '<b>administrador</b>' : 'usuário') + (eu.tecnico ? ' e <b>técnico responsável</b>' : '') + (eu.pessoais ? ' — vê e altera dados pessoais' : ' — sem acesso a dados pessoais') + '.</div>' +
       '<div class="bc-msg" id="bc-gmsg">' + E(aviso || '') + '</div>' +
       '<h3 class="bc-sec">Campos do BIC ' + (ent === 'lote' ? 'do lote' : 'da edificação') + ' <select id="bc-ent" style="font-size:12px;margin-left:8px" title="Cada entidade tem os seus campos"><option value="lote"' + (ent === 'lote' ? ' selected' : '') + '>Lote</option><option value="edificacao"' + (ent === 'edificacao' ? ' selected' : '') + '>Edificação</option></select></h3>' +
-      (eu.admin
+      (cfg
         ? '<div class="cdt-nota">Marque “Sensível” no campo que guarda dado pessoal: só o administrador e os técnicos responsáveis o veem e alteram. Campo desmarcado em “Ativo” some da ficha, mas o que já foi preenchido fica guardado.</div>' +
           '<div style="overflow:auto"><table class="bc-tab" id="bc-campos"><thead><tr><th></th><th>Campo</th><th>Grupo</th><th>Tipo</th><th>Opções da lista</th><th>Obrigatório</th><th>Sensível 🔒</th><th>Ativo</th></tr></thead><tbody>' +
           campos.campos.map(linhaCampo).join('') + '</tbody></table></div>' +
@@ -201,12 +202,14 @@ const BicCadastro = {
           '<h3 class="bc-sec">Registro de consultas e alterações de dados pessoais</h3><div class="cdt-nota">Últimos ' + acessos.itens.length + ' registros. O registro guarda quem, quando e o quê, nunca o dado pessoal.</div>' +
           (acessos.itens.length ? '<div style="max-height:260px;overflow:auto"><table class="bc-tab" id="bc-acessos"><thead><tr><th>Quando</th><th>Quem</th><th>O que fez</th><th>Em</th></tr></thead><tbody>' +
             acessos.itens.map(a => '<tr><td style="white-space:nowrap">' + quando(a.feito_em) + '</td><td>' + E(a.usuario_email || '') + '</td><td>' + E(a.acao) + '</td><td>' + E(a.alvo || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota">Nenhum registro ainda.</div>') +
-          '<h3 class="bc-sec">Informações abertas ao público</h3><div id="bc-pub"><div class="cdt-nota">Carregando…</div></div>'
-        : '');
+          '<h3 class="bc-sec">Perfis e permissões deste município</h3><div id="bc-perfis"><div class="cdt-nota">Carregando…</div></div>'
+        : '') +
+      (cfg ? '<h3 class="bc-sec">Informações abertas ao público</h3><div id="bc-pub"><div class="cdt-nota">Carregando…</div></div>' : '');
     const selEnt = folha.querySelector('#bc-ent'); if (selEnt) selEnt.onchange = () => this.abrirGestao(null, selEnt.value);
     const gmsg = (t, erro) => { const m = folha.querySelector('#bc-gmsg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); if (erro) m.scrollIntoView({ block: 'nearest' }); };
-    if (!eu.admin) return;
+    if (!cfg) return;
     this._publico(folha.querySelector('#bc-pub'));
+    if (eu.admin && window.PerfisCadastro) PerfisCadastro.montar(folha.querySelector('#bc-perfis'));
     const corpo = folha.querySelector('#bc-campos tbody');
     corpo.onclick = ev => { const b = ev.target.closest('[data-mv]'); if (!b) return; const tr = b.closest('tr');
       if (b.dataset.mv === '-1' && tr.previousElementSibling) corpo.insertBefore(tr, tr.previousElementSibling); else if (b.dataset.mv === '1' && tr.nextElementSibling) corpo.insertBefore(tr.nextElementSibling, tr); };
@@ -222,6 +225,7 @@ const BicCadastro = {
       const bt = folha.querySelector('#bc-salvar'); bt.disabled = true;
       try { const r = await this._req('PUT', '/bic/campos/' + ent, { campos: lista }); await this.abrirGestao('Campos do BIC gravados: ' + r.campos.filter(c => c.ativo).length + ' ativos.'); } catch (e) { bt.disabled = false; gmsg(e.message, true); }
     };
+    if (!eu.admin) return;
     folha.querySelector('#bc-tindicar').onclick = async () => { const bt = folha.querySelector('#bc-tindicar'); bt.disabled = true;
       try { await this._req('POST', '/permissoes', { email: folha.querySelector('#bc-temail').value.trim(), observacao: folha.querySelector('#bc-tobs').value.trim() }); await this.abrirGestao('Técnico indicado: ele já pode ver e alterar dados pessoais deste município.'); }
       catch (e) { bt.disabled = false; gmsg(e.message, true); } };
