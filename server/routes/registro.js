@@ -36,7 +36,9 @@ router.get('/alertas', async (req, res) => {
     const limite = Math.min(parseInt(req.query.limite || '50', 10), 200);
     const ibge = req.query.ibge ? parseInt(req.query.ibge, 10) : null;
     const { rows } = await db.query(
-      `SELECT a.*, c.denominacao AS cobrade_nome
+      // colunas públicas listadas uma a uma (F028): coluna administrativa que vier a ser criada não sai na consulta pública
+      `SELECT a.id, a.criado_em, a.cod_ibge, a.municipio_nome, a.cobrade, a.nivel, a.titulo, a.descricao, a.gatilho, a.fonte_dados, a.encerrado_em,
+              c.denominacao AS cobrade_nome
          FROM alertas_emitidos a LEFT JOIN cobrade c ON c.codigo = a.cobrade
         WHERE ($1::int IS NULL OR a.cod_ibge = $1)
         ORDER BY a.criado_em DESC LIMIT $2`, [ibge, limite]);
@@ -64,7 +66,7 @@ router.get('/ocorrencias', async (req, res) => {
     const limite = Math.min(parseInt(req.query.limite || '50', 10), 200);
     const ibge = req.query.ibge ? parseInt(req.query.ibge, 10) : null;
     const { rows } = await db.query(
-      `SELECT o.*, c.denominacao AS cobrade_nome
+      `SELECT o.id, o.criado_em, o.cod_ibge, o.municipio_nome, o.cobrade, o.descricao, o.dados, c.denominacao AS cobrade_nome
          FROM ocorrencias o LEFT JOIN cobrade c ON c.codigo = o.cobrade
         WHERE ($1::int IS NULL OR o.cod_ibge = $1)
         ORDER BY o.criado_em DESC LIMIT $2`, [ibge, limite]);

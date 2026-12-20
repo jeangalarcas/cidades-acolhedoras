@@ -5,6 +5,8 @@ const cors    = require('cors');
 const app = express();
 app.disable('x-powered-by');
 app.use(cors());
+const auditoria = require('./auditoria');
+app.use(auditoria.middleware);   // F026: registro de cada requisição (data e hora, IP, método, recurso, duração, status, usuário); nunca o corpo
 // A importação do cadastro e a numeração predial recebem corpo grande: lá o corpo só é lido depois de conferir o login ou o perfil
 const jsonPadrao = express.json();
 app.use((req, res, next) =>
@@ -25,6 +27,7 @@ app.use('/api/bacias', require('./routes/bacias'));
 app.use('/api/cidadao', require('./routes/cidadao'));
 app.use('/api/cameras', require('./routes/cameras'));
 app.use('/api/acessos', require('./routes/acessos'));
+app.use('/api/auditoria', require('./routes/auditoria'));    // auditoria de requisições: consulta, exportação e prazo de guarda (perfil admin)
 app.use('/api/push', require('./routes/push'));
 app.use('/api/cadastro', require('./routes/anexos'));     // anexos antes: o envio de arquivo é multipart, não JSON
 app.use('/api/cadastro', require('./routes/bic'));        // BIC, pessoas e técnicos responsáveis (dados pessoais só para técnico indicado)
@@ -55,6 +58,7 @@ app.get('/health', (req, res) =>
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
   console.log(`SGA API rodando na porta ${PORT}`);
+  auditoria.iniciarLimpeza();   // a cada hora, apaga as requisições que passaram do prazo de guarda ou do limite de registros
   purgarCacheRelatos();   // C03: tira da CDN as fotos de relatos guardadas quando o bucket era público
   // processo digital: a cada minuto, a solicitação com o prazo do temporizador vencido vai sozinha para a fase de destino
   setInterval(() => require('./routes/solicitacoes').vencidosTodos(), 60 * 1000).unref();
