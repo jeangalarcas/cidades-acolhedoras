@@ -119,4 +119,40 @@ function calcular({ area_total_ha, partes, config }) {
   return o;
 }
 
-module.exports = { numero, conferirFaixas, faixaDe, conferirConfig, conferirCategoria, calcular, MAX_FAIXAS };
+/**
+ * Resumo do cálculo em massa. itens: [{ imovel: { id, codigo, ... }, calculo: saída de calcular }].
+ * Por uso do solo (categoria): área dentro dos imóveis, área tributável, VTN e o ITR rateado. O rateio divide o ITR de cada
+ * imóvel entre as categorias dele na proporção do VTN de cada uma (o imposto é proporcional ao VTN); se o VTN do imóvel
+ * for zero (só categorias de VTN zero, com valor mínimo), na proporção da área. ITR de imóvel sem uso do solo fica na linha
+ * "sem uso do solo desenhado". Totais: imóveis, calculados, sem cálculo, áreas, VTN, VTNt e ITR.
+ */
+function massa(itens) {
+  const cats = new Map(), SEM = 'sem';
+  const t = { imoveis: 0, calculados: 0, sem_calculo: 0, com_aviso: 0, minimo_aplicado: 0, area_total_ha: 0, area_tributavel_ha: 0, area_aproveitavel_ha: 0, area_utilizada_ha: 0, vtn: 0, vtnt: 0, itr: 0 };
+  const linha = c => {
+    const k = c ? c.id : SEM;
+    if (!cats.has(k)) cats.set(k, c ? { id: c.id, nome: c.nome, cor: c.cor || null, vtn_ha: c.vtn_ha, tributavel: !!c.tributavel, aproveitavel: !!c.aproveitavel, utilizada: !!c.utilizada, imoveis: 0, area_ha: 0, area_tributavel_ha: 0, vtn: 0, itr_rateado: 0 }
+                                     : { id: null, nome: 'sem uso do solo desenhado', cor: null, vtn_ha: null, tributavel: null, aproveitavel: null, utilizada: null, imoveis: 0, area_ha: 0, area_tributavel_ha: 0, vtn: 0, itr_rateado: 0 });
+    return cats.get(k);
+  };
+  (itens || []).forEach(({ calculo: c }) => {
+    t.imoveis++;
+    if (c.avisos && c.avisos.length) t.com_aviso++;
+    if (c.itr == null) t.sem_calculo++; else { t.calculados++; t.itr += c.itr; if (c.minimo_aplicado) t.minimo_aplicado++; }
+    t.area_total_ha += c.area_total_ha; t.area_tributavel_ha += c.area_tributavel_ha; t.area_aproveitavel_ha += c.area_aproveitavel_ha; t.area_utilizada_ha += c.area_utilizada_ha;
+    t.vtn += c.vtn; t.vtnt += c.vtnt;
+    const por = c.por_categoria || [], somaVtn = por.reduce((s, x) => s + x.vtn, 0), somaArea = por.reduce((s, x) => s + x.area_ha, 0);
+    por.forEach(x => {
+      const l = linha(x); l.imoveis++; l.area_ha += x.area_ha; if (x.tributavel) l.area_tributavel_ha += x.area_ha; l.vtn += x.vtn;
+      if (c.itr != null) l.itr_rateado += somaVtn > 0 ? c.itr * x.vtn / somaVtn : somaArea > 0 ? c.itr * x.area_ha / somaArea : 0;
+    });
+    if (c.area_sem_uso_ha > 0 || !por.length) { const l = linha(null); l.imoveis++; l.area_ha += c.area_sem_uso_ha; if (c.itr != null && !por.length) l.itr_rateado += c.itr; }
+  });
+  const uso = [...cats.values()].map(l => Object.assign(l, { area_ha: r4(l.area_ha), area_tributavel_ha: r4(l.area_tributavel_ha), vtn: r2(l.vtn), itr_rateado: r2(l.itr_rateado) }))
+    .sort((a, b) => (a.id == null) - (b.id == null) || b.area_ha - a.area_ha);
+  ['area_total_ha', 'area_tributavel_ha', 'area_aproveitavel_ha', 'area_utilizada_ha'].forEach(k => { t[k] = r4(t[k]); });
+  ['vtn', 'vtnt', 'itr'].forEach(k => { t[k] = r2(t[k]); });
+  return { uso_do_solo: uso, totais: t };
+}
+
+module.exports = { numero, conferirFaixas, faixaDe, conferirConfig, conferirCategoria, calcular, massa, MAX_FAIXAS };

@@ -9,6 +9,7 @@ app.use(cors());
 const jsonPadrao = express.json();
 app.use((req, res, next) =>
   ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer)|mesclagem\/(conferir|gravar|desfazer))\/?$/.test(req.path)) ||
+   (req.method === 'POST' && /^\/api\/rural\/\d+\/imoveis\/importar\/?$/.test(req.path)) ||
    (req.method === 'PUT' && /^\/api\/cadastro\/\d+\/zoneamento\/atividades\/?$/.test(req.path))) ? next() : jsonPadrao(req, res, next));
 
 app.use('/api/municipio',  require('./routes/municipio'));
