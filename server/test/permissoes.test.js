@@ -53,7 +53,7 @@ test('usuário do Supabase Auth na saída da gestão de usuários', () => {
   const fut = new Date(Date.now() + 3600e3).toISOString(), pas = new Date(Date.now() - 3600e3).toISOString();
   const base = { id: 'u1', email: 'a@b.c', created_at: 'c', last_sign_in_at: 'l', invited_at: 'i', email_confirmed_at: 'e', app_metadata: { role: 'admin' }, user_metadata: { nome: 'Ana' } };
   assert.deepStrictEqual(U._t.usuarioSaida(Object.assign({}, base, { banned_until: fut })),
-    { id: 'u1', email: 'a@b.c', nome: 'Ana', criado_em: 'c', ultimo_acesso: 'l', convidado_em: 'i', confirmado: true, inativo: true, admin: true });
+    { id: 'u1', email: 'a@b.c', nome: 'Ana', criado_em: 'c', ultimo_acesso: 'l', convidado_em: 'i', confirmado: true, inativo: true, admin: true, autocadastro: null });
   const s = U._t.usuarioSaida(Object.assign({}, base, { banned_until: pas, app_metadata: { role: 'usuario' }, user_metadata: { name: 'Bia' }, email_confirmed_at: null }));
   assert.strictEqual(s.inativo, false); assert.strictEqual(s.admin, false); assert.strictEqual(s.nome, 'Bia'); assert.strictEqual(s.confirmado, false);
   assert.strictEqual(U._t.usuarioSaida({ id: 'x' }).nome, null);

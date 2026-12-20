@@ -31,6 +31,7 @@ const ibgeDe = req => { const s = String(req.params.ibge || ''); if (!/^\d{7}$/.
 async function acessoDe(usuario, ibge) {
   if (!usuario) return { admin: false, perfil: null, recursos: [] };
   if (usuario.admin) return { admin: true, perfil: null, recursos: TODOS.slice() };
+  if (usuario.autocadastro && usuario.municipio !== ibge) return { admin: false, perfil: null, recursos: [] };   // autocadastro: só no município do cadastro
   let r = null;
   try {
     r = (await db.query(`SELECT p.id, p.nome, p.permissoes, u.id AS ligacao, u.usuario_id FROM seg_usuario_perfis u JOIN seg_perfis p ON p.id = u.perfil_id
@@ -39,7 +40,7 @@ async function acessoDe(usuario, ibge) {
       await db.query(`UPDATE seg_usuario_perfis SET usuario_id = $2 WHERE id = $1 AND usuario_id IS NULL`, [r.ligacao, String(usuario.id)]);
     else if (r && String(r.usuario_id) !== String(usuario.id)) r = null;   // outro usuário com o mesmo e-mail (conta recriada): sem o perfil
   } catch (e) { if (e.code !== '42P01') throw e; }
-  if (!r) return { admin: false, perfil: null, recursos: SEM_PERFIL.slice() };
+  if (!r) return { admin: false, perfil: null, recursos: usuario.autocadastro ? [] : SEM_PERFIL.slice() };   // autocadastro sem perfil: nada
   const p = r.permissoes && typeof r.permissoes === 'object' ? r.permissoes : {};
   return { admin: false, perfil: { id: Number(r.id), nome: r.nome }, recursos: TODOS.filter(k => p[k] === true) };
 }
