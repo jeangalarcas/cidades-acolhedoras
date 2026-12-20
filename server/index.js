@@ -39,6 +39,7 @@ app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (
 app.use('/api/pgv',          require('./routes/pgv'));         // planta genérica de valores: amostras, polos, cálculo e modelos salvos
 app.use('/api/pgv',          require('./routes/pgvParametros')); // etapa 2: CUB, depreciação, homogeneização, configuração e simulação de IPTU
 app.use('/api/pgv',          require('./routes/pgvAvaliacao'));  // etapa 4: avaliação de imóvel pelas amostras num perímetro de interesse
+app.use('/api/rural',        require('./routes/rural'));         // cadastro rural e ITR
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 

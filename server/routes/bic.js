@@ -329,3 +329,9 @@ router.delete('/:ibge/pessoas/:pid', exigirTecnico, async (req, res) => {
 module.exports = router;
 module.exports.ehTecnico = ehTecnico;
 module.exports.vePessoais = vePessoais;
+// usados pelo cadastro rural (routes/rural.js): proprietários dos imóveis rurais com as mesmas pessoas e as mesmas regras
+module.exports.exigirTecnico = exigirTecnico;
+module.exports.anotar = anotar;
+module.exports.PAPEIS = PAPEIS;
+module.exports.COLS_PESSOA = COLS_PESSOA;
+module.exports.comDoc = comDoc;
