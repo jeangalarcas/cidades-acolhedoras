@@ -5,6 +5,7 @@
  *   GET    /:ibge/cub?referencia=AAAA-MM   · POST /:ibge/cub · PUT/DELETE /:ibge/cub/:id            CUB (R$/m²) e coeficiente
  *   GET    /:ibge/depreciacao             · POST /:ibge/depreciacao · PUT/DELETE /:ibge/depreciacao/:id   coeficientes
  *   GET    /:ibge/homogeneizacoes         · POST /:ibge/homogeneizacoes · PUT/DELETE /:ibge/homogeneizacao/:id   fórmulas
+ *          (etapa 4: cada fórmula pode valer para tipos de imóvel — "tipos": [..] —, usada quando o cálculo pede "por tipo")
  *   POST   /:ibge/formula/conferir        confere a fórmula (sintaxe e nomes usados), sem gravar
  *   GET    /:ibge/config · PUT /:ibge/config   de onde vêm o IPTU atual, o uso e os dados das edificações; mês do CUB
  *   POST   /:ibge/iptu/simular            simulação de IPTU (usuário logado); NÃO grava nada nem lança imposto
@@ -150,37 +151,77 @@ router.put('/:ibge/depreciacao/:id', exigirAdmin, async (req, res) => {
 const COLS_HOM = `id, nome, formula, fatores, paradigma, observacao, criado_por_email, criado_em, atualizado_por_email, atualizado_em`;
 const homSaida = r => ({ id: Number(r.id), nome: r.nome, formula: r.formula, fatores: r.fatores || {}, paradigma: r.paradigma || {}, observacao: r.observacao,
   criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em });
+/** tipos de imóvel em que a fórmula vale (etapa 4): lista de textos, sem repetição pelo nome sem acento */
+function tiposDe(v) {
+  if (v == null || v === '') return [];
+  const l = Array.isArray(v) ? v : String(v).split(/[;\n]/);
+  if (l.length > 30) throw erroHttp(400, 'no máximo 30 tipos de imóvel por homogeneização');
+  const out = [], vistos = new Set();
+  l.map(x => String(x == null ? '' : x).trim().slice(0, 60)).filter(Boolean).forEach(t => { const k = F.nomeDe(t); if (k && !vistos.has(k)) { vistos.add(k); out.push(t); } });
+  return out;
+}
+/** tipos ligados a cada homogeneização ativa: Map(id → [tipo]); vazio sem a tabela da etapa 4 */
+async function tiposPorHom(ibge, q = (sql, p) => db.query(sql, p)) {
+  const m = new Map(); if (!(await cad._temTabela('pgv_hom_tipos'))) return m;
+  const { rows } = await q(`SELECT t.tipo, t.homogeneizacao_id FROM pgv_hom_tipos t JOIN pgv_homogeneizacoes h ON h.id = t.homogeneizacao_id AND h.excluido_em IS NULL WHERE t.cod_ibge = $1 ORDER BY t.tipo`, [ibge]);
+  rows.forEach(r => { const id = Number(r.homogeneizacao_id); if (!m.has(id)) m.set(id, []); m.get(id).push(r.tipo); });
+  return m;
+}
+/** troca os tipos ligados à homogeneização id; 409 se um tipo já usa outra fórmula ativa */
+async function gravarTipos(q, ibge, id, tipos, email) {
+  const chaves = tipos.map(t => F.nomeDe(t));
+  // ligações de fórmulas excluídas não prendem o tipo
+  await q(`DELETE FROM pgv_hom_tipos t WHERE t.cod_ibge = $1 AND (t.homogeneizacao_id = $2 OR (t.chave = ANY($3::text[]) AND EXISTS (SELECT 1 FROM pgv_homogeneizacoes h WHERE h.id = t.homogeneizacao_id AND h.excluido_em IS NOT NULL)))`, [ibge, id, chaves]);
+  if (!tipos.length) return;
+  const c = await q(`SELECT t.tipo, h.nome FROM pgv_hom_tipos t JOIN pgv_homogeneizacoes h ON h.id = t.homogeneizacao_id WHERE t.cod_ibge = $1 AND t.chave = ANY($2::text[]) ORDER BY t.tipo LIMIT 1`, [ibge, chaves]);
+  if (c.rows[0]) throw erroHttp(409, 'o tipo "' + c.rows[0].tipo + '" já usa a homogeneização "' + c.rows[0].nome + '"');
+  await q(`INSERT INTO pgv_hom_tipos (cod_ibge, tipo, chave, homogeneizacao_id, criado_por_email) SELECT $1, t, c, $2, $5 FROM unnest($3::text[], $4::text[]) AS x(t, c)`, [ibge, id, tipos, chaves, email]);
+}
 function homDe(c) {
   const nome = texto(c.nome, 120); if (!nome) throw erroHttp(400, 'informe o nome da homogeneização');
   const formula = String(c.formula == null ? '' : c.formula).trim();
   const h = H.preparar({ formula, fatores: c.fatores, paradigma: c.paradigma });        // FormulaErro ou erro 400
-  return { nome, formula, fatores: h.fatores, paradigma: h.paradigma, observacao: texto(c.observacao, 500), nomes: h.nomes };
+  return { nome, formula, fatores: h.fatores, paradigma: h.paradigma, observacao: texto(c.observacao, 500), nomes: h.nomes, tipos: c.tipos === undefined ? undefined : tiposDe(c.tipos) };
 }
+/** a etapa 4 precisa da tabela pgv_hom_tipos para gravar tipos */
+async function exigeTipos(o) { if (o.tipos && o.tipos.length && !(await cad._temTabela('pgv_hom_tipos'))) throw erroHttp(503, 'os tipos de imóvel da homogeneização ainda não foram habilitados neste ambiente'); }
 router.get('/:ibge/homogeneizacoes', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
-  try { const { rows } = await db.query(`SELECT ${COLS_HOM} FROM pgv_homogeneizacoes WHERE cod_ibge = $1 AND excluido_em IS NULL ORDER BY nome, id LIMIT 200`, [ibge]); res.set('Cache-Control', 'no-store').json({ itens: rows.map(homSaida) }); }
-  catch (e) { falha(res, e); }
+  try {
+    const { rows } = await db.query(`SELECT ${COLS_HOM} FROM pgv_homogeneizacoes WHERE cod_ibge = $1 AND excluido_em IS NULL ORDER BY nome, id LIMIT 200`, [ibge]);
+    const tp = await tiposPorHom(ibge);
+    res.set('Cache-Control', 'no-store').json({ itens: rows.map(r => Object.assign(homSaida(r), { tipos: tp.get(Number(r.id)) || [] })), tipos_habilitados: await cad._temTabela('pgv_hom_tipos') });
+  } catch (e) { falha(res, e); }
 });
 router.post('/:ibge/homogeneizacoes', exigirAdmin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   try {
-    const o = homDe(req.body || {});
-    const { rows } = await db.query(`INSERT INTO pgv_homogeneizacoes (cod_ibge, nome, formula, fatores, paradigma, observacao, criado_por_email, atualizado_por_email)
-                                     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $7) RETURNING ${COLS_HOM}`,
-      [ibge, o.nome, o.formula, JSON.stringify(o.fatores), JSON.stringify(o.paradigma), o.observacao, quem(req)]);
-    res.status(201).json(Object.assign(homSaida(rows[0]), { nomes: o.nomes }));
+    const o = homDe(req.body || {}); await exigeTipos(o);
+    const r = await cad._h.transacao(async q => {
+      const { rows } = await q(`INSERT INTO pgv_homogeneizacoes (cod_ibge, nome, formula, fatores, paradigma, observacao, criado_por_email, atualizado_por_email)
+                                VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $7) RETURNING ${COLS_HOM}`,
+        [ibge, o.nome, o.formula, JSON.stringify(o.fatores), JSON.stringify(o.paradigma), o.observacao, quem(req)]);
+      if (o.tipos && o.tipos.length) await gravarTipos(q, ibge, Number(rows[0].id), o.tipos, quem(req));
+      return rows[0];
+    });
+    res.status(201).json(Object.assign(homSaida(r), { nomes: o.nomes, tipos: o.tipos || [] }));
   } catch (e) { falha(res, e); }
 });
 router.put('/:ibge/homogeneizacao/:id', exigirAdmin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'homogeneização inválida' });
   try {
-    const o = homDe(req.body || {});
-    const { rows } = await db.query(`UPDATE pgv_homogeneizacoes SET nome = $3, formula = $4, fatores = $5::jsonb, paradigma = $6::jsonb, observacao = $7, atualizado_por_email = $8, atualizado_em = now()
-                                      WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING ${COLS_HOM}`,
-      [ibge, id, o.nome, o.formula, JSON.stringify(o.fatores), JSON.stringify(o.paradigma), o.observacao, quem(req)]);
-    if (!rows[0]) return res.status(404).json({ erro: 'homogeneização não encontrada' });
-    res.json(Object.assign(homSaida(rows[0]), { nomes: o.nomes }));
+    const o = homDe(req.body || {}); await exigeTipos(o);
+    const r = await cad._h.transacao(async q => {
+      const { rows } = await q(`UPDATE pgv_homogeneizacoes SET nome = $3, formula = $4, fatores = $5::jsonb, paradigma = $6::jsonb, observacao = $7, atualizado_por_email = $8, atualizado_em = now()
+                                 WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING ${COLS_HOM}`,
+        [ibge, id, o.nome, o.formula, JSON.stringify(o.fatores), JSON.stringify(o.paradigma), o.observacao, quem(req)]);
+      if (!rows[0]) throw erroHttp(404, 'homogeneização não encontrada');
+      if (o.tipos !== undefined && await cad._temTabela('pgv_hom_tipos')) await gravarTipos(q, ibge, id, o.tipos, quem(req));      // sem "tipos" no corpo, ficam como estão
+      return rows[0];
+    });
+    const tp = await tiposPorHom(ibge);
+    res.json(Object.assign(homSaida(r), { nomes: o.nomes, tipos: tp.get(id) || [] }));
   } catch (e) { falha(res, e); }
 });
 router.post('/:ibge/formula/conferir', exigirLogin, async (req, res) => {
@@ -239,8 +280,8 @@ router.put('/:ibge/tipologia/:id', exigirAdmin, async (req, res) => {
 });
 
 /** homogeneização para o cálculo: { id } (a salva), { id, formula } (a salva, com a fórmula trocada só neste cálculo)
- *  ou { formula, fatores?, paradigma? } (só neste cálculo). null se não houver. Usado por routes/pgv.js. */
-async function homogeneizacaoDe(ibge, c) {
+ *  ou { formula, fatores?, paradigma? } (só neste cálculo). Devolve a base (ainda sem compilar) ou null se não houver. */
+async function homBaseDe(ibge, c) {
   if (c == null || c === '' || (typeof c === 'object' && !c.id && !String(c.formula || '').trim())) return null;
   if (typeof c !== 'object' || Array.isArray(c)) throw erroHttp(400, 'homogeneização em formato inválido');
   let base = { nome: 'fórmula deste cálculo', formula: c.formula, fatores: c.fatores, paradigma: c.paradigma, id: null };
@@ -251,8 +292,56 @@ async function homogeneizacaoDe(ibge, c) {
     const s = homSaida(rows[0]), trocada = c.formula != null && String(c.formula).trim() !== '' && String(c.formula).trim() !== s.formula;
     base = { id: s.id, nome: s.nome + (trocada ? ' (fórmula alterada só neste cálculo)' : ''), formula: trocada ? String(c.formula).trim() : s.formula, fatores: s.fatores, paradigma: s.paradigma, alterada: trocada };
   }
-  try { return Object.assign(H.preparar(base), { id: base.id, nome: base.nome, alterada: !!base.alterada }); }
-  catch (e) { if (e instanceof F.FormulaErro) throw erroHttp(400, 'fórmula: ' + e.message, { posicao: e.posicao }); throw e; }
+  return base;
+}
+/** compila a base; extra (os dados do imóvel avaliado) fica por cima do lote paradigma */
+function prepararHom(base, extra) {
+  try { return Object.assign(H.preparar(Object.assign({}, base, { paradigma: extra ? H.juntarParadigma(base.paradigma, extra) : base.paradigma })), { id: base.id, nome: base.nome, alterada: !!base.alterada }); }
+  catch (e) { if (e instanceof F.FormulaErro) throw erroHttp(400, 'fórmula' + (base.id ? ' "' + base.nome + '"' : '') + ': ' + e.message, { posicao: e.posicao }); throw e; }
+}
+/** homogeneização já compilada (uma fórmula só). null se não houver. Usado por routes/pgv.js. */
+async function homogeneizacaoDe(ibge, c) { const b = await homBaseDe(ibge, c); return b ? prepararHom(b) : null; }
+
+/**
+ * homogeneizador para o cálculo (etapa 4): uma fórmula só (as formas de homogeneizacaoDe) ou "por tipo de imóvel"
+ * ({ por_tipo: true, id? }): cada amostra pela fórmula ligada ao seu tipo; o tipo sem fórmula usa a de id, se dada, ou fica
+ * fora com o motivo. opcoes.paradigma: valores do imóvel avaliado, por cima do lote paradigma de cada fórmula.
+ * Devolve null (sem homogeneização) ou { descricao, aplicar(amostras) → Map(id → { id, vh | erro, hom_id, hom_nome }) }.
+ */
+async function homogeneizadorDe(ibge, c, opcoes = {}) {
+  const extra = opcoes.paradigma || null;
+  if (c && typeof c === 'object' && !Array.isArray(c) && c.por_tipo) {
+    if (!(await cad._temTabela('pgv_hom_tipos'))) throw erroHttp(503, 'a homogeneização por tipo de imóvel ainda não foi habilitada neste ambiente');
+    const { rows } = await db.query(`SELECT ${COLS_HOM.split(', ').map(k => 'h.' + k).join(', ')}, t.tipo, t.chave FROM pgv_hom_tipos t JOIN pgv_homogeneizacoes h ON h.id = t.homogeneizacao_id
+                                      WHERE t.cod_ibge = $1 AND h.cod_ibge = $1 AND h.excluido_em IS NULL ORDER BY h.nome, h.id, t.tipo`, [ibge]);
+    const porId = new Map(), porChave = new Map(), tipos = new Map();
+    rows.forEach(r => {
+      const id = Number(r.id);
+      if (!porId.has(id)) { porId.set(id, prepararHom(homSaida(r), extra)); tipos.set(id, []); }
+      porChave.set(r.chave, id); tipos.get(id).push(r.tipo);
+    });
+    const padrao = c.id != null && c.id !== '' ? prepararHom(await homBaseDe(ibge, { id: c.id }), extra) : null;
+    const desc = h => ({ id: h.id, nome: h.nome, formula: h.formula, fatores: h.fatores, paradigma: h.paradigma, nomes: h.nomes, tipos: tipos.get(h.id) || [] });
+    return {
+      descricao: { por_tipo: true, id: padrao ? padrao.id : null, nome: 'por tipo de imóvel' + (padrao ? ' (demais tipos: ' + padrao.nome + ')' : ''), formula: null, fatores: {}, paradigma: extra || {}, alterada: false, nomes: [],
+                   formulas: [...porId.values()].map(desc), padrao: padrao ? desc(padrao) : null },
+      aplicar(amostras) {
+        const out = new Map(), grupos = new Map();
+        amostras.forEach(a => { const id = porChave.get(F.nomeDe(a.tipo)); const h = id != null ? porId.get(id) : padrao; const k = h ? h.id : 0; if (!grupos.has(k)) grupos.set(k, { h, l: [] }); grupos.get(k).l.push(a); });
+        grupos.forEach(({ h, l }) => {
+          if (!h) l.forEach(a => out.set(a.id, { id: a.id, erro: 'não há homogeneização ligada ao tipo "' + a.tipo + '"', hom_id: null, hom_nome: null }));
+          else H.homogeneizar(h, l).forEach(x => out.set(x.id, Object.assign(x, { hom_id: h.id, hom_nome: h.nome })));
+        });
+        return out;
+      },
+    };
+  }
+  const base = await homBaseDe(ibge, c); if (!base) return null;
+  const h = prepararHom(base, extra);
+  return {
+    descricao: { por_tipo: false, id: h.id, nome: h.nome, formula: h.formula, fatores: h.fatores, paradigma: h.paradigma, alterada: h.alterada, nomes: h.nomes },
+    aplicar: amostras => new Map(H.homogeneizar(h, amostras).map(x => [x.id, Object.assign(x, { hom_id: h.id, hom_nome: h.nome })])),
+  };
 }
 
 /* ── configuração da simulação de IPTU ────────────────────────────────── */
@@ -405,4 +494,6 @@ router.post('/:ibge/iptu/simular', exigirLogin, async (req, res) => {
 
 module.exports = router;
 module.exports.homogeneizacaoDe = homogeneizacaoDe;
+module.exports.homogeneizadorDe = homogeneizadorDe;
+module.exports.tipologiasDe = tipologiasDe;
 module.exports.caracteristicasConferidas = caracteristicasConferidas;
