@@ -180,6 +180,24 @@
   <button type="button" class="link-esqueci" onclick="esqueciSenha()">Esqueci minha senha</button>
   </div>
 
+  <!-- Alterar minha senha (usuário logado: login.html?trocar=1) -->
+  <div id="bloco-trocar" style="display:none">
+    <label for="atual">Senha atual</label>
+    <div class="campo-senha">
+      <input type="password" id="atual" placeholder="••••••••" autocomplete="current-password">
+      <button type="button" class="ver-senha" onclick="verSenha('atual', this)" title="Mostrar senha" aria-label="Mostrar senha">👁</button>
+    </div>
+    <label for="trocar1">Nova senha</label>
+    <div class="campo-senha">
+      <input type="password" id="trocar1" placeholder="mínimo 8 caracteres" autocomplete="new-password">
+      <button type="button" class="ver-senha" onclick="verSenha('trocar1', this)" title="Mostrar senha" aria-label="Mostrar senha">👁</button>
+    </div>
+    <label for="trocar2">Repita a nova senha</label>
+    <input type="password" id="trocar2" placeholder="••••••••" autocomplete="new-password">
+    <p class="regra-senha" style="font-size:11px;color:#6b7c74;margin:6px 0 0">A senha precisa ter pelo menos 8 caracteres.</p>
+    <a href="selecionar.html" id="voltar-sistema" class="link-esqueci" style="display:inline-block;text-decoration:none">← Voltar ao sistema</a>
+  </div>
+
   <!-- Nova senha (aberto pelo link de recuperação enviado por e-mail) -->
   <div id="bloco-nova" style="display:none">
     <label for="nova1">Nova senha</label>
@@ -189,6 +207,7 @@
     </div>
     <label for="nova2">Repita a nova senha</label>
     <input type="password" id="nova2" placeholder="••••••••" autocomplete="new-password">
+    <p class="regra-senha" style="font-size:11px;color:#6b7c74;margin:6px 0 0">A senha precisa ter pelo menos 8 caracteres.</p>
   </div>
 
   <div class="erro" id="erro-msg">E-mail ou senha incorretos. Tente novamente.</div>
@@ -207,6 +226,18 @@
   const SUPABASE_URL  = 'https://rprlpowscrnkomzapivy.supabase.co';
   const SUPABASE_KEY  = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJwcmxwb3dzY3Jua29temFwaXZ5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwOTM5MDMsImV4cCI6MjA5NjY2OTkwM30.JYIGBeSysBhQpV8kz2FtAbMvZNx-jfXnznqrI5wYWw4';
 
+  const API_SGA = 'https://sga-api-1705.onrender.com';
+  // Política de senha (F014): o tamanho mínimo é definido pelo administrador do SGA; a senha nunca passa pela API do SGA
+  let SENHA_MIN = 8;
+  function mostrarRegra() {
+    document.querySelectorAll('.regra-senha').forEach(function (p) { p.textContent = 'A senha precisa ter pelo menos ' + SENHA_MIN + ' caracteres.'; });
+    ['nova1', 'trocar1'].forEach(function (id) { const el = document.getElementById(id); if (el) el.placeholder = 'mínimo ' + SENHA_MIN + ' caracteres'; });
+  }
+  fetch(API_SGA + '/api/seguranca/politica', { signal: AbortSignal.timeout(15000) })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (p) { if (p && Number.isInteger(p.senha_min) && p.senha_min >= 6) { SENHA_MIN = p.senha_min; mostrarRegra(); } })
+    .catch(function () {});
+
   // ?volta=app: veio da área do servidor do aplicativo (só esse destino fixo, para não virar redirecionamento aberto)
   function destinoDepoisDoLogin() {
     return new URLSearchParams(window.location.search).get('volta') === 'app' ? '/app/#servidor' : 'selecionar.html';
@@ -214,7 +245,9 @@
 
   // Verificar se já está logado
   window.addEventListener('load', function() {
+    mostrarRegra();
     if (abrirRecuperacao()) return;
+    if (abrirTroca()) return;
     const session = localStorage.getItem('sga_session');
     if (session) {
       try {
@@ -287,7 +320,7 @@
 
   // Enter para fazer login (ou salvar a nova senha)
   document.addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') (modoNovaSenha ? salvarNovaSenha() : fazerLogin());
+    if (e.key === 'Enter') (modoTroca ? trocarSenha() : modoNovaSenha ? salvarNovaSenha() : fazerLogin());
   });
 
   // ── Mostrar/ocultar senha ───────────────────────────────────────────────
@@ -331,6 +364,54 @@
     }
   }
 
+  // ── Alterar minha senha (F016): confere a senha atual e grava a nova, direto no Supabase Auth ──
+  let modoTroca = false, emailTroca = null;
+  function sessaoValida() {
+    try { const s = JSON.parse(localStorage.getItem('sga_session') || 'null'); return s && s.access_token && s.email && s.expires_at && new Date(s.expires_at * 1000) > new Date() ? s : null; }
+    catch (e) { return null; }
+  }
+  function abrirTroca() {
+    if (new URLSearchParams(window.location.search).get('trocar') !== '1') return false;
+    const s = sessaoValida();
+    if (!s) { mensagem('erro', 'Entre no sistema para alterar a sua senha.'); return true; }   // fica na tela de login, sem redirecionar
+    modoTroca = true; emailTroca = s.email;
+    document.getElementById('voltar-sistema').href = destinoDepoisDoLogin();
+    const em = document.getElementById('email'); em.value = s.email; em.readOnly = true;
+    document.getElementById('bloco-login').style.display = 'none';
+    document.getElementById('bloco-trocar').style.display = 'block';
+    const h2 = document.querySelector('h2'); if (h2) h2.textContent = 'Alterar minha senha';
+    const btn = document.getElementById('btn-login'); btn.innerHTML = 'Salvar nova senha'; btn.onclick = trocarSenha;
+    return true;
+  }
+  async function trocarSenha() {
+    const atual = document.getElementById('atual').value, a = document.getElementById('trocar1').value, b = document.getElementById('trocar2').value;
+    if (!atual) return mensagem('erro', 'Digite a sua senha atual.');
+    if (a.length < SENHA_MIN) return mensagem('erro', 'A nova senha precisa ter pelo menos ' + SENHA_MIN + ' caracteres.');
+    if (a !== b) return mensagem('erro', 'As duas senhas novas não são iguais.');
+    if (a === atual) return mensagem('erro', 'A nova senha precisa ser diferente da atual.');
+    const btn = document.getElementById('btn-login'); btn.disabled = true; btn.innerHTML = 'Salvando…'; mensagem('', '');
+    try {
+      // 1) confere a senha atual (e ganha uma sessão nova, recente)
+      const r1 = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=password', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY }, body: JSON.stringify({ email: emailTroca, password: atual }) });
+      if (r1.status === 429) throw new Error('Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.');
+      const d1 = await r1.json().catch(() => ({}));
+      if (!d1.access_token) throw new Error('A senha atual não confere.');
+      // 2) grava a nova senha
+      const r2 = await fetch(SUPABASE_URL + '/auth/v1/user', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + d1.access_token }, body: JSON.stringify({ password: a }) });
+      const d2 = await r2.json().catch(() => ({}));
+      if (!r2.ok) throw new Error('Não foi possível gravar a nova senha (' + (d2.msg || d2.error_description || d2.message || ('HTTP ' + r2.status)) + ').');
+      localStorage.setItem('sga_session', JSON.stringify({ access_token: d1.access_token, expires_at: d1.expires_at, email: (d1.user && d1.user.email) || emailTroca }));
+      ['atual', 'trocar1', 'trocar2'].forEach(function (id) { document.getElementById(id).value = ''; });
+      mensagem('aviso', 'Senha alterada. Use a nova senha no próximo login.');
+    } catch (e) {
+      mensagem('erro', e.message);
+    } finally {
+      btn.disabled = false; btn.innerHTML = 'Salvar nova senha';
+    }
+  }
+
   // ── Link de recuperação: #access_token=…&type=recovery ──────────────────
   let modoNovaSenha = false, tokenRecuperacao = null;
   window.addEventListener('hashchange', function() { abrirRecuperacao(); });
@@ -359,7 +440,7 @@
 
   async function salvarNovaSenha() {
     const a = document.getElementById('nova1').value, b = document.getElementById('nova2').value;
-    if (a.length < 8) return mensagem('erro', 'A nova senha precisa ter pelo menos 8 caracteres.');
+    if (a.length < SENHA_MIN) return mensagem('erro', 'A nova senha precisa ter pelo menos ' + SENHA_MIN + ' caracteres.');
     if (a !== b) return mensagem('erro', 'As duas senhas não são iguais.');
     const btn = document.getElementById('btn-login');
     btn.disabled = true; btn.innerHTML = 'Salvando…';

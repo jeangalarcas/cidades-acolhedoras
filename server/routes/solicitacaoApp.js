@@ -30,6 +30,7 @@ const A = require('../armazenamento');
 const SOL = require('./solicitacoes');
 const H = SOL.h;
 const push = require('../push');
+const PUB = require('../publicoCadastro');
 const fs = require('fs');
 
 const minusc = v => String(v == null ? '' : v).trim().toLowerCase();
@@ -55,19 +56,22 @@ async function extrasDe(sid, analista, publico, email) {
 }
 
 /* ── endereço de referência pelo cadastro do município (logradouro a até 80 m e bairro) ── */
-async function enderecoNoPonto(ibge, lon, lat) {
+async function enderecoNoPonto(ibge, lon, lat, publico) {
   let logradouro = null, bairro = null, distancia = null;
+  // sem login, nome de logradouro e de bairro só se o administrador os deixou públicos (F019; padrão: públicos)
+  const abreRua = !publico || (await PUB.publicos(ibge, 'logradouros')).has('nome'), abreBairro = !publico || (await PUB.publicos(ibge, 'bairros')).has('nome');
+  if (!abreRua && !abreBairro) throw H.erroHttp(404, 'o endereço de referência pelo cadastro não está aberto ao público neste município: digite o endereço');
   try {
     const r = await db.query(`SELECT nome, extensions.ST_Distance(geom::extensions.geography, ${PONTO}::extensions.geography) AS d FROM cad_logradouros
                                WHERE cod_ibge = $1 AND nome IS NOT NULL AND btrim(nome) <> '' AND geom OPERATOR(extensions.&&) extensions.ST_Expand(${PONTO}, 0.0015)
                                  AND extensions.ST_DWithin(geom::extensions.geography, ${PONTO}::extensions.geography, 80)
                                ORDER BY d LIMIT 1`, [ibge, lon, lat]);
-    if (r.rows[0]) { logradouro = r.rows[0].nome; distancia = Math.round(Number(r.rows[0].d)); }
+    if (r.rows[0] && abreRua) { logradouro = r.rows[0].nome; distancia = Math.round(Number(r.rows[0].d)); }
   } catch (e) { if (e.code !== '42P01') throw e; }
   try {
     const r = await db.query(`SELECT nome FROM cad_bairros WHERE cod_ibge = $1 AND nome IS NOT NULL AND geom OPERATOR(extensions.&&) ${PONTO} AND extensions.ST_Contains(geom, ${PONTO})
                                ORDER BY extensions.ST_Area(geom) LIMIT 1`, [ibge, lon, lat]);
-    if (r.rows[0]) bairro = r.rows[0].nome;
+    if (r.rows[0] && abreBairro) bairro = r.rows[0].nome;
   } catch (e) { if (e.code !== '42P01') throw e; }
   const texto = R.enderecoTexto(logradouro, bairro);
   if (!texto) throw H.erroHttp(404, 'o cadastro do município não tem logradouro perto deste ponto: digite o endereço');
@@ -199,7 +203,7 @@ router.post('/:ibge/publico/solicitacao/:codigo/mensagem', H.rotaPub(async (req,
 router.get('/:ibge/publico/endereco-no-ponto', H.rotaPub(async (req, res, ibge) => {
   const p = pontoDaConsulta(req.query);
   H.limite(req, 'endereco', 120);
-  res.json(await enderecoNoPonto(ibge, p.lon, p.lat));
+  res.json(await enderecoNoPonto(ibge, p.lon, p.lat, true));
 }));
 
 /* ── avisos no celular ────────────────────────────────────────────────── */

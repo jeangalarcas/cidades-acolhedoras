@@ -200,11 +200,13 @@ const BicCadastro = {
             '<label style="flex:1;min-width:200px">Observação (opcional) <input id="bc-tobs" type="text" maxlength="300" placeholder="ex.: responsável técnico do recadastramento"></label><button class="cdt-b cdt-pri" id="bc-tindicar">Indicar técnico</button></div>' +
           '<h3 class="bc-sec">Registro de consultas e alterações de dados pessoais</h3><div class="cdt-nota">Últimos ' + acessos.itens.length + ' registros. O registro guarda quem, quando e o quê, nunca o dado pessoal.</div>' +
           (acessos.itens.length ? '<div style="max-height:260px;overflow:auto"><table class="bc-tab" id="bc-acessos"><thead><tr><th>Quando</th><th>Quem</th><th>O que fez</th><th>Em</th></tr></thead><tbody>' +
-            acessos.itens.map(a => '<tr><td style="white-space:nowrap">' + quando(a.feito_em) + '</td><td>' + E(a.usuario_email || '') + '</td><td>' + E(a.acao) + '</td><td>' + E(a.alvo || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota">Nenhum registro ainda.</div>')
+            acessos.itens.map(a => '<tr><td style="white-space:nowrap">' + quando(a.feito_em) + '</td><td>' + E(a.usuario_email || '') + '</td><td>' + E(a.acao) + '</td><td>' + E(a.alvo || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota">Nenhum registro ainda.</div>') +
+          '<h3 class="bc-sec">Informações abertas ao público</h3><div id="bc-pub"><div class="cdt-nota">Carregando…</div></div>'
         : '');
     const selEnt = folha.querySelector('#bc-ent'); if (selEnt) selEnt.onchange = () => this.abrirGestao(null, selEnt.value);
     const gmsg = (t, erro) => { const m = folha.querySelector('#bc-gmsg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); if (erro) m.scrollIntoView({ block: 'nearest' }); };
     if (!eu.admin) return;
+    this._publico(folha.querySelector('#bc-pub'));
     const corpo = folha.querySelector('#bc-campos tbody');
     corpo.onclick = ev => { const b = ev.target.closest('[data-mv]'); if (!b) return; const tr = b.closest('tr');
       if (b.dataset.mv === '-1' && tr.previousElementSibling) corpo.insertBefore(tr, tr.previousElementSibling); else if (b.dataset.mv === '1' && tr.nextElementSibling) corpo.insertBefore(tr.nextElementSibling, tr); };
@@ -226,6 +228,44 @@ const BicCadastro = {
     folha.querySelectorAll('[data-rev]').forEach(bt => { bt.onclick = async () => {
       if (bt.dataset.certo !== '1') { bt.dataset.certo = '1'; bt.textContent = 'Confirmar revogação'; bt.classList.add('cdt-pri'); return; }
       bt.disabled = true; try { await this._req('DELETE', '/permissoes/' + bt.dataset.rev); await this.abrirGestao('Indicação revogada: o acesso a dados pessoais foi retirado na hora.'); } catch (e) { bt.disabled = false; gmsg(e.message, true); } }; });
+  },
+
+  /** F019: o administrador escolhe, por camada, o que aparece sem login (aplicativo do cidadão e consulta pública); vale no servidor */
+  async _publico(alvo, aviso) {
+    if (!alvo) return;
+    const C = this._C(), E = x => C.esc(x);
+    let d;
+    try { d = await this._req('GET', '/publico/campos'); }
+    catch (e) { alvo.innerHTML = '<div class="cdt-nota">' + E(e.status === 503 ? 'A escolha do que é público ainda não está habilitada neste ambiente.' : e.message) + '</div>'; return; }
+    alvo.innerHTML = '<div class="cdt-nota">Marque o que pode aparecer para quem não fez login (aplicativo do cidadão e consulta pública). O servidor só entrega o que está marcado, também na pesquisa: campo desmarcado não aparece nem serve para procurar. Vale na hora.</div>' +
+      '<div class="bc-restrito" id="bc-pub-nunca">Nunca públicos, sem opção de abrir: ' + d.nunca.map(E).join('; ') + '.</div>' +
+      '<div class="bc-msg" id="bc-pub-msg">' + E(aviso || '') + '</div>' +
+      d.camadas.map(c => '<details class="bc-bloco" data-pcam="' + E(c.camada) + '"' + (c.camada === 'lotes' ? ' open' : '') + '><summary><b>' + E(c.rotulo) + '</b> · ' + c.campos.filter(x => x.publico).length + ' de ' + c.campos.length + ' públicos</summary>' +
+        '<table class="bc-tab"><thead><tr><th>Campo</th><th>Origem</th><th style="text-align:center">Público</th></tr></thead><tbody>' +
+        c.campos.map(x => '<tr><td>' + E(x.rotulo) + (x.campo !== x.rotulo ? ' <span class="cdt-cinza">(' + E(x.campo) + ')</span>' : '') + '</td><td>' + E(x.origem) + '</td><td style="text-align:center">' +
+          (x.bloqueado ? '<span title="Campo sensível do BIC: nunca é público">🔒</span>' : '<input type="checkbox" data-pcampo="' + E(x.campo) + '"' + (x.publico ? ' checked' : '') + '>') + '</td></tr>').join('') +
+        '</tbody></table></details>').join('') +
+      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="bc-pub-salvar">Gravar informações públicas</button></div>' +
+      '<div class="bc-form" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px"><label>Ver como o público vê o lote nº <input id="bc-pub-id" type="text" inputmode="numeric" maxlength="12" style="width:110px" placeholder="nº no cadastro"></label>' +
+        '<button class="cdt-b" id="bc-pub-ver">Ver</button></div><div id="bc-pub-previa"></div>';
+    const msg = (t, erro) => { const m = alvo.querySelector('#bc-pub-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); };
+    alvo.querySelector('#bc-pub-salvar').onclick = async () => {
+      const escolhas = {};
+      alvo.querySelectorAll('[data-pcam]').forEach(sec => { const e = {}; sec.querySelectorAll('[data-pcampo]').forEach(cb => { e[cb.dataset.pcampo] = cb.checked; }); escolhas[sec.dataset.pcam] = e; });
+      const bt = alvo.querySelector('#bc-pub-salvar'); bt.disabled = true;
+      try { const r = await this._req('PUT', '/publico/campos', { escolhas }); await this._publico(alvo, r.mudaram ? 'Gravado: ' + r.mudaram + ' campo(s) mudaram. Já vale no aplicativo e na consulta pública.' : 'Nada mudou.'); }
+      catch (e) { bt.disabled = false; msg(e.message, true); }
+    };
+    alvo.querySelector('#bc-pub-ver').onclick = async () => {
+      const id = alvo.querySelector('#bc-pub-id').value.trim(), pv = alvo.querySelector('#bc-pub-previa');
+      if (!/^\d{1,12}$/.test(id)) { pv.innerHTML = '<div class="cdt-nota">Digite o número do lote no cadastro.</div>'; return; }
+      try {   // sem o login de propósito: é a mesma resposta que o público recebe
+        const r = await fetch(C._API + '/api/cadastro/' + C._ibge + '/publico/lote/' + id), j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.erro || ('erro ' + r.status));
+        pv.innerHTML = '<table class="bc-tab" id="bc-pub-tab"><thead><tr><th colspan="2">O público vê do lote nº ' + E(j.id) + '</th></tr></thead><tbody>' +
+          (j.campos.length ? j.campos.map(x => '<tr><td>' + E(x.rotulo) + '</td><td>' + E(x.valor == null || x.valor === '' ? '—' : x.valor) + '</td></tr>').join('') : '<tr><td colspan="2" class="cdt-cinza">Nenhum campo deste lote está aberto ao público.</td></tr>') + '</tbody></table>';
+      } catch (e) { pv.innerHTML = '<div class="cdt-nota">' + E(e.message) + '</div>'; }
+    };
   },
 };
 window.BicCadastro = BicCadastro;

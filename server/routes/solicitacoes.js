@@ -264,10 +264,13 @@ router.get('/:ibge/solicitacoes', exigirLogin, rota(async (req, res, ibge) => {
  * imóveis escolhidos: cadastro principal (número do lote no cadastro do SGA), identificação do lote (código) e inscrição
  * imobiliária (Planalto nº 109); com dados pessoais (administrador e técnico), também os proprietários (nº 110)
  */
-async function imoveisDe(req, ibge, ids, comDono, alvo) {
+async function imoveisDe(req, ibge, ids, comDono, alvo, publico) {
   const out = {}; if (!ids.length) return out;
+  const pub = publico ? await PUB.publicos(ibge, 'lotes') : null;   // sem login: só os campos que o administrador deixou públicos (F019)
   (await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND id = ANY($2::bigint[])`, [ibge, ids])).rows
-    .forEach(l => { out[Number(l.id)] = { cadastro: Number(l.id), identificacao: l.cod_lote, inscricao: l.inscricao, cod_lote: l.cod_lote, proprietarios: comDono ? [] : null }; });
+    .forEach(l => { const i = { cadastro: Number(l.id), identificacao: l.cod_lote, inscricao: l.inscricao, cod_lote: l.cod_lote };
+                    out[Number(l.id)] = Object.assign(pub ? Object.assign({ cadastro: i.cadastro }, PUB.filtrar({ identificacao: i.identificacao, inscricao: i.inscricao, cod_lote: i.cod_lote }, pub, { identificacao: 'cod_lote' })) : i,
+                                                      { proprietarios: comDono ? [] : null }); });
   if (!comDono) return out;
   try {
     const r = await db.query(`SELECT v.lote_id, p.nome, v.papel, v.percentual FROM cad_lote_pessoas v JOIN cad_pessoas p ON p.id = v.pessoa_id
@@ -610,6 +613,7 @@ async function fluxoCidadao(ibge, fid) {
   if (form && !S.podePreencher(form.permissoes, { cidadao: true })) throw erroHttp(404, 'serviço não encontrado');
   return { ver, ini, form };
 }
+const PUB = require('../publicoCadastro');
 const naoAchou = () => erroHttp(404, 'solicitação não encontrada ou chave de acesso incorreta');
 /** a solicitação do código, se a chave (cabeçalho X-Chave-Acesso) confere */
 async function acessoPublico(req, ibge) {
@@ -664,7 +668,7 @@ router.get('/:ibge/publico/solicitacao/:codigo', rotaPub(async (req, res, ibge) 
              historico: ev.map(e => ({ tipo: e.tipo, etapa: e.para_etapa ? nomeNo(ver, e.para_etapa) : null, em: e.em })),
              parecer: ultimo ? { situacao: ultimo.situacao, texto: ultimo.situacao === 'reprovado' ? ultimo.texto : null, em: ultimo.em } : null,
              formulario: form ? { nome: form.nome, campos: form.campos, obrigatorios: form.obrigatorios, valores, editavel } : null,
-             imoveis: await imoveisDe(req, ibge, lotes, false), arquivos,
+             imoveis: await imoveisDe(req, ibge, lotes, false, null, true), arquivos,
              local: extras.local, fotos: extras.fotos, mensagens: extras.mensagens, ultima_da_prefeitura: extras.ultima_da_prefeitura,
              pode: { local: editavel != null, fotos: editavel != null, mensagem: sol.situacao !== 'rascunho' } });
 }));
@@ -694,19 +698,25 @@ router.post('/:ibge/publico/solicitacao/:codigo/enviar', rotaPub(async (req, res
   await evento(sol.id, 'envio', { para_etapa: e.etapa_id, texto: 'enviada pelo aplicativo: está na etapa ' + nomeNo(ver, e.etapa_id), por: POR_APP });
   res.json({ ok: true, situacao: e.situacao, etapa: nomeNo(ver, e.etapa_id) });
 }));
-/** lote para o campo de imóvel do aplicativo: só número no cadastro, identificação e inscrição (sem proprietário) */
+/** lote para o campo de imóvel do aplicativo: número no cadastro e, se o administrador deixou públicos, identificação e inscrição (F019) */
+const lotePublico = (l, pub) => Object.assign({ id: Number(l.id), cadastro: Number(l.id) }, PUB.filtrar({ identificacao: l.cod_lote, inscricao: l.inscricao }, pub, { identificacao: 'cod_lote' }));
 router.get('/:ibge/publico/lote-no-ponto', rotaPub(async (req, res, ibge) => {
   const lon = Number(req.query.lon), lat = Number(req.query.lat); if (!Number.isFinite(lon) || !Number.isFinite(lat)) throw erroHttp(400, 'ponto inválido');
   const { rows } = await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND geom OPERATOR(extensions.&&) extensions.ST_SetSRID(extensions.ST_MakePoint($2, $3), 4674)
                                      AND extensions.ST_Contains(geom, extensions.ST_SetSRID(extensions.ST_MakePoint($2, $3), 4674)) LIMIT 1`, [ibge, lon, lat]);
   if (!rows[0]) throw erroHttp(404, 'nenhum lote neste ponto');
-  res.json({ id: Number(rows[0].id), cadastro: Number(rows[0].id), identificacao: rows[0].cod_lote, inscricao: rows[0].inscricao });
+  res.json(lotePublico(rows[0], await PUB.publicos(ibge, 'lotes')));
 }));
+/** pesquisa só pelos campos públicos: campo fechado pelo administrador não serve para achar o lote */
 router.get('/:ibge/publico/lotes', rotaPub(async (req, res, ibge) => {
-  const q = String(req.query.q || '').replace(/[^0-9A-Za-z.\-\/]/g, '').trim(); if (q.length < 6) throw erroHttp(400, 'digite pelo menos 6 caracteres da inscrição ou do código do lote');
+  const pub = await PUB.publicos(ibge, 'lotes'), porInsc = pub.has('inscricao'), porCod = pub.has('cod_lote');
+  if (!porInsc && !porCod) throw erroHttp(403, 'a pesquisa de imóveis pelo aplicativo não está aberta neste município: marque o imóvel no mapa');
+  const q = String(req.query.q || '').replace(/[^0-9A-Za-z.\-\/]/g, '').trim();
+  if (q.length < 6) throw erroHttp(400, 'digite pelo menos 6 caracteres ' + (porInsc && porCod ? 'da inscrição ou do código do lote' : porInsc ? 'da inscrição' : 'do código do lote'));
   limite(req, 'lotes', 120);
-  const { rows } = await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND (inscricao LIKE $2 OR cod_lote LIKE $2) ORDER BY inscricao, id LIMIT 8`, [ibge, q.replace(/[%_]/g, '') + '%']);
-  res.json({ lotes: rows.map(l => ({ id: Number(l.id), cadastro: Number(l.id), identificacao: l.cod_lote, inscricao: l.inscricao })) });
+  const cond = [porInsc ? 'inscricao LIKE $2' : null, porCod ? 'cod_lote LIKE $2' : null].filter(Boolean).join(' OR ');
+  const { rows } = await db.query(`SELECT id, inscricao, cod_lote FROM cad_lotes WHERE cod_ibge = $1 AND (${cond}) ORDER BY ${porInsc ? 'inscricao' : 'cod_lote'}, id LIMIT 8`, [ibge, q.replace(/[%_]/g, '') + '%']);
+  res.json({ lotes: rows.map(l => lotePublico(l, pub)) });
 }));
 
 module.exports = router;
