@@ -31,6 +31,8 @@ app.use('/api/auditoria', require('./routes/auditoria'));    // auditoria de req
 app.use('/api/seguranca', require('./routes/seguranca'));
 app.use('/api/usuarios', require('./routes/usuarios'));      // gestão de usuários pelo Supabase Auth (só admin; nenhuma senha passa aqui)    // política de senha (a senha nunca passa pela API)
 app.use('/api/push', require('./routes/push'));
+app.use('/api/publico', require('./routes/consultaPublica'));            // consulta pública do mapa por URL, com aceite dos termos (F008)
+app.use('/api/cadastro', require('./routes/consultaPublica').admin);     // termos de uso e abertura da consulta pública (configuração)
 app.use('/api/autocadastro', require('./routes/autocadastro').abertos);   // municípios com o autocadastro aberto (F017)
 app.use('/api/cadastro', require('./routes/autocadastro'));  // autocadastro: formulário público (convite por e-mail) e configuração do admin
 app.use('/api/cadastro', require('./routes/perfis'));     // perfis e permissões do município (F018)

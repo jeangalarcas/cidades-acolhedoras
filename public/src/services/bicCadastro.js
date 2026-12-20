@@ -204,11 +204,13 @@ const BicCadastro = {
             acessos.itens.map(a => '<tr><td style="white-space:nowrap">' + quando(a.feito_em) + '</td><td>' + E(a.usuario_email || '') + '</td><td>' + E(a.acao) + '</td><td>' + E(a.alvo || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota">Nenhum registro ainda.</div>') +
           '<h3 class="bc-sec">Perfis e permissões deste município</h3><div id="bc-perfis"><div class="cdt-nota">Carregando…</div></div>'
         : '') +
-      (cfg ? '<h3 class="bc-sec">Informações abertas ao público</h3><div id="bc-pub"><div class="cdt-nota">Carregando…</div></div>' : '');
+      (cfg ? '<h3 class="bc-sec">Informações abertas ao público</h3><div id="bc-pub"><div class="cdt-nota">Carregando…</div></div>' +
+             '<h3 class="bc-sec">Consulta pública do mapa e termos de uso</h3><div id="bc-termos"><div class="cdt-nota">Carregando…</div></div>' : '');
     const selEnt = folha.querySelector('#bc-ent'); if (selEnt) selEnt.onchange = () => this.abrirGestao(null, selEnt.value);
     const gmsg = (t, erro) => { const m = folha.querySelector('#bc-gmsg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); if (erro) m.scrollIntoView({ block: 'nearest' }); };
     if (!cfg) return;
     this._publico(folha.querySelector('#bc-pub'));
+    if (window.TermosCadastro) TermosCadastro.montar(folha.querySelector('#bc-termos'));
     if (eu.admin && window.PerfisCadastro) PerfisCadastro.montar(folha.querySelector('#bc-perfis'));
     const corpo = folha.querySelector('#bc-campos tbody');
     corpo.onclick = ev => { const b = ev.target.closest('[data-mv]'); if (!b) return; const tr = b.closest('tr');
@@ -263,8 +265,8 @@ const BicCadastro = {
     alvo.querySelector('#bc-pub-ver').onclick = async () => {
       const id = alvo.querySelector('#bc-pub-id').value.trim(), pv = alvo.querySelector('#bc-pub-previa');
       if (!/^\d{1,12}$/.test(id)) { pv.innerHTML = '<div class="cdt-nota">Digite o número do lote no cadastro.</div>'; return; }
-      try {   // sem o login de propósito: é a mesma resposta que o público recebe
-        const r = await fetch(C._API + '/api/cadastro/' + C._ibge + '/publico/lote/' + id), j = await r.json().catch(() => ({}));
+      try {   // a rota é a mesma do público e entrega só os campos abertos; o login só dispensa o aceite dos termos de uso (F008)
+        const r = await fetch(C._API + '/api/cadastro/' + C._ibge + '/publico/lote/' + id, { headers: C._cab() }), j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.erro || ('erro ' + r.status));
         pv.innerHTML = '<table class="bc-tab" id="bc-pub-tab"><thead><tr><th colspan="2">O público vê do lote nº ' + E(j.id) + '</th></tr></thead><tbody>' +
           (j.campos.length ? j.campos.map(x => '<tr><td>' + E(x.rotulo) + '</td><td>' + E(x.valor == null || x.valor === '' ? '—' : x.valor) + '</td></tr>').join('') : '<tr><td colspan="2" class="cdt-cinza">Nenhum campo deste lote está aberto ao público.</td></tr>') + '</tbody></table>';

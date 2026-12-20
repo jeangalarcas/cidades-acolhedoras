@@ -3,7 +3,7 @@
  *
  *   GET /api/cadastro/:ibge/publico/campos            (admin) campos de cada camada e se são públicos; o que nunca é público
  *   PUT /api/cadastro/:ibge/publico/campos            (admin) { escolhas: { lotes: { inscricao: true, 'bic.uso': false, … }, … } }
- *   GET /api/cadastro/:ibge/publico/lote/:id          (sem login) ficha pública do lote: só os campos abertos
+ *   GET /api/cadastro/:ibge/publico/lote/:id          (sem login, com o aceite dos termos — F008) ficha pública do lote: só os campos abertos
  *   GET /api/cadastro/:ibge/publico/edificacao/:id    (sem login) ficha pública da edificação
  */
 const express = require('express');
@@ -11,6 +11,7 @@ const router = express.Router();
 const PERM = require('../permissoes');   // F018: configurar o que é público conforme o perfil
 const P = require('../publicoCadastro');
 const M = require('../cadastroMemorial');
+const T = require('../termos');   // F008: a ficha pública exige o aceite dos termos de uso (ou usuário autorizado)
 
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 const ibgeDe = req => { const s = String(req.params.ibge || ''); if (!/^\d{7}$/.test(s)) throw erroHttp(400, 'código IBGE inválido'); return parseInt(s, 10); };
@@ -38,7 +39,7 @@ const fichaPublica = camada => rota(async (req, res, ibge) => {
   limite(req, 240);
   res.set('Cache-Control', 'no-store').json(await P.ficha(ibge, camada, id, M.fusoUTM));
 });
-router.get('/:ibge/publico/lote/:id', fichaPublica('lotes'));
-router.get('/:ibge/publico/edificacao/:id', fichaPublica('edificacoes'));
+router.get('/:ibge/publico/lote/:id', T.exigirAceite, fichaPublica('lotes'));
+router.get('/:ibge/publico/edificacao/:id', T.exigirAceite, fichaPublica('edificacoes'));
 
 module.exports = router;
