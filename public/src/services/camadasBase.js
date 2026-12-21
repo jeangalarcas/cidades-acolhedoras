@@ -113,9 +113,20 @@ window.CamadasBase = {
   ajustar(id, k, v) {
     if (!this.AJ[k]) return;
     const n = Math.max(this.AJ[k][0], Math.min(this.AJ[k][1], +v)); if (!Number.isFinite(n)) return;
-    (this._est.aj[id] = this._est.aj[id] || {})[k] = n; this._guardar(); this._aplicar(id);
+    (this._est.aj[id] = this._est.aj[id] || {})[k] = n; this._guardar(); this._aplicar(id); this._avisarMudanca(id);
   },
-  padrao(id) { delete this._est.aj[id]; this._guardar(); this._aplicar(id); this._redesenhar(); },
+  padrao(id) { delete this._est.aj[id]; this._guardar(); this._aplicar(id); this._redesenhar(); this._avisarMudanca(id); },
+  /** F008: os ajustes de cada usuário são gravados no servidor com os estilos do mapa (CamadasMapa, /api/estilos, "cb:<id>") */
+  _avisarMudanca(id) { if (window.CamadasMapa && CamadasMapa._mudouBase) CamadasMapa._mudouBase(id); },
+  /** os ajustes gravados no servidor substituem os das camadas do município guardados neste navegador (os de arquivos deste
+   *  computador ficam); `manter` = ids mudados nesta tela antes da resposta do servidor, que valem como estão */
+  receberAjustes(aj, manter) {
+    Object.keys(this._est.aj).forEach(id => { if (/^[1-9][0-9]*$/.test(id) && !(manter && manter.has(id))) delete this._est.aj[id]; });
+    Object.keys(aj || {}).forEach(id => { if (!(manter && manter.has(id))) this._est.aj[id] = Object.assign({}, aj[id]); });
+    this._guardar();
+    Object.keys(this._lig).forEach(id => this._aplicar(id));
+    this._redesenhar();
+  },
   _aplicar(id) {
     const l = this._lig[id], el = l && l.getContainer && l.getContainer(); if (!el) return;
     const a = this.ajustes(id);
@@ -293,9 +304,11 @@ window.CamadasBase = {
   /* ── administração ─────────────────────────────────────────────────────── */
   async _req(metodo, caminho, corpo) {
     const C = this._C(), cab = C._cab();
-    const r = await fetch(C._API + '/api/camadas-base/' + this._ibge() + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(C._API + '/api/camadas-base/' + this._ibge() + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
-    if (!r.ok) throw new Error((j && j.erro) || ('falha ' + r.status));
+    if (!r.ok) throw Object.assign(new Error((j && j.erro) || ('falha ' + r.status)), { status: r.status });
     return j;
   },
   /** Confere se a camada responde: um bloco no centro dos limites (ou da vista), ou a leitura do cabeçalho do arquivo. */
@@ -380,21 +393,27 @@ window.CamadasBase = {
       if (t === 'xyz' || t === 'tms') o.zoom_nativo_max = g('cbm-znat').value;
       return o; };
     const por = geo => { ['oeste', 'sul', 'leste', 'norte'].forEach((k, i) => { g('cbm-' + k).value = (+geo[i]).toFixed(5); }); };
-    g('cbm-vista').onclick = () => { const b = this._map.getBounds(); por([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]); msg('Limites preenchidos com a vista atual do mapa. Grave para valer.'); };
+    let ed = null;
+    g('cbm-vista').onclick = () => { const b = this._map.getBounds(); por([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]); msg(ed ? 'Limites preenchidos com a vista atual do mapa.' : 'Limites preenchidos com a vista atual do mapa. Grave para valer.'); if (ed) ed.mudou(); };
     g('cbm-cancelar').onclick = () => this.gerenciar();
     g('cbm-testar').onclick = async () => {
       const o = ler(), num = k => (o[k] === '' ? null : +String(o[k]).replace(',', '.'));
       if (!/^https:\/\//.test(o.url)) return msg('Informe o endereço, começando com https://.', true);
       msg('Testando…'); g('cbm-testar').disabled = true;
       try { const r = await this.testar(Object.assign({}, o, { nome: o.nome || 'camada', oeste: num('oeste'), sul: num('sul'), leste: num('leste'), norte: num('norte'), zoom_min: +o.zoom_min || 0, zoom_max: o.zoom_max === '' ? 22 : +o.zoom_max, zoom_nativo_max: o.zoom_nativo_max ? +o.zoom_nativo_max : null }));
-        msg(r.texto + (r.geo && o.oeste === '' ? ' Limites preenchidos com os do arquivo.' : ''), !r.ok); if (r.geo && o.oeste === '') por(r.geo); }
+        msg(r.texto + (r.geo && o.oeste === '' ? ' Limites preenchidos com os do arquivo.' : ''), !r.ok); if (r.geo && o.oeste === '') { por(r.geo); if (ed) ed.mudou(); } }
       catch (er) { msg('Teste: ' + er.message + '.', true); }
       g('cbm-testar').disabled = false;
     };
+    if (e.id) {          // F008: alterar uma camada já cadastrada grava sozinho a cada mudança; Concluir grava o que faltar
+      ed = SalvamentoAutomatico.edicao({ raiz: g('cbm-gravar').closest('.cdt-acoes').parentElement, ok: g('cbm-gravar'), nao: g('cbm-cancelar'), ler: () => ({ dados: ler() }),
+        salvar: async d => { const r = await this._req('PUT', '/' + e.id, d); const a = this._lista.find(c => c.id === r.id); if (a) a._t = null; return r; },
+        concluir: (gravou, r) => this.gerenciar(gravou ? 'Camada “' + r.nome + '” alterada.' : null) });
+      return;
+    }
     g('cbm-gravar').onclick = async () => {
       g('cbm-gravar').disabled = true;
-      try { const r = e.id ? await this._req('PUT', '/' + e.id, ler()) : await this._req('POST', '', ler()); const a = this._lista.find(c => c.id === r.id); if (a) a._t = null;
-        this.gerenciar('Camada “' + r.nome + '” ' + (e.id ? 'alterada.' : 'cadastrada.')); }
+      try { const r = await this._req('POST', '', ler()); this.gerenciar('Camada “' + r.nome + '” cadastrada.'); }
       catch (er) { g('cbm-gravar').disabled = false; msg(er.message.charAt(0).toUpperCase() + er.message.slice(1) + '.', true); }
     };
   },

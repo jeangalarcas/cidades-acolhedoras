@@ -313,24 +313,29 @@ window.TerritoriosCadastro = {
       ? '<select data-c="situacao"><option value="">não informada</option>' + this.SIT_LOT.map(s => '<option value="' + s[0] + '"' + (o.situacao === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select>'
       : c === 'lado' ? '<select data-c="lado"><option value="">não informado</option>' + this.LADOS.map(s => '<option value="' + s[0] + '"' + (o.lado === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select>'
       : '<input type="text" data-c="' + c + '" maxlength="' + (c === 'observacao' || c === 'ato' ? 300 : 120) + '" value="' + E(o[c] == null ? '' : o[c]) + '" style="width:100%">';
-    f.innerHTML = '<div class="cdt-caixa" style="margin-top:6px">' + (modo === 'corrigir' ? campos.map(c => '<label style="display:block;margin:3px 0">' + E(ent.campos[c]) + ' ' + ctl(c) + '</label>').join('') :
-      '<div class="cdt-aviso">A geometria e os dados saem do cadastro; fica no histórico e pode ser restaurado.</div>') +
-      '<label style="display:block;margin:3px 0">Motivo <input type="text" id="tre-mot" maxlength="300" placeholder="obrigatório" style="width:100%"></label>' +
+    const motivoHtml = '<label style="display:block;margin:3px 0">Motivo <input type="text" id="tre-mot" maxlength="300" placeholder="obrigatório" style="width:100%"></label>';
+    f.innerHTML = '<div class="cdt-caixa" style="margin-top:6px">' + (modo === 'corrigir' ? '<div class="cdt-nota">Informe o motivo: cada mudança grava sozinha com ele e entra no histórico.</div>' + motivoHtml +
+        campos.map(c => '<label style="display:block;margin:3px 0">' + E(ent.campos[c]) + ' ' + ctl(c) + '</label>').join('') :
+      '<div class="cdt-aviso">A geometria e os dados saem do cadastro; fica no histórico e pode ser restaurado.</div>' + motivoHtml) +
       '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="tre-ok">' + (modo === 'corrigir' ? 'Gravar' : 'Excluir') + '</button><button class="cdt-b" id="tre-cancel">Cancelar</button></div><div class="rl-msg" id="tre-msg" style="font-size:12px"></div></div>';
     const msg = (t, e) => { const x = f.querySelector('#tre-msg'); x.textContent = t; x.style.color = e ? '#b23b00' : '#1f6f43'; };
+    if (modo === 'corrigir') {          // F008: com o motivo, cada mudança grava sozinha e entra no histórico
+      const props = () => { const p = {}; campos.forEach(c => { p[c] = f.querySelector('[data-c="' + c + '"]').value.trim(); }); return p; };
+      const atualizada = async gravou => { if (!gravou) { f.innerHTML = ''; return; } this.recarregar(k); C.recarregar(); await this.abrirEntidade(k, o.id, false, 'Dados gravados no cadastro (fica no histórico).'); };
+      SalvamentoAutomatico.edicaoComMotivo({
+        raiz: f, ok: f.querySelector('#tre-ok'), nao: f.querySelector('#tre-cancel'), motivo: f.querySelector('#tre-mot'), props,
+        salvar: dd => C._enviar('PUT', '/feicao/' + k + '/' + o.id, dd),
+        concluir: async gravou => { if (!gravou) { msg('Nada foi alterado.', true); return false; } return atualizada(true); },
+        fechar: atualizada,
+      });
+      return;
+    }
     f.querySelector('#tre-cancel').onclick = () => { f.innerHTML = ''; };
     f.querySelector('#tre-ok').onclick = async () => {
       const motivo = f.querySelector('#tre-mot').value.trim(); if (motivo.length < 5) return msg('Informe o motivo (pelo menos 5 caracteres).', true);
       try {
-        if (modo === 'corrigir') {
-          const props = {}; campos.forEach(c => { props[c] = f.querySelector('[data-c="' + c + '"]').value.trim(); });
-          if (campos.every(c => (props[c] || '') === (o[c] == null ? '' : String(o[c])))) return msg('Nada foi alterado.', true);
-          await C._enviar('PUT', '/feicao/' + k + '/' + o.id, { motivo, properties: props });
-          this.recarregar(k); C.recarregar(); await this.abrirEntidade(k, o.id, false, 'Dados gravados no cadastro (fica no histórico).');
-        } else {
-          await C._enviar('DELETE', '/feicao/' + k + '/' + o.id, { motivo });
-          C.fecharFicha(); this.recarregar(k); C.recarregar(); C._status(this._titulo(k, o) + ' excluído do cadastro (fica no histórico).');
-        }
+        await C._enviar('DELETE', '/feicao/' + k + '/' + o.id, { motivo });
+        C.fecharFicha(); this.recarregar(k); C.recarregar(); C._status(this._titulo(k, o) + ' excluído do cadastro (fica no histórico).');
       } catch (e) { msg(e.message, true); }
     };
   },

@@ -29,7 +29,9 @@ const EdificacoesCadastro = {
   _chip(s) { const x = this._sit(s); return '<span class="ed-chip" style="border-color:' + x.cor + '"><i style="background:' + x.cor + '"></i>' + x.ic + ' ' + x.rot + '</span>'; },
   async _req(metodo, caminho, corpo) {
     const C = this._C(), cab = C._cab();
-    const r = await fetch(C._API + '/api/cadastro/' + C._ibge + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(C._API + '/api/cadastro/' + C._ibge + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
     if (!r.ok) { const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? ((j && j.erro) || 'Seu perfil neste município não permite esta alteração.') : (j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e; }
     return j;
@@ -146,22 +148,23 @@ const EdificacoesCadastro = {
     const E = x => this._C().esc(x);
     if (cx.dataset.modo === 'corrigir') { cx.innerHTML = ''; cx.dataset.modo = ''; return; }
     cx.dataset.modo = 'corrigir';
-    cx.innerHTML = '<div class="ed-form">' + this.CAMPOS.map(c => '<label>' + c[1] + '<input type="text" data-k="' + c[0] + '" maxlength="' + c[2] + '" value="' + E(f[c[0]] || '') + '"></label>').join('') +
+    cx.innerHTML = '<div class="ed-form"><div class="cdt-nota ed-larga" style="margin:0">Informe o motivo: cada mudança grava sozinha com ele e entra no histórico.</div>' +
+      '<label class="ed-larga">Motivo da alteração *<input type="text" id="edf-motivo" maxlength="300" placeholder="ex.: vistoria de campo de 19/12"></label>' +
+      this.CAMPOS.map(c => '<label>' + c[1] + '<input type="text" data-k="' + c[0] + '" maxlength="' + c[2] + '" value="' + E(f[c[0]] || '') + '"></label>').join('') +
       '<label>Situação<select data-k="situacao">' + ['irregular', 'em_regularizacao', 'regular', ''].map(s => '<option value="' + s + '"' + ((f.situacao || '') === s ? ' selected' : '') + '>' + (s ? this.SIT[s].rot : 'Não informada') + '</option>').join('') + '</select></label>' +
       '<label>Pavimentos<input type="number" data-k="pavimentos" min="1" max="99" step="1" value="' + E(f.pavimentos || '1') + '"></label>' +
       '<label class="ed-larga">Observação<input type="text" data-k="observacao" maxlength="300" value="' + E(f.observacao || '') + '"></label>' +
-      '<label class="ed-larga">Motivo da alteração *<input type="text" id="edf-motivo" maxlength="300" placeholder="ex.: vistoria de campo de 19/12"></label>' +
       '<div class="cdt-acoes ed-larga"><button class="cdt-b cdt-pri" id="edf-ok">Gravar</button><button class="cdt-b" id="edf-nao">Cancelar</button></div></div>';
-    cx.querySelector('#edf-nao').onclick = () => { cx.innerHTML = ''; cx.dataset.modo = ''; msg(''); };
-    cx.querySelector('#edf-ok').onclick = async () => {
-      const p = {}; cx.querySelectorAll('[data-k]').forEach(i => { p[i.dataset.k] = i.value.trim(); });
-      const motivo = cx.querySelector('#edf-motivo').value.trim();
-      if (motivo.length < 5) return msg('Informe o motivo da alteração (pelo menos 5 caracteres).', true);
-      if (!/^[1-9][0-9]?$/.test(p.pavimentos)) return msg('Pavimentos: de 1 a 99.', true);
-      const bt = cx.querySelector('#edf-ok'); bt.disabled = true;
-      try { await this._req('PUT', '/feicao/edificacoes/' + f.id, { motivo, properties: p }); this.recarregar(); await this.abrir(f.id, 'Dados gravados.'); }
-      catch (e) { bt.disabled = false; msg(e.message, true); }
-    };
+    // F008: com o motivo, cada mudança grava sozinha e entra no histórico; Concluir grava o que faltar e mostra a ficha atualizada
+    const props = () => { const p = {}; cx.querySelectorAll('[data-k]').forEach(i => { p[i.dataset.k] = i.value.trim(); }); return p; };
+    const atualizada = async gravou => { if (!gravou) { cx.innerHTML = ''; cx.dataset.modo = ''; msg(''); return; } this.recarregar(); await this.abrir(f.id, 'Dados gravados.'); };
+    SalvamentoAutomatico.edicaoComMotivo({
+      raiz: cx, ok: cx.querySelector('#edf-ok'), nao: cx.querySelector('#edf-nao'), motivo: cx.querySelector('#edf-motivo'), props,
+      validar: p => (/^[1-9][0-9]?$/.test(p.pavimentos) ? null : 'Pavimentos: de 1 a 99.'),
+      salvar: dd => this._req('PUT', '/feicao/edificacoes/' + f.id, dd),
+      concluir: async gravou => { if (!gravou) { msg('Nada foi alterado.', true); return false; } return atualizada(true); },
+      fechar: atualizada,
+    });
   },
   _formExcluir(cx, f, msg, d) {
     if (cx.dataset.modo === 'excluir') { cx.innerHTML = ''; cx.dataset.modo = ''; return; }

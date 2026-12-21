@@ -235,6 +235,7 @@ const CamadasMapa = {
   /* ── gravação no servidor por usuário (F008): o servidor guarda; o navegador guarda uma cópia para abrir já com o estilo ── */
   _api() { return (window.Auth && Auth._API) || 'https://sga-api-1705.onrender.com'; },
   _podeServidor() { return !!(window.Auth && Auth.token() && this._srv && this._srv.habilitado); },
+  // os ajustes das camadas base também saem daqui: ver _paraServidor e _mudouBase
   async _req(metodo, corpo) {
     let r;
     try { r = await fetch(this._api() + '/api/estilos', { method: metodo, headers: Auth.headers(corpo ? { 'Content-Type': 'application/json' } : {}), body: corpo ? JSON.stringify(corpo) : undefined, cache: 'no-store' }); }
@@ -260,11 +261,20 @@ const CamadasMapa = {
     }
     // vale o do servidor (ou o padrão, se a cópia deste navegador é de outro usuário); o que a pessoa mudou nesta tela
     // antes da resposta chegar vale por cima e é gravado
-    let alvo = j.gravado ? { camadas: j.camadas || {}, base: j.base || null } : { camadas: {}, base: null };
-    const mudou = this._mudouAntes; this._mudouAntes = false;
+    let alvo = j.gravado ? { camadas: Object.assign({}, j.camadas || {}), base: j.base || null } : { camadas: {}, base: null };
+    const cb = {};                       // ajustes das camadas base do município (cb:<id>) ficam com o CamadasBase
+    Object.keys(alvo.camadas).forEach(k => { if (k.startsWith('cb:')) { cb[k.slice(3)] = alvo.camadas[k]; delete alvo.camadas[k]; } });
+    const mudou = this._mudouAntes, basesMudadas = this._basesMudadas || new Set(); this._mudouAntes = false; this._basesMudadas = null;
     if (mudou) alvo = this._comMudancas(alvo);
     this._trocar(alvo.camadas, alvo.base);
+    if (window.CamadasBase && CamadasBase.receberAjustes) CamadasBase.receberAjustes(cb, basesMudadas);
     if (mudou) this._gravarServidor();
+  },
+  /** CamadasBase avisa que o usuário mudou o ajuste de uma camada base (F008): grava junto com os estilos */
+  _mudouBase(id) {
+    if (!/^[1-9][0-9]{0,11}$/.test(String(id))) return;          // arquivo deste computador: fica só na sessão
+    if (window.Auth && Auth.token() && !this._srv) { (this._basesMudadas = this._basesMudadas || new Set()).add(String(id)); this._mudouAntes = true; return; }
+    this._gravarServidor();
   },
   _comMudancas(b) {       // aplica sobre `b` só o que mudou nesta tela desde a abertura (campo a campo; apagar também é mudança)
     const ini = this._inicio || { camadas: {}, base: {} }, agora = this._persistentes(), igual = (x, y) => JSON.stringify(x) === JSON.stringify(y);
@@ -318,8 +328,12 @@ const CamadasMapa = {
       if (o.zmin != null && o.zmax != null && o.zmin > o.zmax) delete o.zmax;
       if (Object.keys(o).length) camadas[id] = o;
     });
-    const base = {};
-    Object.keys(this._base || {}).forEach(k => { if (this._LIM_BASE[k]) { const n = numero(this._base[k], this._LIM_BASE[k]); if (n !== undefined) base[k] = n; } });
+    const ajustes = a => { const o = {}; Object.keys(a || {}).forEach(k => { if (this._LIM_BASE[k]) { const n = numero(a[k], this._LIM_BASE[k]); if (n !== undefined) o[k] = n; } }); return o; };
+    const aj = (window.CamadasBase && CamadasBase._est && CamadasBase._est.aj) || {};
+    Object.keys(aj).filter(id => /^[1-9][0-9]{0,11}$/.test(id)).slice(0, Math.max(0, 300 - Object.keys(camadas).length)).forEach(id => {
+      const o = ajustes(aj[id]); if (Object.keys(o).length) camadas['cb:' + id] = o;
+    });
+    const base = ajustes(this._base);
     return { camadas, base: Object.keys(base).length ? base : null };
   },
   _mostrarEstado() {

@@ -32,6 +32,13 @@ window.PgvParametros = {
     el.querySelectorAll('[data-sub]').forEach(b => { b.onclick = () => { this._sub = b.dataset.sub; this.abaParametros(); }; });
     return ({ tip: () => this._tip(), cub: () => this._cub(), dep: () => this._dep(), hom: () => this._hom(), cfg: () => this._cfg(), out: () => this._out() })[this._sub]();
   },
+  /** F008: corrigir um item já gravado grava sozinho a cada mudança; Concluir grava o que faltar, fecha e atualiza a lista */
+  _auto(el, ok, nao, corpo, salvar, depois, frase) {
+    return SalvamentoAutomatico.edicao({
+      raiz: el.firstElementChild, ok: el.querySelector(ok), nao: el.querySelector(nao), ler: () => ({ dados: corpo() }), salvar,
+      concluir: async (gravou, r) => { el.innerHTML = ''; if (gravou) { await depois(); this.msg(frase(r)); } },
+    });
+  },
   _excluir(rota, id, rotulo, depois) {
     const el = document.getElementById('pgv-pform');
     el.innerHTML = '<div class="pgv-caixa"><b>Excluir ' + this.E(rotulo) + '</b><div class="cdt-nota">Sai das listas e dos cálculos, mas fica guardado com quem excluiu e o motivo.</div>' +
@@ -67,11 +74,13 @@ window.PgvParametros = {
       '<div id="pgv-ftcampos">' + o.campos.concat([undefined]).map(c => lin(c)).join('') + '</div><button class="cdt-b" id="pgv-ftmais">＋ campo</button>' +
       '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-ftok">Gravar</button><button class="cdt-b" id="pgv-ftno">Cancelar</button></div></div>';
     el.querySelector('#pgv-ftmais').onclick = () => { const d = document.createElement('div'); d.innerHTML = lin(); el.querySelector('#pgv-ftcampos').appendChild(d.firstChild); };
+    const ler = () => ({ nome: el.querySelector('#pgv-ftnome').value.trim(),
+      campos: [...el.querySelectorAll('[data-campo]')].map(r => { const i = r.querySelectorAll('input'), t = r.querySelector('select').value; return { nome: i[0].value.trim(), tipo: t, opcoes: t === 'lista' ? i[1].value : undefined, obrigatorio: i[2].checked }; }).filter(c => c.nome) });
+    if (x) return this._auto(el, '#pgv-ftok', '#pgv-ftno', ler, d => this.req('PUT', '/tipologia/' + x.id, d), () => this._tip(), () => 'Tipologia “' + ler().nome + '” gravada.');
     el.querySelector('#pgv-ftno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#pgv-ftok').onclick = async () => {
-      const campos = [...el.querySelectorAll('[data-campo]')].map(r => { const i = r.querySelectorAll('input'), t = r.querySelector('select').value; return { nome: i[0].value.trim(), tipo: t, opcoes: t === 'lista' ? i[1].value : undefined, obrigatorio: i[2].checked }; }).filter(c => c.nome);
-      const corpo = { nome: el.querySelector('#pgv-ftnome').value.trim(), campos };
-      try { x ? await this.req('PUT', '/tipologia/' + x.id, corpo) : await this.req('POST', '/tipologias', corpo); el.innerHTML = ''; await this._tip(); this.msg('Tipologia “' + corpo.nome + '” gravada.'); }
+      const corpo = ler();
+      try { await this.req('POST', '/tipologias', corpo); el.innerHTML = ''; await this._tip(); this.msg('Tipologia “' + corpo.nome + '” gravada.'); }
       catch (e) { this.msg(e.message, true); }
     };
   },
@@ -102,10 +111,12 @@ window.PgvParametros = {
       '<div class="pgv-lin"><label>R$/m² <input type="text" id="pgv-fcval" style="width:100px" value="' + E(o.valor_m2 == null ? '' : this.n(o.valor_m2)) + '"></label><label>Coeficiente <input type="text" id="pgv-fccoef" style="width:70px" value="' + E(String(o.coeficiente).replace('.', ',')) + '"></label>' +
       '<label>Fonte <input type="text" id="pgv-fcfon" maxlength="200" style="width:220px" value="' + E(o.fonte || '') + '"></label><button class="cdt-b cdt-pri" id="pgv-fcok">Gravar</button><button class="cdt-b" id="pgv-fcno">Cancelar</button></div></div>';
     const v = id => el.querySelector('#' + id).value.trim();
+    const ler = () => ({ referencia: v('pgv-fcref'), tipologia: v('pgv-fctip'), estrutura: v('pgv-fcest'), padrao: v('pgv-fcpad'), valor_m2: v('pgv-fcval'), coeficiente: v('pgv-fccoef'), fonte: v('pgv-fcfon') });
+    const frase = r => 'CUB gravado: ' + r.tipologia + ' / ' + (r.estrutura || 'qualquer') + ' / ' + r.padrao + ', R$ ' + this.n(r.valor_m2) + '/m².';
+    if (x) return this._auto(el, '#pgv-fcok', '#pgv-fcno', ler, d => this.req('PUT', '/cub/' + x.id, d), () => this._cub(), frase);
     el.querySelector('#pgv-fcno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#pgv-fcok').onclick = async () => {
-      const corpo = { referencia: v('pgv-fcref'), tipologia: v('pgv-fctip'), estrutura: v('pgv-fcest'), padrao: v('pgv-fcpad'), valor_m2: v('pgv-fcval'), coeficiente: v('pgv-fccoef'), fonte: v('pgv-fcfon') };
-      try { const r = x ? await this.req('PUT', '/cub/' + x.id, corpo) : await this.req('POST', '/cub', corpo); el.innerHTML = ''; await this._cub(); this.msg('CUB gravado: ' + r.tipologia + ' / ' + (r.estrutura || 'qualquer') + ' / ' + r.padrao + ', R$ ' + this.n(r.valor_m2) + '/m².'); }
+      try { const r = await this.req('POST', '/cub', ler()); el.innerHTML = ''; await this._cub(); this.msg(frase(r)); }
       catch (e) { this.msg(e.message, true); }
     };
   },
@@ -133,10 +144,11 @@ window.PgvParametros = {
       '<label>até <input type="text" id="pgv-fdate" style="width:50px" placeholder="sem fim" value="' + E(o.idade_ate == null ? '' : o.idade_ate) + '"></label><label>Coeficiente <input type="text" id="pgv-fdcoef" style="width:70px" placeholder="0 a 1" value="' + E(o.coeficiente === '' ? '' : String(o.coeficiente).replace('.', ',')) + '"></label>' +
       '<label>Fonte <input type="text" id="pgv-fdfon" maxlength="200" style="width:180px" value="' + E(o.fonte || '') + '"></label><button class="cdt-b cdt-pri" id="pgv-fdok">Gravar</button><button class="cdt-b" id="pgv-fdno">Cancelar</button></div></div>';
     const v = id => el.querySelector('#' + id).value.trim();
+    const ler = () => ({ conservacao: v('pgv-fdcon'), idade_de: v('pgv-fdde'), idade_ate: v('pgv-fdate'), coeficiente: v('pgv-fdcoef'), fonte: v('pgv-fdfon') });
+    if (x) return this._auto(el, '#pgv-fdok', '#pgv-fdno', ler, d => this.req('PUT', '/depreciacao/' + x.id, d), () => this._dep(), () => 'Faixa de depreciação gravada.');
     el.querySelector('#pgv-fdno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#pgv-fdok').onclick = async () => {
-      const corpo = { conservacao: v('pgv-fdcon'), idade_de: v('pgv-fdde'), idade_ate: v('pgv-fdate'), coeficiente: v('pgv-fdcoef'), fonte: v('pgv-fdfon') };
-      try { x ? await this.req('PUT', '/depreciacao/' + x.id, corpo) : await this.req('POST', '/depreciacao', corpo); el.innerHTML = ''; await this._dep(); this.msg('Faixa de depreciação gravada.'); }
+      try { await this.req('POST', '/depreciacao', ler()); el.innerHTML = ''; await this._dep(); this.msg('Faixa de depreciação gravada.'); }
       catch (e) { this.msg(e.message, true); }
     };
   },
@@ -182,13 +194,19 @@ window.PgvParametros = {
       try { const r = await this.req('POST', '/formula/conferir', { formula: el.querySelector('#pgv-fhform').value }); out.style.color = '#1f6f43'; out.textContent = 'Fórmula certa. Nomes usados: ' + r.nomes.join(', '); }
       catch (e) { out.style.color = '#b23b00'; out.textContent = e.message; }
     };
-    el.querySelector('#pgv-fhok').onclick = async () => {
+    const ler = () => {
       const fatores = {}, paradigma = {};
       el.querySelectorAll('[data-fat]').forEach(r => { const i = r.querySelectorAll('input'), t = i[0].value.trim(), c = i[1].value.trim(), v = i[2].value.trim(); if (!t && !c && !v) return; (fatores[t] = fatores[t] || {})[c] = v; });
       el.querySelectorAll('[data-par]').forEach(r => { const i = r.querySelectorAll('input'); if (i[0].value.trim()) paradigma[i[0].value.trim()] = i[1].value.trim(); });
       const corpo = { nome: el.querySelector('#pgv-fhnome').value.trim(), formula: el.querySelector('#pgv-fhform').value, fatores, paradigma };
       if (el.querySelector('#pgv-fhtipos')) corpo.tipos = el.querySelector('#pgv-fhtipos').value.split(';').map(t => t.trim()).filter(Boolean);
-      try { x ? await this.req('PUT', '/homogeneizacao/' + x.id, corpo) : await this.req('POST', '/homogeneizacoes', corpo); el.innerHTML = ''; await this._hom(); this.msg('Homogeneização “' + corpo.nome + '” gravada.'); this.P()._s.homs = null; }
+      return corpo;
+    };
+    const depois = async () => { this.P()._s.homs = null; await this._hom(); }, frase = () => 'Homogeneização “' + ler().nome + '” gravada.';
+    if (x) return this._auto(el, '#pgv-fhok', '#pgv-fhno', ler, d => this.req('PUT', '/homogeneizacao/' + x.id, d), depois, frase);
+    el.querySelector('#pgv-fhok').onclick = async () => {
+      const corpo = ler();
+      try { await this.req('POST', '/homogeneizacoes', corpo); el.innerHTML = ''; await depois(); this.msg('Homogeneização “' + corpo.nome + '” gravada.'); }
       catch (e) { this.msg(e.message, true); }
     };
   },
@@ -205,12 +223,14 @@ window.PgvParametros = {
       '<div><label>Fórmula<br><textarea id="pgv-foform" rows="2" maxlength="1000" style="width:100%;font:13px ui-monospace,Consolas,monospace"' + (adm ? '' : ' readonly') + ' placeholder="ex.: area_adquirivel × vu × 0,5">' + E(c.formula || '') + '</textarea></label></div>' +
       '<div class="pgv-lin"><label>Base legal <input type="text" id="pgv-folei" maxlength="500" style="width:360px"' + (adm ? '' : ' readonly') + ' value="' + E(c.base_legal || '') + '"></label>' +
       '<label>Observação <input type="text" id="pgv-foobs" maxlength="1000" style="width:300px"' + (adm ? '' : ' readonly') + ' value="' + E(c.observacao || '') + '"></label></div>' +
-      (r.config ? '<div class="cdt-cinza" style="font-size:12px" id="pgv-foquem">Gravada por ' + E(r.config.atualizado_por_email || '') + ' em ' + new Date(r.config.atualizado_em).toLocaleString('pt-BR') + '</div>' : '<div class="cdt-cinza" style="font-size:12px">Ainda não há fórmula: o laudo mostra o potencial construtivo, mas não o valor da outorga.</div>') +
+      (r.config ? '<div class="cdt-cinza" style="font-size:12px" id="pgv-foquem">Gravada por ' + E(r.config.atualizado_por_email || '') + ' em ' + new Date(r.config.atualizado_em).toLocaleString('pt-BR') + '</div>' : '<div class="cdt-cinza" style="font-size:12px" id="pgv-foquem">Ainda não há fórmula: o laudo mostra o potencial construtivo, mas não o valor da outorga.</div>') +
       (adm ? '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-fook">Gravar</button></div>' : '') + '</div>';
-    if (el.querySelector('#pgv-fook')) el.querySelector('#pgv-fook').onclick = async () => {
-      try { await this.req('PUT', '/outorga', { formula: el.querySelector('#pgv-foform').value, base_legal: el.querySelector('#pgv-folei').value, observacao: el.querySelector('#pgv-foobs').value }); await this._out(); this.msg('Fórmula da outorga onerosa gravada.'); }
-      catch (e) { this.msg(e.message, true); }
-    };
+    if (adm) SalvamentoAutomatico.pagina({         // F008: grava sozinha a cada mudança
+      raiz: el.querySelector('#pgv-fout'), botao: el.querySelector('#pgv-fook'),
+      ler: () => ({ dados: { formula: el.querySelector('#pgv-foform').value, base_legal: el.querySelector('#pgv-folei').value, observacao: el.querySelector('#pgv-foobs').value } }),
+      salvar: d => this.req('PUT', '/outorga', d),
+      frase: r => { const q = el.querySelector('#pgv-foquem'); if (q && r) q.textContent = 'Gravada por ' + (r.atualizado_por_email || '') + ' em ' + new Date(r.atualizado_em).toLocaleString('pt-BR'); return 'Fórmula da outorga onerosa gravada.'; },
+    });
   },
 
   /* configuração da simulação */
@@ -233,12 +253,15 @@ window.PgvParametros = {
       (adm ? '<div class="pgv-lin"><button class="cdt-b cdt-pri" id="pgv-cfok">Gravar configuração</button></div>' : '') + '</div>';
     el.querySelectorAll('select[id^=pgv-cf]').forEach(s => { const i = el.querySelector('#' + s.id + '-atr'); if (i) s.onchange = () => { i.style.display = s.value === 'atr' ? '' : 'none'; }; });
     const fonte = id => { const v = el.querySelector('#' + id).value; if (!v) return null; if (v === 'atr') return { origem: 'atributo', campo: el.querySelector('#' + id + '-atr').value.trim() }; return { origem: 'bic', campo: v.slice(4) }; };
-    if (el.querySelector('#pgv-cfok')) el.querySelector('#pgv-cfok').onclick = async () => {
-      const edificacao = {}; this.CAMPOS_EDIF.forEach(([k]) => { const f = fonte('pgv-cfe-' + k); if (f) edificacao[k] = f; });
-      if (edificacao.idade) edificacao.idade_como = el.querySelector('#pgv-cfcomo').value;
-      try { await this.req('PUT', '/config', { iptu_atual: fonte('pgv-cfiptu'), uso: fonte('pgv-cfuso'), edificacao, cub_referencia: el.querySelector('#pgv-cfref').value }); await this._cfg(); this.msg('Configuração gravada.'); }
-      catch (e) { this.msg(e.message, true); }
-    };
+    if (adm) SalvamentoAutomatico.pagina({
+      raiz: el.querySelector('.pgv-caixa'), botao: el.querySelector('#pgv-cfok'),
+      ler: () => {
+        const edificacao = {}; this.CAMPOS_EDIF.forEach(([k]) => { const f = fonte('pgv-cfe-' + k); if (f) edificacao[k] = f; });
+        if (edificacao.idade) edificacao.idade_como = el.querySelector('#pgv-cfcomo').value;
+        return { dados: { iptu_atual: fonte('pgv-cfiptu'), uso: fonte('pgv-cfuso'), edificacao, cub_referencia: el.querySelector('#pgv-cfref').value } };
+      },
+      salvar: d => this.req('PUT', '/config', d), frase: () => 'Configuração gravada.',
+    });
   },
 
   /* ── aba Simulação de IPTU ────────────────────────────────────────────── */

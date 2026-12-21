@@ -30,7 +30,9 @@ const ViabilidadeCadastro = {
   _un(p, v) { return this._C().num(v, Number.isInteger(v) ? 0 : 2) + (p.unidade ? (p.unidade === '%' ? '%' : ' ' + p.unidade) : ''); },
   async _req(metodo, caminho, corpo) {
     const C = this._C(), cab = C._cab();
-    const r = await fetch(C._API + '/api/cadastro/' + C._ibge + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(C._API + '/api/cadastro/' + C._ibge + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
     if (!r.ok) { const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador altera o zoneamento.' : (j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e; }
     return j;
@@ -189,13 +191,14 @@ const ViabilidadeCadastro = {
         '<label class="vb-larga">Observação<input type="text" id="vbf-obs" maxlength="1000" value="' + E((z.regra && z.regra.observacao) || '') + '"></label>' +
         '<div class="cdt-nota vb-larga" style="margin:0">Deixe em branco o que a lei não define para esta zona: o campo em branco não é avaliado.</div>' +
         '<div class="cdt-acoes vb-larga"><button class="cdt-b cdt-pri" id="vbf-ok">Gravar parâmetros</button><button class="cdt-b" id="vbf-nao">Cancelar</button></div></div>';
-      cx.querySelector('#vbf-nao').onclick = () => modo('par');
-      cx.querySelector('#vbf-ok').onclick = async () => {
-        const par = {}; cx.querySelectorAll('[data-p]').forEach(i => { if (i.value.trim() !== '') par[i.dataset.p] = i.value.trim(); });
-        const bt = cx.querySelector('#vbf-ok'); bt.disabled = true;
-        try { await this._req('PUT', '/zoneamento/regra', { sigla, nome: cx.querySelector('#vbf-nome').value, parametros: par, base_legal: cx.querySelector('#vbf-lei').value, observacao: cx.querySelector('#vbf-obs').value }); await this.recarregar(); await this.abrirZona(sigla, fid, 'Parâmetros gravados.'); }
-        catch (e) { bt.disabled = false; msg(e.message, true); }
-      };
+      // F008: cada mudança grava sozinha; Concluir grava o que faltar e mostra a zona atualizada
+      SalvamentoAutomatico.edicao({
+        raiz: cx, ok: cx.querySelector('#vbf-ok'), nao: cx.querySelector('#vbf-nao'),
+        ler: () => { const par = {}; cx.querySelectorAll('[data-p]').forEach(i => { if (i.value.trim() !== '') par[i.dataset.p] = i.value.trim(); });
+          return { dados: { sigla, nome: cx.querySelector('#vbf-nome').value, parametros: par, base_legal: cx.querySelector('#vbf-lei').value, observacao: cx.querySelector('#vbf-obs').value } }; },
+        salvar: dd => this._req('PUT', '/zoneamento/regra', dd),
+        concluir: async gravou => { if (!gravou) return modo('par'); await this.recarregar(); await this.abrirZona(sigla, fid, 'Parâmetros gravados.'); },
+      });
     };
     if (g('vb-ed-atv')) g('vb-ed-atv').onclick = () => {
       if (!modo('atv')) return;
@@ -204,19 +207,21 @@ const ViabilidadeCadastro = {
         '<textarea id="vbf-atv" spellcheck="false">' + E(at.atividades.map(a => [this._fmtCnae(a.cnae), a.situacao, a.condicao || '', a.descricao || ''].join(' ; ').replace(/( ; )+$/, '')).join('\n')) + '</textarea></label>' +
         '<div class="cdt-nota vb-larga" style="margin:0">O código pode ser a divisão (2 dígitos), o grupo (3), a classe (4 ou 5) ou a subclasse (7). A lista gravada substitui a anterior desta zona. Até 2000 linhas.</div>' +
         '<div class="cdt-acoes vb-larga"><button class="cdt-b cdt-pri" id="vbf-ok">Gravar atividades</button><button class="cdt-b" id="vbf-nao">Cancelar</button></div></div>';
-      cx.querySelector('#vbf-nao').onclick = () => modo('atv');
-      cx.querySelector('#vbf-ok').onclick = async () => {
-        const lista = [], linhas = cx.querySelector('#vbf-atv').value.split(/\r?\n/);
-        for (let i = 0; i < linhas.length; i++) {
-          const t = linhas[i].trim(); if (!t) continue;
-          const c = t.split(t.includes('\t') ? '\t' : ';').map(s => s.trim()), sit = SITS[(c[1] || '').toLowerCase()];
-          if (!sit) return msg('Linha ' + (i + 1) + ': situação “' + (c[1] || '') + '” não reconhecida (use permitido, permissível ou proibido).', true);
-          lista.push({ cnae: c[0], situacao: sit, condicao: c[2] || null, descricao: c[3] || null });
-        }
-        const bt = cx.querySelector('#vbf-ok'); bt.disabled = true;
-        try { const o = await this._req('PUT', '/zoneamento/atividades', { sigla, atividades: lista }); await this.abrirZona(sigla, fid, o.atividades + (o.atividades === 1 ? ' atividade gravada.' : ' atividades gravadas.')); }
-        catch (e) { bt.disabled = false; msg(e.message, true); }
-      };
+      SalvamentoAutomatico.edicao({
+        raiz: cx, ok: cx.querySelector('#vbf-ok'), nao: cx.querySelector('#vbf-nao'),
+        ler: () => {
+          const lista = [], linhas = cx.querySelector('#vbf-atv').value.split(/\r?\n/);
+          for (let i = 0; i < linhas.length; i++) {
+            const t = linhas[i].trim(); if (!t) continue;
+            const c = t.split(t.includes('\t') ? '\t' : ';').map(s => s.trim()), sit = SITS[(c[1] || '').toLowerCase()];
+            if (!sit) return { falta: 'Linha ' + (i + 1) + ': situação “' + (c[1] || '') + '” não reconhecida (use permitido, permissível ou proibido).' };
+            lista.push({ cnae: c[0], situacao: sit, condicao: c[2] || null, descricao: c[3] || null });
+          }
+          return { dados: { sigla, atividades: lista } };
+        },
+        salvar: dd => this._req('PUT', '/zoneamento/atividades', dd),
+        concluir: async (gravou, o) => { if (!gravou) return modo('atv'); await this.abrirZona(sigla, fid, o.atividades + (o.atividades === 1 ? ' atividade gravada.' : ' atividades gravadas.')); },
+      });
     };
     if (g('vb-ex-regra')) g('vb-ex-regra').onclick = async () => {
       if (!window.confirm('Apagar os parâmetros e a tabela de atividades da zona ' + sigla + '? Os polígonos da zona continuam no mapa.')) return;
@@ -224,15 +229,18 @@ const ViabilidadeCadastro = {
     };
     if (g('vb-pol')) g('vb-pol').onclick = () => {
       if (!modo('pol')) return;
-      cx.innerHTML = '<div class="vb-form"><div class="cdt-nota vb-larga" style="margin:0">Polígono id ' + fid + ' da camada de zoneamento.</div><label>Sigla<input type="text" id="vbf-sig" maxlength="20" value="' + E(sigla) + '"></label><label>Nome<input type="text" id="vbf-nom" maxlength="120" value="' + E(z.nome || '') + '"></label>' +
+      cx.innerHTML = '<div class="vb-form"><div class="cdt-nota vb-larga" style="margin:0">Polígono id ' + fid + ' da camada de zoneamento. Informe o motivo: cada mudança grava sozinha com ele e entra no histórico.</div>' +
         '<label class="vb-larga">Motivo *<input type="text" id="vbf-mot" maxlength="300" placeholder="obrigatório, pelo menos 5 caracteres"></label>' +
+        '<label>Sigla<input type="text" id="vbf-sig" maxlength="20" value="' + E(sigla) + '"></label><label>Nome<input type="text" id="vbf-nom" maxlength="120" value="' + E(z.nome || '') + '"></label>' +
         '<div class="cdt-acoes vb-larga"><button class="cdt-b cdt-pri" id="vbf-ok">Gravar sigla e nome</button><button class="cdt-b" id="vbf-ex">🗑 Excluir este polígono</button><button class="cdt-b" id="vbf-nao">Cancelar</button></div></div>';
       const mot = () => { const v = cx.querySelector('#vbf-mot').value.trim(); if (v.length < 5) { msg('Informe o motivo (pelo menos 5 caracteres).', true); return null; } return v; };
-      cx.querySelector('#vbf-nao').onclick = () => modo('pol');
-      cx.querySelector('#vbf-ok').onclick = async () => {
-        const motivo = mot(); if (!motivo) return; const s2 = cx.querySelector('#vbf-sig').value.trim().toUpperCase();
-        try { await this._req('PUT', '/feicao/zonas/' + fid, { motivo, properties: { sigla: s2, nome: cx.querySelector('#vbf-nom').value.trim() } }); await this.recarregar(); await this.abrirZona(s2 || sigla, fid, 'Polígono atualizado.'); } catch (e) { msg(e.message, true); }
-      };
+      const props = () => ({ sigla: cx.querySelector('#vbf-sig').value.trim().toUpperCase(), nome: cx.querySelector('#vbf-nom').value.trim() });
+      SalvamentoAutomatico.edicaoComMotivo({
+        raiz: cx, ok: cx.querySelector('#vbf-ok'), nao: cx.querySelector('#vbf-nao'), motivo: cx.querySelector('#vbf-mot'), props,
+        salvar: dd => this._req('PUT', '/feicao/zonas/' + fid, dd),
+        concluir: async gravou => { if (!gravou) { msg('Nada foi alterado.', true); return false; } await this.recarregar(); await this.abrirZona(props().sigla || sigla, fid, 'Polígono atualizado.'); },
+        fechar: async gravou => { if (!gravou) return modo('pol'); await this.recarregar(); await this.abrirZona(props().sigla || sigla, fid, 'Polígono atualizado.'); },
+      });
       cx.querySelector('#vbf-ex').onclick = async () => {
         const motivo = mot(); if (!motivo) return;
         try { await this._req('DELETE', '/feicao/zonas/' + fid, { motivo }); await this.recarregar(); d.remove(); C._status('Polígono id ' + fid + ' da zona ' + sigla + ' excluído; o registro está no histórico.'); } catch (e) { msg(e.message, true); }
