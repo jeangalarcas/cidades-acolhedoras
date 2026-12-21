@@ -9,6 +9,9 @@
  * • Formulários configuráveis com campos e grupos de perguntas em sequência, permissões, pré-visualização e teste (máscaras,
  *   arquivo, data, ponto no mapa e imóvel do cadastro pelo mapa ou pela pesquisa).
  * • Grupos de perguntas, categorias e subcategorias (cor, ícone PNG/JPEG, privada) e equipes.
+ * • Salvamento automático (F008): equipe, categoria, grupo e formulário já cadastrados gravam sozinhos a cada mudança (Concluir e
+ *   Fechar); o ícone grava ao ser escolhido ou tirado; o rascunho do fluxo cadastrado grava sozinho a cada mudança no desenho, nos
+ *   dados e no painel do elemento (que vale na hora, sem botão Aplicar). A versão ativa só muda no botão Ativar. Item novo: botão.
  */
 window.ProcessoDigital = {
   BPMN: 'https://unpkg.com/bpmn-js@18.33.1/dist/',
@@ -19,7 +22,9 @@ window.ProcessoDigital = {
   _base() { const C = this._C(); return C._API + '/api/processo/' + C._ibge; },
   async _req(metodo, caminho, corpo, bruto) {
     const C = this._C(), h = Object.assign(corpo && !bruto ? { 'Content-Type': 'application/json' } : {}, bruto ? { 'Content-Type': bruto.type || 'application/octet-stream' } : {}, C._cab());
-    const r = await fetch(this._base() + caminho, { method: metodo, headers: h, body: bruto ? bruto : corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(this._base() + caminho, { method: metodo, headers: h, body: bruto ? bruto : corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
     if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : (j && j.erro) || ('erro ' + r.status)), { status: r.status, dados: j });
     return j;
@@ -65,14 +70,15 @@ window.ProcessoDigital = {
     d.innerHTML = '<div class="cdt-jan"><div class="cdt-barra"><b>Processo digital e fluxos</b><span style="flex:1"></span><button class="cdt-b" id="prc-fechar">Fechar</button></div><div class="cdt-folha">' +
       '<div class="prc-abas">' + [['solicitacoes', 'Solicitações'], ['fluxos', 'Fluxos (BPMN)'], ['formularios', 'Formulários'], ['grupos', 'Grupos de perguntas'], ['categorias', 'Categorias'], ['equipes', 'Equipes']].map(([k, t]) => '<button class="cdt-b" data-aba="' + k + '">' + t + '</button>').join('') + '</div>' +
       '<div id="prc-msg" style="font-size:12.5px;min-height:16px"></div><div id="prc-corpo"></div></div></div>';
-    d.querySelector('#prc-fechar').onclick = () => this.fechar();
+    d.querySelector('#prc-fechar').onclick = async () => { if (await this._soltarFluxo()) this.fechar(); };
     d.querySelectorAll('[data-aba]').forEach(b => { b.onclick = () => this._aba(b.dataset.aba); });
     await this._aba(this._s.aba);
   },
   fechar() { this._fimMapa(); this._destruir(); if (this._fimMapaSol) this._fimMapaSol(true); const d = document.getElementById('prc-modal'); if (d) d.remove(); },
   _ocultar(on) { const d = document.getElementById('prc-modal'); if (d) d.style.display = on ? 'none' : ''; },
-  _destruir() { if (this._modeler) { try { this._modeler.destroy(); } catch (_) {} this._modeler = null; } },
+  _destruir() { this._flAplicar = null; if (this._modeler) { try { this._modeler.destroy(); } catch (_) {} this._modeler = null; } },
   async _aba(a) {
+    if (!(await this._soltarFluxo())) return;
     this._destruir(); this._s.aba = a; this._msg('');
     document.querySelectorAll('#prc-modal [data-aba]').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
     try {
@@ -99,10 +105,17 @@ window.ProcessoDigital = {
     el.innerHTML = '<div class="prc-cx" id="prc-eqf"><b>' + (q ? 'Corrigir a equipe' : 'Nova equipe') + '</b><div class="prc-lin"><label>Nome <input type="text" id="prc-eqnome" style="width:240px" value="' + E(o.nome) + '"></label>' +
       '<label>Descrição <input type="text" id="prc-eqdesc" style="width:320px" value="' + E(o.descricao || '') + '"></label></div><label>E-mails dos membros (um por linha)<br><textarea id="prc-eqmem" rows="4" style="width:420px">' + E(o.membros.join('\n')) + '</textarea></label>' +
       '<div class="prc-lin"><button class="cdt-b cdt-pri" id="prc-eqok">Gravar</button><button class="cdt-b" id="prc-eqno">Cancelar</button></div></div>';
+    const ler = () => ({ nome: el.querySelector('#prc-eqnome').value, descricao: el.querySelector('#prc-eqdesc').value, membros: el.querySelector('#prc-eqmem').value });
+    if (q) {       // F008: a equipe já cadastrada grava sozinha a cada mudança
+      SalvamentoAutomatico.edicao({ raiz: el.firstElementChild, ok: el.querySelector('#prc-eqok'), nao: el.querySelector('#prc-eqno'), ler: () => ({ dados: ler() }),
+        salvar: d => this._req('PUT', '/equipe/' + q.id, d),
+        concluir: async gravou => { if (!gravou) { el.innerHTML = ''; return; } const nome = ler().nome.trim(); await this._aba('equipes'); this._msg('Equipe “' + nome + '” gravada.'); } });
+      return;
+    }
     el.querySelector('#prc-eqno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#prc-eqok').onclick = async () => {
-      const c = { nome: el.querySelector('#prc-eqnome').value, descricao: el.querySelector('#prc-eqdesc').value, membros: el.querySelector('#prc-eqmem').value };
-      try { q ? await this._req('PUT', '/equipe/' + q.id, c) : await this._req('POST', '/equipes', c); await this._aba('equipes'); this._msg('Equipe “' + c.nome.trim() + '” gravada.'); } catch (e) { this._msg(e.message, true); }
+      const c = ler();
+      try { await this._req('POST', '/equipes', c); await this._aba('equipes'); this._msg('Equipe “' + c.nome.trim() + '” gravada.'); } catch (e) { this._msg(e.message, true); }
     };
   },
   async _excluirSimples(rota, ok) { try { await this._req('DELETE', rota); await this._aba(this._s.aba); this._msg(ok); } catch (e) { this._msg(e.message, true); } },
@@ -127,15 +140,30 @@ window.ProcessoDigital = {
       '<label>Dentro de <select id="prc-catpai"><option value="">— (categoria principal)</option>' + principais.map(x => '<option value="' + x.id + '"' + (o.pai_id === x.id ? ' selected' : '') + '>' + E(x.nome) + '</option>').join('') + '</select></label>' +
       '<label>Cor <input type="color" id="prc-catcor" value="' + E(o.cor || '#244a7a') + '"></label><label><input type="checkbox" id="prc-catpriv"' + (o.privada ? ' checked' : '') + '> privada (só a equipe vê no aplicativo)</label>' +
       '<label>Ordem <input type="text" id="prc-catord" style="width:50px" value="' + E(String(o.ordem || 0)) + '"></label></div>' +
-      '<div class="prc-lin"><label>Ícone (PNG ou JPEG, até 200 KB) <input type="file" id="prc-catico" accept=".png,.jpg,.jpeg,image/png,image/jpeg"></label>' + (c && c.tem_icone ? this._icone(c) + ' <label><input type="checkbox" id="prc-catsemico"> tirar o ícone</label>' : '') + '</div>' +
+      '<div class="prc-lin" data-sem-auto><label>Ícone (PNG ou JPEG, até 200 KB) <input type="file" id="prc-catico" accept=".png,.jpg,.jpeg,image/png,image/jpeg"></label>' +
+        (c ? '<span id="prc-catimg">' + this._icone(c) + '</span> <button class="cdt-b" id="prc-cattira"' + (c.tem_icone ? '' : ' hidden') + '>Tirar o ícone</button>' : '') + '</div>' +
       '<div class="prc-lin"><button class="cdt-b cdt-pri" id="prc-catok">Gravar</button><button class="cdt-b" id="prc-catno">Cancelar</button></div></div>';
-    el.querySelector('#prc-catno').onclick = () => { el.innerHTML = ''; };
-    el.querySelector('#prc-catok').onclick = async () => {
-      const q = x => el.querySelector(x), corpo = { nome: q('#prc-catnome').value, pai_id: q('#prc-catpai').value || null, cor: q('#prc-catcor').value, privada: q('#prc-catpriv').checked, ordem: q('#prc-catord').value };
+    const q = x => el.querySelector(x), ler = () => ({ nome: q('#prc-catnome').value, pai_id: q('#prc-catpai').value || null, cor: q('#prc-catcor').value, privada: q('#prc-catpriv').checked, ordem: q('#prc-catord').value });
+    if (c) {       // F008: a categoria já cadastrada grava sozinha; o ícone grava na hora em que é escolhido ou tirado
+      let icone = false;
+      const img = v => { q('#prc-catimg').innerHTML = v ? '<img class="prc-ico" alt="" src="' + this._base() + '/categoria/' + c.id + '/icone?v=' + Date.now() + '">' : ''; q('#prc-cattira').hidden = !v; icone = true; };
+      q('#prc-catico').onchange = async () => {
+        const arq = q('#prc-catico').files[0]; if (!arq) return;
+        try { await this._req('PUT', '/categoria/' + c.id + '/icone', null, arq); img(true); this._msg('Ícone gravado.'); } catch (e) { this._msg('Ícone não gravado: ' + e.message, true); }
+        q('#prc-catico').value = '';
+      };
+      q('#prc-cattira').onclick = async () => { try { await this._req('DELETE', '/categoria/' + c.id + '/icone'); img(false); this._msg('Ícone retirado.'); } catch (e) { this._msg('Ícone não retirado: ' + e.message, true); } };
+      SalvamentoAutomatico.edicao({ raiz: el.firstElementChild, ok: q('#prc-catok'), nao: q('#prc-catno'), ler: () => ({ dados: ler() }),
+        salvar: d => this._req('PUT', '/categoria/' + c.id, d),
+        concluir: async gravou => { if (!gravou && !icone) { el.innerHTML = ''; return; } const nome = ler().nome.trim(); await this._aba('categorias'); this._msg('Categoria “' + nome + '” gravada.'); } });
+      return;
+    }
+    q('#prc-catno').onclick = () => { el.innerHTML = ''; };
+    q('#prc-catok').onclick = async () => {
+      const corpo = ler();
       try {
-        const r = c ? await this._req('PUT', '/categoria/' + c.id, corpo) : await this._req('POST', '/categorias', corpo), id = c ? c.id : r.id, arq = q('#prc-catico').files[0];
-        if (arq) await this._req('PUT', '/categoria/' + id + '/icone', null, arq);
-        else if (q('#prc-catsemico') && q('#prc-catsemico').checked) await this._req('DELETE', '/categoria/' + id + '/icone');
+        const r = await this._req('POST', '/categorias', corpo), arq = q('#prc-catico').files[0];
+        if (arq) await this._req('PUT', '/categoria/' + r.id + '/icone', null, arq);
         await this._aba('categorias'); this._msg('Categoria “' + corpo.nome.trim() + '” gravada.');
       } catch (e) { this._msg(e.message, true); }
     };
@@ -155,8 +183,9 @@ window.ProcessoDigital = {
       '<div class="prc-lin" data-vis="opcoes"' + (c.tipo === 'multipla' || c.tipo === 'unica' ? '' : ' hidden') + '><label>Opções (uma por linha)<br><textarea data-k="opcoes" rows="3" style="width:300px">' + E((c.opcoes || []).join('\n')) + '</textarea></label></div></div>';
   },
   _botoesCampo() { return ' <span style="flex:1"></span><button class="cdt-b" data-mv="-1" title="Subir">↑</button><button class="cdt-b" data-mv="1" title="Descer">↓</button><button class="cdt-b" data-rm title="Tirar">✕</button>'; },
-  /** lista de campos editável; comGrupos: o formulário também aceita grupos de perguntas */
-  _editorCampos(el, itens, comGrupos) {
+  /** lista de campos editável; comGrupos: o formulário também aceita grupos de perguntas; aoMudar: depois de incluir, mover ou tirar */
+  _editorCampos(el, itens, comGrupos, aoMudar) {
+    const mudou = () => { if (aoMudar) aoMudar(); };
     const st = { itens: (itens || []).map(x => Object.assign({}, x)) };
     const ler = () => { st.itens = [...el.querySelectorAll('.prc-campo')].map(d => {
       if (d.dataset.grupo) return { id: d.dataset.cid || undefined, grupo_id: Number(d.dataset.grupo) };
@@ -166,12 +195,15 @@ window.ProcessoDigital = {
     const desenha = () => {
       el.innerHTML = '<div id="prc-campos">' + st.itens.map((c, i) => this._campoHtml(c, i, comGrupos)).join('') + '</div><div class="prc-lin"><button class="cdt-b" data-add="campo">＋ Pergunta</button>' +
         (comGrupos ? '<select data-k="grupo-add"><option value="">grupo de perguntas…</option>' + this._s.grupos.map(g => '<option value="' + g.id + '">' + this.esc(g.nome) + '</option>').join('') + '</select><button class="cdt-b" data-add="grupo">＋ Grupo</button>' : '') + '</div>';
-      el.querySelector('[data-add="campo"]').onclick = () => { ler(); st.itens.push({ rotulo: '', tipo: 'texto' }); desenha(); };
-      if (comGrupos) el.querySelector('[data-add="grupo"]').onclick = () => { const g = el.querySelector('[data-k="grupo-add"]').value; if (!g) return; ler(); st.itens.push({ grupo_id: Number(g) }); desenha(); };
+      el.querySelector('[data-add="campo"]').onclick = () => { ler(); st.itens.push({ rotulo: '', tipo: 'texto' }); desenha(); mudou(); };
+      // o grupo incluído ganha já o identificador (g + posição, ou o próximo livre): não muda se for movido nem colide com outro grupo
+      if (comGrupos) el.querySelector('[data-add="grupo"]').onclick = () => { const g = el.querySelector('[data-k="grupo-add"]').value; if (!g) return; ler();
+        const usados = new Set(st.itens.map(x => x.id).filter(Boolean)); let k = st.itens.length + 1; while (usados.has('g' + k)) k++;
+        st.itens.push({ id: 'g' + k, grupo_id: Number(g) }); desenha(); mudou(); };
       el.querySelectorAll('.prc-campo').forEach(d => {
         const i = +d.dataset.ci;
-        d.querySelectorAll('[data-mv]').forEach(b => { b.onclick = () => { ler(); const j = i + Number(b.dataset.mv); if (j < 0 || j >= st.itens.length) return; [st.itens[i], st.itens[j]] = [st.itens[j], st.itens[i]]; desenha(); }; });
-        d.querySelector('[data-rm]').onclick = () => { ler(); st.itens.splice(i, 1); desenha(); };
+        d.querySelectorAll('[data-mv]').forEach(b => { b.onclick = () => { ler(); const j = i + Number(b.dataset.mv); if (j < 0 || j >= st.itens.length) return; [st.itens[i], st.itens[j]] = [st.itens[j], st.itens[i]]; desenha(); mudou(); }; });
+        d.querySelector('[data-rm]').onclick = () => { ler(); st.itens.splice(i, 1); desenha(); mudou(); };
         const t = d.querySelector('[data-k="tipo"]'); if (t) t.onchange = () => { d.querySelector('[data-vis="texto"]').hidden = t.value !== 'texto'; d.querySelector('[data-vis="opcoes"]').hidden = !(t.value === 'multipla' || t.value === 'unica'); };
       });
     };
@@ -195,12 +227,27 @@ window.ProcessoDigital = {
     el.innerHTML = '<div class="prc-cx" id="prc-grf"><b>' + (g ? 'Corrigir o grupo' : 'Novo grupo de perguntas') + '</b><div class="prc-lin"><label>Nome <input type="text" id="prc-grnome" style="width:240px" value="' + E(o.nome) + '"></label>' +
       '<label>Descrição <input type="text" id="prc-grdesc" style="width:320px" value="' + E(o.descricao || '') + '"></label></div><div id="prc-grcampos"></div>' +
       '<div class="prc-lin"><button class="cdt-b cdt-pri" id="prc-grok">Gravar</button><button class="cdt-b" id="prc-grno">Cancelar</button></div></div>';
-    const lerCampos = this._editorCampos(el.querySelector('#prc-grcampos'), o.campos, false);
+    let form = null;
+    const lerCampos = this._editorCampos(el.querySelector('#prc-grcampos'), o.campos, false, () => form && form.mudou());
+    const ler = () => ({ nome: el.querySelector('#prc-grnome').value, descricao: el.querySelector('#prc-grdesc').value, campos: lerCampos() });
+    if (g) {       // F008: o grupo já cadastrado grava sozinho a cada mudança (inclusive incluir, mover e tirar perguntas)
+      form = SalvamentoAutomatico.edicao({ raiz: el.firstElementChild, ok: el.querySelector('#prc-grok'), nao: el.querySelector('#prc-grno'),
+        ler: () => { const c = ler(), f = this._faltaCampos(c.campos); return f ? { falta: f } : { dados: c }; },
+        salvar: d => this._req('PUT', '/grupo/' + g.id, d),
+        concluir: async gravou => { if (!gravou) { el.innerHTML = ''; return; } const nome = ler().nome.trim(); await this._aba('grupos'); this._msg('Grupo “' + nome + '” gravado.'); } });
+      return;
+    }
     el.querySelector('#prc-grno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#prc-grok').onclick = async () => {
-      const c = { nome: el.querySelector('#prc-grnome').value, descricao: el.querySelector('#prc-grdesc').value, campos: lerCampos() };
-      try { g ? await this._req('PUT', '/grupo/' + g.id, c) : await this._req('POST', '/grupos', c); await this._aba('grupos'); this._msg('Grupo “' + c.nome.trim() + '” gravado.'); } catch (e) { this._msg(e.message, true); }
+      const c = ler();
+      try { await this._req('POST', '/grupos', c); await this._aba('grupos'); this._msg('Grupo “' + c.nome.trim() + '” gravado.'); } catch (e) { this._msg(e.message, true); }
     };
+  },
+  /** o que ainda falta numa lista de campos para gravar (a pergunta recém-incluída sem texto, a lista sem duas opções) */
+  _faltaCampos(cs) {
+    const i = cs.findIndex(x => x.grupo_id == null && !String(x.rotulo || '').trim()); if (i >= 0) return 'Escreva a pergunta do item ' + (i + 1) + ' para gravar.';
+    const j = cs.findIndex(x => (x.tipo === 'multipla' || x.tipo === 'unica') && (x.opcoes || []).length < 2); if (j >= 0) return 'Informe ao menos duas opções no item ' + (j + 1) + ' para gravar.';
+    return null;
   },
 
   /* ── formulários ───────────────────────────────────────────────────────── */
@@ -225,12 +272,21 @@ window.ProcessoDigital = {
       '<label>Descrição <input type="text" id="prc-fodesc" style="width:340px" value="' + E(o.descricao || '') + '"></label></div><div id="prc-focampos"></div>' +
       '<div class="prc-cx"><b>Permissões</b><div class="prc-lin"><span style="width:80px">Ver</span>' + this._perms('pver', o.permissoes.ver) + '</div><div class="prc-lin"><span style="width:80px">Preencher</span>' + this._perms('ppre', o.permissoes.preencher) + '</div></div>' +
       '<div class="prc-lin"><button class="cdt-b cdt-pri" id="prc-fook">Gravar</button><button class="cdt-b" id="prc-fono">Cancelar</button></div></div>';
-    const lerCampos = this._editorCampos(el.querySelector('#prc-focampos'), o.itens, true);
+    let form = null;
+    const lerCampos = this._editorCampos(el.querySelector('#prc-focampos'), o.itens, true, () => form && form.mudou());
+    const marc = k => [...el.querySelectorAll('[data-' + k + ']')].filter(x => x.checked).map(x => x.dataset[k]);
+    const ler = () => ({ nome: el.querySelector('#prc-fonome').value, descricao: el.querySelector('#prc-fodesc').value, itens: lerCampos(), permissoes: { ver: marc('pver'), preencher: marc('ppre') } });
+    if (f) {       // F008: o formulário já cadastrado grava sozinho a cada mudança (campos, grupos e permissões)
+      form = SalvamentoAutomatico.edicao({ raiz: el.firstElementChild, ok: el.querySelector('#prc-fook'), nao: el.querySelector('#prc-fono'),
+        ler: () => { const c = ler(), x = this._faltaCampos(c.itens); return x ? { falta: x } : { dados: c }; },
+        salvar: d => this._req('PUT', '/formulario/' + f.id, d),
+        concluir: async gravou => { if (!gravou) { el.innerHTML = ''; return; } const nome = ler().nome.trim(); await this._aba('formularios'); this._msg('Formulário “' + nome + '” gravado.'); } });
+      return;
+    }
     el.querySelector('#prc-fono').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#prc-fook').onclick = async () => {
-      const marc = k => [...el.querySelectorAll('[data-' + k + ']')].filter(x => x.checked).map(x => x.dataset[k]);
-      const c = { nome: el.querySelector('#prc-fonome').value, descricao: el.querySelector('#prc-fodesc').value, itens: lerCampos(), permissoes: { ver: marc('pver'), preencher: marc('ppre') } };
-      try { f ? await this._req('PUT', '/formulario/' + f.id, c) : await this._req('POST', '/formularios', c); await this._aba('formularios'); this._msg('Formulário “' + c.nome.trim() + '” gravado.'); } catch (e) { this._msg(e.message, true); }
+      const c = ler();
+      try { await this._req('POST', '/formularios', c); await this._aba('formularios'); this._msg('Formulário “' + c.nome.trim() + '” gravado.'); } catch (e) { this._msg(e.message, true); }
     };
   },
   /* pré-visualização: o formulário como o requerente vê, com a conferência das respostas no servidor (nada é gravado) */
@@ -323,6 +379,7 @@ window.ProcessoDigital = {
     '<bpmndi:BPMNEdge id="Ligacao_4_di" bpmnElement="Ligacao_4"><di:waypoint x="440" y="243"/><di:waypoint x="440" y="288"/><di:waypoint x="542" y="288"/></bpmndi:BPMNEdge>' +
     '</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>',
   async _editor(f) {
+    if (!(await this._soltarFluxo())) return;
     const s = this._s, el = document.getElementById('prc-fled'), E = x => this.esc(x), adm = s.adm;
     const o = f || { id: null, nome: '', descricao: '', categoria_id: null, perfis: ['usuario'], xml: null, propriedades: { Deferido: { resultado: 'deferido' }, Indeferido: { resultado: 'indeferido' } }, versao_ativa: null, versoes: [] };
     this._fl = { id: o.id, props: JSON.parse(JSON.stringify(o.propriedades || {})), sel: null };
@@ -333,9 +390,10 @@ window.ProcessoDigital = {
       '<div class="prc-lin"><label>Descrição <input type="text" id="prc-fldesc" style="width:520px" value="' + E(o.descricao || '') + '"' + (adm ? '' : ' readonly') + '></label></div>' +
       '<div class="prc-lin">Perfis com acesso: ' + Object.keys(P).map(k => '<label><input type="checkbox" data-flperf="' + k + '"' + (o.perfis.includes(k) ? ' checked' : '') + (adm ? '' : ' disabled') + '> ' + E(P[k]) + '</label>').join(' ') + '</div>' +
       '<div class="prc-ed"><div id="prc-canvas"></div><div id="prc-props"><div class="cdt-nota">Clique num elemento do desenho para ver e mudar as propriedades dele.</div></div></div>' +
-      '<div class="prc-lin">' + (adm ? '<button class="cdt-b cdt-pri" id="prc-flgrav">Gravar rascunho</button><button class="cdt-b" id="prc-flativ">Ativar</button>' + (o.versao_ativa ? '<button class="cdt-b" id="prc-fldesat">Desativar</button>' : '') +
+      '<div class="prc-lin">' + (adm ? '<button class="cdt-b cdt-pri" id="prc-flgrav">Gravar rascunho</button><button class="cdt-b" id="prc-fltentar" hidden>Tentar agora</button><button class="cdt-b" id="prc-flativ">Ativar</button>' + (o.versao_ativa ? '<button class="cdt-b" id="prc-fldesat">Desativar</button>' : '') +
         '<label class="cdt-b" style="cursor:pointer">Importar .bpmn <input type="file" id="prc-flimp" accept=".bpmn,.xml" hidden></label>' : '') + '<button class="cdt-b" id="prc-flbaixa">Baixar .bpmn</button>' +
         (adm && o.id ? '<button class="cdt-b" id="prc-flex">Excluir</button>' : '') + '<button class="cdt-b" id="prc-flno">Fechar o editor</button></div>' +
+      (adm ? '<div class="sa-estado" id="prc-flest" role="status" aria-live="polite">' + (o.id ? '' : 'O fluxo novo é criado no botão “Gravar rascunho”; depois disso cada mudança no rascunho grava sozinha.') + '</div>' : '') +
       (o.versoes.length ? '<div class="cdt-cinza" id="prc-flvers">Versões ativadas: ' + o.versoes.map(v => 'nº ' + v.versao + ' em ' + new Date(v.ativado_em).toLocaleString('pt-BR') + ' por ' + E(v.ativado_por_email || '')).join(' · ') + '</div>' : '') +
       '<div id="prc-flconf"></div></div>';
     try { await this._bpmnJs(); } catch (e) { return this._msg(e.message, true); }
@@ -347,17 +405,24 @@ window.ProcessoDigital = {
     this._modeler.on('selection.changed', e => this._painel(e.newSelection.length === 1 ? e.newSelection[0] : null));
     if (o.conferencia) this._conferencia(o.conferencia);
     const sel = x => el.querySelector(x);
-    sel('#prc-flno').onclick = () => { this._destruir(); el.innerHTML = ''; };
+    sel('#prc-flno').onclick = async () => { const a = this._flAuto; if (!(await this._soltarFluxo())) return; if (a && a.gravou) return this._aba('fluxos'); this._destruir(); el.innerHTML = ''; };   // gravou: a lista mostra o rascunho novo
     sel('#prc-flbaixa').onclick = async () => { const { xml } = await this._modeler.saveXML({ format: true }), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([xml], { type: 'application/xml' }));
       a.download = (sel('#prc-flnome').value.trim() || 'fluxo').replace(/[^\p{L}\p{N}._-]+/gu, '_') + '.bpmn'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); };
     if (!adm) return;
+    if (o.id) this._autoFluxo(o.id);
+    // F008: cada mudança no desenho (comando do editor), nos dados do fluxo e no painel do elemento grava o rascunho sozinha.
+    // Só o rascunho: a versão ativa (a que as solicitações usam) só muda no botão Ativar.
+    this._modeler.on('commandStack.changed', () => this._mudouFluxo());
+    sel('#prc-flf').addEventListener('change', e => { const t = e.target; if (t.closest('#prc-props, #prc-flconf') || t.id === 'prc-flimp' || !t.closest('.prc-lin')) return; this._mudouFluxo(); });
     sel('#prc-flgrav').onclick = () => this._gravar();
     sel('#prc-flativ').onclick = async () => { const id = await this._gravar(); if (!id) return;
       try { const r = await this._req('POST', '/fluxo/' + id + '/ativar'); await this._aba('fluxos'); await this._editor(await this._req('GET', '/fluxo/' + id)); this._msg('Fluxo ativado: versão ' + r.versao + '.'); }
       catch (e) { if (e.dados && e.dados.conferencia) this._conferencia(e.dados.conferencia); this._msg(e.message, true); } };
-    if (sel('#prc-fldesat')) sel('#prc-fldesat').onclick = async () => { try { await this._req('POST', '/fluxo/' + o.id + '/desativar'); await this._aba('fluxos'); await this._editor(await this._req('GET', '/fluxo/' + o.id)); this._msg('Fluxo desativado.'); } catch (e) { this._msg(e.message, true); } };
+    if (sel('#prc-fldesat')) sel('#prc-fldesat').onclick = async () => { if (!(await this._soltarFluxo())) return; try { await this._req('POST', '/fluxo/' + o.id + '/desativar'); await this._aba('fluxos'); await this._editor(await this._req('GET', '/fluxo/' + o.id)); this._msg('Fluxo desativado.'); } catch (e) { this._msg(e.message, true); } };
     sel('#prc-flimp').onchange = async e => { const a = e.target.files[0]; if (!a) return;
-      try { await this._modeler.importXML(await a.text()); this._modeler.get('canvas').zoom('fit-viewport', 'auto'); this._msg('Arquivo ' + a.name + ' importado; grave o rascunho para guardar.'); } catch (x) { this._msg('Arquivo BPMN inválido: ' + x.message, true); } };
+      try { await this._modeler.importXML(await a.text()); this._modeler.get('canvas').zoom('fit-viewport', 'auto');
+        this._msg('Arquivo ' + a.name + ' importado' + (this._fl.id ? '.' : '; grave o rascunho para guardar.')); this._mudouFluxo(); } catch (x) { this._msg('Arquivo BPMN inválido: ' + x.message, true); }
+      e.target.value = ''; };
     if (sel('#prc-flex')) sel('#prc-flex').onclick = () => {
       const cx = sel('#prc-flconf'); cx.innerHTML = '<div class="prc-cx" id="prc-flxcx"><b>Excluir o fluxo</b><div class="cdt-nota">Sai da lista e deixa de valer; as versões ficam guardadas com quem excluiu e o motivo.</div>' +
         '<div class="prc-lin"><label>Motivo <input type="text" id="prc-flxmot" maxlength="500" style="width:320px"></label><button class="cdt-b cdt-pri" id="prc-flxok">Excluir</button><button class="cdt-b" id="prc-flxno">Cancelar</button></div></div>';
@@ -381,16 +446,73 @@ window.ProcessoDigital = {
     });
     return { nos, ligacoes };
   },
-  async _gravar() {
-    const el = document.getElementById('prc-fled'), sel = x => el.querySelector(x);
+  /** o rascunho como está no editor (desenho, dados do fluxo e propriedades), ou null */
+  async _corpoFluxo() {
+    const el = document.getElementById('prc-fled'), sel = x => el && el.querySelector(x); if (!sel('#prc-flnome') || !this._modeler) return null;
     let xml; try { xml = (await this._modeler.saveXML({ format: true })).xml; } catch (e) { this._msg(e.message, true); return null; }
-    const corpo = { nome: sel('#prc-flnome').value, descricao: sel('#prc-fldesc').value, categoria_id: sel('#prc-flcat').value || null, perfis: [...el.querySelectorAll('[data-flperf]')].filter(x => x.checked).map(x => x.dataset.flperf),
-      xml, modelo: this._modelo(), propriedades: this._fl.props };
+    return { nome: sel('#prc-flnome').value, descricao: sel('#prc-fldesc').value, categoria_id: sel('#prc-flcat').value || null, perfis: [...el.querySelectorAll('[data-flperf]')].filter(x => x.checked).map(x => x.dataset.flperf),
+      xml, modelo: this._modelo(), propriedades: JSON.parse(JSON.stringify(this._fl.props)) };
+  },
+  /** "Gravar rascunho" (fluxo novo: cria) / "Gravar agora" (fluxo cadastrado: grava já, na fila do salvamento automático); devolve o id */
+  async _gravar() {
+    const corpo = await this._corpoFluxo(); if (!corpo) return null;
+    const a = this._flAuto, fim = c => { this._conferencia(c); this._msg('Rascunho gravado' + (c.erros.length ? ', com ' + c.erros.length + ' erro(s) a corrigir antes de ativar.' : '.')); };
+    if (a && a.id === this._fl.id) {
+      a.seq++; a.sv.mudou(corpo); a.pintar('salvando', {});
+      const r = await a.sv.concluir();
+      if (r.estado !== 'salvo') { this._msg('O rascunho não foi gravado: ' + ((r.info && r.info.mensagem) || 'tente de novo') + '.', true); return null; }
+      if (r.info && r.info.resposta) fim(r.info.resposta.conferencia);
+      return a.id;
+    }
     try {
-      const r = this._fl.id ? await this._req('PUT', '/fluxo/' + this._fl.id, corpo) : await this._req('POST', '/fluxos', corpo);
-      this._fl.id = r.id; this._conferencia(r.conferencia); this._msg('Rascunho gravado' + (r.conferencia.erros.length ? ', com ' + r.conferencia.erros.length + ' erro(s) a corrigir antes de ativar.' : '.'));
+      const r = await this._req('POST', '/fluxos', corpo);
+      this._fl.id = r.id; fim(r.conferencia); this._autoFluxo(r.id);
       return r.id;
     } catch (e) { this._msg(e.message, true); return null; }
+  },
+  /** salvamento automático do rascunho de um fluxo cadastrado (F008): uma gravação por vez, sempre a versão mais nova */
+  _autoFluxo(id) {
+    SalvamentoAutomatico.estilo();
+    const est = document.getElementById('prc-flest'), tentar = document.getElementById('prc-fltentar'), bt = document.getElementById('prc-flgrav');
+    if (bt) { bt.textContent = 'Gravar agora'; bt.classList.remove('cdt-pri'); bt.title = 'Cada mudança no rascunho já grava sozinha; este botão grava na hora o que faltar'; }
+    const a = { id, seq: 0, cap: null, forcar: false };
+    a.pintar = (e, info, extra) => {
+      const t = SalvamentoAutomatico.texto(e, info);
+      if (est) { est.textContent = t.texto + (extra || ''); est.title = est.textContent; est.classList.remove('ok', 'erro'); if (t.classe) est.classList.add(t.classe); est.dataset.estado = e; }
+      if (tentar) tentar.hidden = !t.tentar;
+    };
+    a.sv = SalvamentoAutomatico.criar({ salvar: corpo => this._req('PUT', '/fluxo/' + id, corpo), aoEstado: (e, info) => {
+      let extra = '';
+      const c = e === 'salvo' && info.resposta && info.resposta.conferencia;
+      if (c) {
+        extra = c.erros.length ? ' Rascunho com ' + c.erros.length + ' erro(s) a corrigir antes de ativar.' : ' Sem erros: o fluxo pode ser ativado.';
+        // a conferência só troca o que está embaixo do editor quando lá está a conferência (não a pré-visualização nem a exclusão)
+        const cx = document.getElementById('prc-flconf'); if (this._flAuto === a && cx && (!cx.firstElementChild || cx.querySelector('#prc-flconfcx'))) this._conferencia(c);
+      }
+      if (e === 'salvo') a.gravou = true;
+      a.pintar(e, info, extra);
+    } });
+    if (tentar) tentar.onclick = () => a.sv.agora();
+    this._flAuto = a;
+  },
+  /** houve mudança no editor: guarda o rascunho como está agora e manda gravar (só no fluxo já cadastrado) */
+  _mudouFluxo() {
+    const a = this._flAuto; if (!a || a.id !== this._fl.id) return;
+    const n = ++a.seq;
+    a.pintar('salvando', {});
+    a.cap = this._corpoFluxo().then(corpo => { if (!corpo) { if (n === a.seq) a.pintar('', {}); return; } if (n === a.seq && !a.parado) a.sv.mudou(corpo); });
+    return a.cap;
+  },
+  /** antes de sair do editor (outra aba, outro fluxo, fechar, desativar): grava o que falta; se não der, avisa e só sai no segundo clique */
+  async _soltarFluxo() {
+    const a = this._flAuto; if (!a) return true;
+    if (a.cap) await a.cap;
+    if (a.sv.pendente()) {
+      const r = await a.sv.concluir();
+      if (r.estado === 'erro' && !a.forcar) { a.forcar = true; this._msg('O rascunho do fluxo não foi gravado (' + ((r.info && r.info.mensagem) || 'erro') + '). Clique de novo para sair sem gravar o que falta.', true); return false; }
+    }
+    a.parado = true; a.sv.parar(); if (this._flAuto === a) this._flAuto = null;
+    return true;
   },
   _conferencia(c) {
     const el = document.getElementById('prc-flconf'), E = x => this.esc(x); if (!el) return;
@@ -402,9 +524,11 @@ window.ProcessoDigital = {
   /** painel do elemento escolhido */
   async _painel(elem) {
     const box = document.getElementById('prc-props'), E = x => this.esc(x), s = this._s, adm = s.adm; if (!box) return;
+    if (this._flAplicar) { const ap = this._flAplicar; this._flAplicar = null; try { ap(); } catch (_) {} }
     this._fl.sel = elem;
     if (!elem || elem.type === 'label' || !elem.businessObject || elem.type === 'bpmn:Process') { box.innerHTML = '<div class="cdt-nota">Clique num elemento do desenho para ver e mudar as propriedades dele.</div>'; return; }
-    const bo = elem.businessObject, t = elem.type, id = bo.id, p = this._fl.props[id] || {}, ro = adm ? '' : ' disabled';
+    const bo = elem.businessObject, t = elem.type, id = bo.id, ro = adm ? '' : ' disabled';
+    let p = this._fl.props[id] || {};
     const timer = (bo.eventDefinitions || []).find(d => d.$type === 'bpmn:TimerEventDefinition'), tarefa = /Task$/.test(t), usuario = t === 'bpmn:UserTask';
     const dur = (pref, d) => ['meses', 'dias', 'horas', 'minutos'].map(k => '<label style="display:inline-block;margin-right:6px">' + k + ' <input type="text" data-' + pref + '="' + k + '" style="width:38px" value="' + (d && d[k] ? d[k] : '') + '"' + ro + '></label>').join('');
     let h = '<b>' + E(t.replace('bpmn:', '')) + '</b> <span class="cdt-cinza">' + E(id) + '</span>';
@@ -419,7 +543,7 @@ window.ProcessoDigital = {
     }
     if (timer) { const d = this._iso(timer.timeDuration && timer.timeDuration.body); h += '<div><b>Temporizador</b>: depois de<br>' + dur('ptd', d) + '<div class="cdt-cinza">o processo vai sozinho para a fase ligada à saída deste evento</div></div>'; }
     if (t === 'bpmn:EndEvent') h += '<label>Encerramento <select id="prc-pres"' + ro + '><option value="">—</option><option value="deferido"' + (p.resultado === 'deferido' ? ' selected' : '') + '>Deferido</option><option value="indeferido"' + (p.resultado === 'indeferido' ? ' selected' : '') + '>Indeferido</option></select></label>';
-    if (adm) h += '<div class="prc-lin"><button class="cdt-b cdt-pri" id="prc-pok">Aplicar</button></div>';
+    if (adm) h += '<div class="cdt-cinza" style="margin-top:6px">Cada mudança vale na hora' + (this._fl.id ? ' e o rascunho grava sozinho.' : '; grave o rascunho para guardar.') + '</div>';
     box.innerHTML = h;
     const sel = x => box.querySelector(x);
     const obrig = async () => {
@@ -431,7 +555,8 @@ window.ProcessoDigital = {
         ob.dataset.padrao = JSON.stringify(Object.fromEntries(f.campos.map(c => [c.chave, !!c.obrigatorio])));
       } catch (e) { ob.innerHTML = '<span class="prc-err">' + E(e.message) + '</span>'; }
     };
-    if (sel('#prc-pform')) { sel('#prc-pform').onchange = obrig; await obrig(); }
+    box.onchange = null;
+    if (sel('#prc-pform')) { sel('#prc-pform').onchange = adm ? async () => { await obrig(); aplicar(); } : obrig; await obrig(); }
     if (!adm) return;
     if (sel('#prc-ptimer')) sel('#prc-ptimer').onclick = () => {
       const ef = this._modeler.get('elementFactory'), md = this._modeler.get('modeling');
@@ -439,10 +564,13 @@ window.ProcessoDigital = {
       const novo = md.createShape(sh, { x: elem.x + elem.width - 10, y: elem.y + elem.height }, elem, { attach: true });
       this._modeler.get('selection').select(novo); this._msg('Temporizador criado: informe a duração e ligue a saída dele à fase de destino.');
     };
-    sel('#prc-pok').onclick = () => {
+    // F008: a mudança vale na hora (antes havia o botão Aplicar); no fluxo cadastrado o rascunho grava sozinho
+    const mod = this._modeler, aplicar = () => {
+      if (this._modeler !== mod || !mod.get('elementRegistry').get(id)) return;      // outro desenho aberto, ou o elemento saiu do desenho
       const md = this._modeler.get('modeling'), np = Object.assign({}, p), num = (pref) => { const o = {}; box.querySelectorAll('[data-' + pref + ']').forEach(x => { o[x.dataset[pref]] = x.value.trim() === '' ? 0 : Number(x.value); }); return o; };
-      if (sel('#prc-pnome') && sel('#prc-pnome').value !== (bo.name || '')) md.updateLabel(elem, sel('#prc-pnome').value);
-      if (sel('#prc-pcor')) { if (sel('#prc-psemcor').checked) delete np.cor; else np.cor = sel('#prc-pcor').value; this._pintar(id, np.cor || null); }
+      let mudou = false;
+      if (sel('#prc-pnome') && sel('#prc-pnome').value !== (bo.name || '')) { md.updateLabel(elem, sel('#prc-pnome').value); mudou = true; }
+      if (sel('#prc-pcor')) { if (sel('#prc-psemcor').checked) delete np.cor; else np.cor = sel('#prc-pcor').value; if ((np.cor || null) !== (p.cor || null)) { this._pintar(id, np.cor || null); mudou = true; } }
       if (sel('#prc-peq')) { if (sel('#prc-peq').value) np.equipe_id = Number(sel('#prc-peq').value); else delete np.equipe_id;
         const v = sel('#prc-pvis').value.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean); if (v.length) np.visualizadores = v; else delete np.visualizadores; }
       if (box.querySelector('[data-ptm]')) { const d = num('ptm'); if (Object.values(d).some(x => x > 0)) np.tempo_medio = d; else delete np.tempo_medio; }
@@ -453,12 +581,17 @@ window.ProcessoDigital = {
       }
       if (timer && box.querySelector('[data-ptd]')) {
         const iso = this._paraIso(num('ptd')), moddle = this._modeler.get('moddle');
-        md.updateModdleProperties(elem, timer, { timeDuration: iso ? moddle.create('bpmn:FormalExpression', { body: iso }) : undefined });
+        if ((iso || null) !== ((timer.timeDuration && timer.timeDuration.body) || null)) { md.updateModdleProperties(elem, timer, { timeDuration: iso ? moddle.create('bpmn:FormalExpression', { body: iso }) : undefined }); mudou = true; }
       }
       if (sel('#prc-pres')) { if (sel('#prc-pres').value) np.resultado = sel('#prc-pres').value; else delete np.resultado; }
+      const props = JSON.stringify(np) !== JSON.stringify(p);
       if (Object.keys(np).length) this._fl.props[id] = np; else delete this._fl.props[id];
-      this._msg('Propriedades de ' + (bo.name || id) + ' aplicadas; grave o rascunho para guardar.');
+      p = np;
+      if (props && this._fl.id) this._mudouFluxo();         // nome, cor e temporizador passam pelo editor e já avisam a mudança
+      if ((props || mudou) && !this._fl.id) this._msg('Propriedades de ' + (bo.name || id) + ' aplicadas; grave o rascunho para guardar.');
     };
+    box.onchange = e => { if (e.target.id === 'prc-pform') return; if (e.target.id === 'prc-pcor' && sel('#prc-psemcor')) sel('#prc-psemcor').checked = false; aplicar(); };
+    this._flAplicar = aplicar;
   },
   _paraIso(d) { const o = d || {}; if (!['meses', 'dias', 'horas', 'minutos'].some(k => o[k] > 0)) return null; const a = (o.meses ? o.meses + 'M' : '') + (o.dias ? o.dias + 'D' : ''), b = (o.horas ? o.horas + 'H' : '') + (o.minutos ? o.minutos + 'M' : ''); return 'P' + a + (b ? 'T' + b : ''); },
   _iso(s) { const m = /^P(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/.exec(String(s || '')); return m ? { meses: +(m[1] || 0), dias: +(m[2] || 0), horas: +(m[3] || 0), minutos: +(m[4] || 0) } : null; },
