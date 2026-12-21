@@ -32,6 +32,8 @@
     #termos label { font-size: 13px; display: flex; gap: 6px; align-items: flex-start; }
     #termos .acoes { display: flex; gap: 8px; justify-content: flex-end; }
     #termos-erro { color: #b23b00; font-size: 12px; min-height: 14px; }
+    #c360 { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 240px; }
+    #c360 label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #c360 i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #889; }
     .ficha table { border-collapse: collapse; font-size: 12px; } .ficha th, .ficha td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #eee; vertical-align: top; } .ficha th { color: #556; font-weight: 600; }
   </style>
 </head>
@@ -63,13 +65,15 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/src/services/visualizador360.js"></script>
   <script>
   (function () {
     const API = 'https://sga-api-1705.onrender.com';
     const q = new URLSearchParams(location.search), m = q.get('m') || '';
     const IBGE = /^\d{7}$/.test(m) ? m : null;
     const $ = id => document.getElementById(id);
-    let info = null, mapa = null, camada = null, carregando = 0;
+    let info = null, mapa = null, camada = null, carregando = 0, cam360 = [], grupos360 = {};
+    const CORES360 = { terrestre: '#257de0', aerea: '#f47230' };
     const status = t => { $('status').textContent = t || ''; };
     const aviso = t => { $('aviso').textContent = t; $('aviso').style.display = 'flex'; };
     function token() {
@@ -131,6 +135,48 @@
       if (c) mapa.fitBounds([[c[1], c[0]], [c[3], c[2]]]); else mapa.setView([-29.7, -53.2], 7);
       mapa.on('moveend', carregar);
       carregar();
+      carregar360();
+    }
+    /* imagens 360° das camadas que o município abriu ao público (F079; Planalto nº 20) */
+    async function carregar360() {
+      try { cam360 = (await pedir('/api/publico/' + IBGE + '/imagens360/camadas')).itens; } catch (_) { cam360 = []; }
+      if (!cam360.length) return;
+      mapa.createPane('i360Pane').style.zIndex = 625;
+      const ctl = L.control({ position: 'topleft' });
+      ctl.onAdd = () => {
+        const d = L.DomUtil.create('div'); d.id = 'c360';
+        d.innerHTML = '<b>🌐 Imagens 360°</b>' + cam360.map(c => '<label><input type="checkbox" data-c360="' + c.id + '"><i style="background:' + CORES360[c.tipo] + '"></i>' + esc(c.nome) + ' (' + c.n_imagens + ')</label>').join('');
+        L.DomEvent.disableClickPropagation(d);
+        d.querySelectorAll('[data-c360]').forEach(b => { b.onchange = () => mostrar360(+b.dataset.c360, b.checked); });
+        return d;
+      };
+      ctl.addTo(mapa);
+    }
+    const link360 = id => baixar => pedir('/api/publico/' + IBGE + '/imagens360/imagem/' + id + '/link' + (baixar ? '?baixar=1' : ''));
+    async function mostrar360(id, ligar) {
+      if (grupos360[id]) { grupos360[id].remove(); delete grupos360[id]; }
+      if (!ligar) return;
+      const c = cam360.find(x => x.id === id);
+      try {
+        const j = await pedir('/api/publico/' + IBGE + '/imagens360/camada/' + id + '/imagens');
+        const g = L.layerGroup();
+        j.itens.forEach(i => {
+          const mk = L.circleMarker([i.lat, i.lon], { pane: 'i360Pane', radius: 7, color: '#fff', weight: 2, fillColor: CORES360[c.tipo], fillOpacity: 1 }).bindTooltip(esc(i.nome));
+          mk.on('click', ev => { L.DomEvent.stop(ev); Visualizador360.abrir({ imagem: Object.assign({ camada: c }, i), link: link360(i.id) }); });
+          g.addLayer(mk);
+        });
+        g.addTo(mapa); grupos360[id] = g;
+        status(j.itens.length + ' imagem(ns) 360° em “' + c.nome + '”. Clique num ponto para ver.');
+      } catch (e) { status(e.message); }
+    }
+    async function melhor360(lat, lon) {
+      try {
+        const r = await pedir('/api/publico/' + IBGE + '/imagens360/melhor?lon=' + lon.toFixed(7) + '&lat=' + lat.toFixed(7));
+        if (!r.imagem) return status('Nenhuma imagem 360° pública perto deste lote.');
+        const d = r.distancia_m.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+        Visualizador360.abrir({ imagem: r.imagem, yaw: r.yaw, link: link360(r.imagem.id),
+          alvo: r.azimute_graus == null ? 'foto a menos de 1 m do ponto clicado' : 'foto a ' + d + ' m do ponto clicado' + (r.yaw == null ? ' (a direção da foto não está informada)' : ', vista voltada para ele') });
+      } catch (e) { status(e.message); }
     }
     async function carregar() {
       if (!mapa) return;
@@ -151,7 +197,10 @@
         const j = await pedir('/api/cadastro/' + IBGE + '/publico/lote/' + id);
         p.setContent('<div class="ficha"><b>Lote nº ' + esc(j.id) + '</b><table>' +
           (j.campos.length ? j.campos.map(x => '<tr><th>' + esc(x.rotulo) + '</th><td>' + esc(x.valor == null || x.valor === '' ? '—' : x.valor) + '</td></tr>').join('')
-                           : '<tr><td>Nenhuma informação deste lote está aberta ao público.</td></tr>') + '</table></div>');
+                           : '<tr><td>Nenhuma informação deste lote está aberta ao público.</td></tr>') + '</table>' +
+          (cam360.length ? '<p style="margin:6px 0 0"><button id="ficha-360">🌐 Imagem 360° mais próxima</button></p>' : '') + '</div>');
+        const b360 = document.getElementById('ficha-360');
+        if (b360) b360.onclick = () => { mapa.closePopup(); melhor360(onde.lat, onde.lng); };
       } catch (e) { p.setContent(esc(e.message)); }
     }
     async function buscar() {

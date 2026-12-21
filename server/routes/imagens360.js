@@ -1,0 +1,326 @@
+/**
+ * SGA — Imagens 360° terrestres e aéreas (F079; baixar: F081) · regras em server/imagens360.js · tabelas da migração
+ * 2026-12-21_imagens_360.sql e bucket privado "imagens-360" (sem a migração, as rotas respondem 503).
+ *
+ * Com login (/api/imagens360):
+ *   GET    /:ibge/config                       o que o usuário pode (ver restritas, configurar e enviar) e as opções
+ *   GET    /:ibge/camadas                      camadas que o usuário pode ver, com o número de imagens e a área ocupada
+ *   POST   /:ibge/camadas                      imagens360_gravar · { nome, tipo, acesso, raio_busca_m, descricao }
+ *   PUT    /:ibge/camada/:id                   imagens360_gravar · corrige qualquer campo da camada
+ *   DELETE /:ibge/camada/:id                   imagens360_gravar · { motivo } — apaga os arquivos e marca a camada e as imagens como excluídas
+ *   GET    /:ibge/camada/:id/imagens[?bbox=]   pontos das imagens da camada (para o mapa e a lista)
+ *   POST   /:ibge/camada/:id/imagens           imagens360_gravar · multipart: arquivo, [lon, lat], [direcao], [nome], [descricao]
+ *   GET    /:ibge/imagem/:id                   dados da imagem
+ *   PUT    /:ibge/imagem/:id                   imagens360_gravar · { nome, descricao, direcao, lon, lat }
+ *   DELETE /:ibge/imagem/:id                   imagens360_gravar · { motivo } — apaga o arquivo e mantém o registro, marcado como excluído
+ *   GET    /:ibge/imagem/:id/link[?baixar=1]   endereço assinado de 10 minutos para o visualizador (ou para baixar, com o nome original)
+ *   GET    /:ibge/melhor?lon=&lat=[&camada=][&tipo=]   a melhor foto para o ponto: a mais próxima, dentro do raio da camada
+ *                                              (empate: a mais recente), com o ângulo para o visualizador olhar para o ponto
+ * Públicas (/api/publico, consulta pública aberta e aceite dos termos de uso — F009), só camadas de acesso "público":
+ *   GET /:ibge/imagens360/camadas · GET /:ibge/imagens360/camada/:id/imagens · GET /:ibge/imagens360/melhor · GET /:ibge/imagens360/imagem/:id/link
+ *
+ * Quem vê: camada "perfil" — administrador e perfis com imagens360 (ou imagens360_gravar); "logado" — quem tem acesso ao município;
+ * "público" — também a consulta pública. A F019 (anexos, fotos e documentos nunca públicos) continua valendo: só a camada 360°
+ * que o administrador marca como pública sai na consulta pública.
+ */
+const express = require('express');
+const multer = require('multer');
+const crypto = require('node:crypto');
+const router = express.Router();
+const publico = express.Router();
+const db = require('../db');
+const { exigirLogin } = require('../auth');
+const PERM = require('../permissoes');
+const A = require('../armazenamento');
+const T = require('../termos');
+const I = require('../imagens360');
+
+const { erroHttp } = I;
+const idDe = v => (/^[1-9]\d{0,14}$/.test(String(v == null ? '' : v)) ? Number(v) : null);
+const quem = req => (req.usuario && req.usuario.email ? String(req.usuario.email).toLowerCase() : null);
+const ARM = { bucket: I.BUCKET, timeoutMs: 120000 };
+function falha(res, e) {
+  if (e && e.status === 503 && /local dos anexos/.test(e.message || '')) return res.status(503).json({ erro: 'o local das imagens 360° ainda não foi criado neste ambiente; nada foi gravado' });
+  if (e && e.status) return res.status(e.status).json(Object.assign({ erro: e.message }, e.dados || {}));
+  if (e && e.code === '42P01' && /"i360_/.test(e.message || '')) return res.status(503).json({ erro: 'as imagens 360° ainda não foram habilitadas neste ambiente', habilitado: false });
+  console.error('[imagens360]', e && e.message);
+  res.status(500).json({ erro: 'falha ao tratar as imagens 360°' });
+}
+const rota = fn => async (req, res) => {
+  const s = String(req.params.ibge || ''); if (!/^\d{7}$/.test(s)) return res.status(400).json({ erro: 'código IBGE inválido' });
+  let id = null; if (req.params.id !== undefined) { id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'identificador inválido' }); }
+  try { await fn(req, res, parseInt(s, 10), id); } catch (e) { falha(res, e); }
+};
+
+/** o que o usuário logado pode no município */
+async function nivel(req, ibge) {
+  const a = await PERM.acessoDe(req.usuario, ibge), r = a.recursos;
+  const gravar = a.admin || r.includes('imagens360_gravar');
+  return { admin: a.admin, gravar, restrito: gravar || r.includes('imagens360'), membro: a.admin || r.length > 0 };
+}
+const acessosDe = n => (n.restrito ? ['perfil', 'logado', 'publico'] : ['logado', 'publico']);
+async function membro(req, ibge) {
+  const n = await nivel(req, ibge);
+  if (!n.membro) throw erroHttp(403, 'seu usuário não tem acesso a este município');
+  return n;
+}
+async function exigirGravar(req, ibge) {
+  const n = await nivel(req, ibge);
+  if (!n.gravar) throw erroHttp(403, PERM.texto403('imagens360_gravar'));
+  return n;
+}
+
+const COLS_CAMADA = `c.id, c.nome, c.tipo, c.acesso, c.raio_busca_m::float8 AS raio_busca_m, c.descricao, c.criado_por_email, c.criado_em, c.atualizado_por_email, c.atualizado_em`;
+const camadaSaida = (r, comEmail) => {
+  const o = { id: Number(r.id), nome: r.nome, tipo: r.tipo, acesso: r.acesso, raio_busca_m: Number(r.raio_busca_m), descricao: r.descricao };
+  if (r.n_imagens !== undefined) o.n_imagens = Number(r.n_imagens);
+  if (r.w != null) o.area = [Number(r.w), Number(r.s), Number(r.l), Number(r.n)];
+  if (comEmail) Object.assign(o, { criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em });
+  return o;
+};
+const COLS_IMAGEM = `i.id, i.camada_id, i.nome, i.descricao, i.tipo, i.tamanho, i.largura, i.altura, extensions.ST_X(i.geom) AS lon, extensions.ST_Y(i.geom) AS lat,
+  i.altitude_m::float8 AS altitude_m, i.direcao_graus::float8 AS direcao_graus, i.direcao_origem, i.posicao_origem, to_char(i.capturada_em, 'YYYY-MM-DD HH24:MI:SS') AS capturada_em,
+  i.haov::float8 AS haov, i.vaov::float8 AS vaov, i.voffset::float8 AS voffset, i.enviado_por_email, i.enviado_em, i.atualizado_por_email, i.atualizado_em`;
+const imagemSaida = (r, comEmail) => {
+  const o = { id: Number(r.id), camada_id: Number(r.camada_id), nome: r.nome, descricao: r.descricao, tipo: r.tipo, tamanho: Number(r.tamanho), largura: r.largura, altura: r.altura,
+    lon: Number(r.lon), lat: Number(r.lat), altitude_m: r.altitude_m == null ? null : Number(r.altitude_m), direcao_graus: r.direcao_graus == null ? null : Number(r.direcao_graus),
+    direcao_origem: r.direcao_origem, posicao_origem: r.posicao_origem, capturada_em: r.capturada_em,
+    recorte: r.haov == null ? null : { haov: Number(r.haov), vaov: Number(r.vaov), voffset: Number(r.voffset) } };
+  if (r.camada_nome !== undefined) Object.assign(o, { camada: { id: Number(r.camada_id), nome: r.camada_nome, tipo: r.camada_tipo, acesso: r.camada_acesso } });
+  if (comEmail) Object.assign(o, { enviado_por_email: r.enviado_por_email, enviado_em: r.enviado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em });
+  return o;
+};
+
+/** camada visível (não excluída, do município, com acesso entre os permitidos) */
+async function camadaDe(ibge, id, acessos) {
+  const { rows } = await db.query(`SELECT ${COLS_CAMADA} FROM i360_camadas c WHERE c.cod_ibge = $1 AND c.id = $2 AND c.excluido_em IS NULL AND c.acesso = ANY($3::text[])`, [ibge, id, acessos]);
+  if (!rows[0]) throw erroHttp(404, 'camada de imagens 360° não encontrada');
+  return rows[0];
+}
+async function imagemDe(ibge, id, acessos) {
+  const { rows } = await db.query(`SELECT ${COLS_IMAGEM}, i.caminho, c.nome AS camada_nome, c.tipo AS camada_tipo, c.acesso AS camada_acesso
+                                     FROM i360_imagens i JOIN i360_camadas c ON c.id = i.camada_id
+                                    WHERE i.cod_ibge = $1 AND i.id = $2 AND i.excluido_em IS NULL AND c.excluido_em IS NULL AND c.acesso = ANY($3::text[])`, [ibge, id, acessos]);
+  if (!rows[0]) throw erroHttp(404, 'imagem 360° não encontrada');
+  return rows[0];
+}
+function bboxDe(q) {
+  if (q == null || q === '') return null;
+  const b = String(q).split(',').map(Number);
+  if (b.length !== 4 || b.some(x => !Number.isFinite(x)) || b[0] >= b[2] || b[1] >= b[3] || Math.abs(b[0]) > 180 || Math.abs(b[2]) > 180 || Math.abs(b[1]) > 90 || Math.abs(b[3]) > 90)
+    throw erroHttp(400, 'área inválida (oeste, sul, leste, norte)');
+  return b;
+}
+
+/* ── listas e consultas (comuns às rotas com login e públicas) ─────────── */
+async function listarCamadas(ibge, acessos) {
+  const { rows } = await db.query(
+    `SELECT ${COLS_CAMADA}, coalesce(x.n, 0) AS n_imagens, extensions.ST_XMin(x.e) AS w, extensions.ST_YMin(x.e) AS s, extensions.ST_XMax(x.e) AS l, extensions.ST_YMax(x.e) AS n
+       FROM i360_camadas c
+       LEFT JOIN LATERAL (SELECT count(*)::int AS n, extensions.ST_Extent(i.geom) AS e FROM i360_imagens i WHERE i.camada_id = c.id AND i.excluido_em IS NULL) x ON true
+      WHERE c.cod_ibge = $1 AND c.excluido_em IS NULL AND c.acesso = ANY($2::text[])
+      ORDER BY c.tipo, c.nome, c.id`, [ibge, acessos]);
+  return rows;
+}
+async function listarImagens(ibge, camada, bbox, comEmail) {
+  const p = [ibge, camada];
+  let filtro = '';
+  if (bbox) { p.push(...bbox); filtro = ` AND i.geom OPERATOR(extensions.&&) extensions.ST_MakeEnvelope($3, $4, $5, $6, 4326)`; }
+  const { rows } = await db.query(`SELECT ${COLS_IMAGEM} FROM i360_imagens i WHERE i.cod_ibge = $1 AND i.camada_id = $2 AND i.excluido_em IS NULL${filtro}
+                                    ORDER BY i.capturada_em DESC NULLS LAST, i.id DESC LIMIT ${I.MAX_POR_CAMADA + 1}`, p);
+  return { itens: rows.slice(0, I.MAX_POR_CAMADA).map(r => imagemSaida(r, comEmail)), excesso: rows.length > I.MAX_POR_CAMADA };
+}
+/** melhor foto para o ponto: a mais próxima dentro do raio da própria camada; empate, a mais recente */
+async function melhor(ibge, q, acessos, comEmail) {
+  const pos = I.conferirPosicao(q.lon, q.lat);
+  if (!pos) throw erroHttp(400, 'informe o ponto: lon e lat');
+  const camada = q.camada == null || q.camada === '' ? null : idDe(q.camada);
+  if (q.camada != null && q.camada !== '' && camada == null) throw erroHttp(400, 'camada inválida');
+  const tipo = q.tipo == null || q.tipo === '' ? null : String(q.tipo);
+  if (tipo && !I.TIPOS_CAMADA[tipo]) throw erroHttp(400, 'tipo inválido: terrestre ou aérea');
+  const dLat = I.RAIO_MAX / 111320 * 1.05, dLon = dLat / Math.max(0.05, Math.cos(pos.lat * Math.PI / 180));    // pré-filtro pelo índice espacial
+  const { rows } = await db.query(
+    `WITH p AS (SELECT extensions.ST_SetSRID(extensions.ST_MakePoint($2::float8, $3::float8), 4326) AS g)
+     SELECT ${COLS_IMAGEM}, c.nome AS camada_nome, c.tipo AS camada_tipo, c.acesso AS camada_acesso, c.raio_busca_m::float8 AS raio,
+            extensions.ST_Distance(i.geom::extensions.geography, p.g::extensions.geography) AS dist
+       FROM i360_imagens i JOIN i360_camadas c ON c.id = i.camada_id, p
+      WHERE i.cod_ibge = $1 AND i.excluido_em IS NULL AND c.excluido_em IS NULL AND c.acesso = ANY($4::text[])
+        AND ($5::bigint IS NULL OR c.id = $5::bigint) AND ($6::text IS NULL OR c.tipo = $6::text)
+        AND i.geom OPERATOR(extensions.&&) extensions.ST_MakeEnvelope($2::float8 - $7::float8, $3::float8 - $8::float8, $2::float8 + $7::float8, $3::float8 + $8::float8, 4326)
+        AND extensions.ST_DWithin(i.geom::extensions.geography, p.g::extensions.geography, c.raio_busca_m::float8)
+      ORDER BY dist, i.capturada_em DESC NULLS LAST, i.id DESC LIMIT 1`, [ibge, pos.lon, pos.lat, acessos, camada, tipo, dLon, dLat]);
+  if (!rows[0]) return { imagem: null };
+  const r = rows[0], dist = Number(r.dist), az = dist >= 1 ? I.azimute(Number(r.lon), Number(r.lat), pos.lon, pos.lat) : null;
+  return { imagem: imagemSaida(r, comEmail), distancia_m: Math.round(dist * 10) / 10, raio_m: Number(r.raio),
+    azimute_graus: az == null ? null : (Math.round(az * 10) / 10) % 360, yaw: I.yawPara(az, r.direcao_graus == null ? null : Number(r.direcao_graus)) };
+}
+async function link(req, res, r) {
+  const baixar = req.query.baixar === '1';
+  const l = await A.assinar(r.caminho, baixar ? r.nome : null, ARM);
+  if (baixar && req.usuario) { try { require('./acessos').registrar(req.usuario, 'exportacao', 'imagem 360 ' + r.id + ': ' + r.nome, req); } catch (_) {} }
+  res.set('Cache-Control', 'no-store').json({ url: l.url, expira_em_s: l.expira_em_s, nome: r.nome, tipo: r.tipo });
+}
+
+/* ── rotas com login ───────────────────────────────────────────────────── */
+router.get('/:ibge/config', exigirLogin, rota(async (req, res, ibge) => {
+  const n = await membro(req, ibge);
+  res.set('Cache-Control', 'no-store').json({ admin: n.admin, gravar: n.gravar, restrito: n.restrito, acessos: I.ACESSOS, tipos: I.TIPOS_CAMADA, raio_padrao: I.RAIO_PADRAO,
+    raio_max: I.RAIO_MAX, tamanho_max: I.TAMANHO_MAX, largura_min: I.LARGURA_MIN, largura_max: I.LARGURA_MAX, max_por_camada: I.MAX_POR_CAMADA });
+}));
+
+router.get('/:ibge/camadas', exigirLogin, rota(async (req, res, ibge) => {
+  const n = await membro(req, ibge);
+  res.set('Cache-Control', 'no-store').json({ itens: (await listarCamadas(ibge, acessosDe(n))).map(r => camadaSaida(r, n.gravar)) });
+}));
+
+router.post('/:ibge/camadas', exigirLogin, rota(async (req, res, ibge) => {
+  await exigirGravar(req, ibge);
+  const c = I.conferirCamada(req.body);
+  const { rows } = await db.query(`INSERT INTO i360_camadas AS c (cod_ibge, nome, tipo, acesso, raio_busca_m, descricao, criado_por_email) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLS_CAMADA}`,
+    [ibge, c.nome, c.tipo, c.acesso, c.raio_busca_m, c.descricao, quem(req)]);
+  res.status(201).json({ ok: true, camada: camadaSaida(Object.assign(rows[0], { n_imagens: 0 }), true) });
+}));
+
+router.put('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await exigirGravar(req, ibge);
+  const atual = await camadaDe(ibge, id, acessosDe(n));
+  const c = I.conferirCamada(req.body, true), campos = Object.keys(c);
+  if (!campos.length) return res.json({ ok: true, nada: true, camada: camadaSaida(atual, true) });
+  const sets = campos.map((k, i) => k + ' = $' + (i + 3));
+  const { rows } = await db.query(`UPDATE i360_camadas c SET ${sets.join(', ')}, atualizado_por_email = $${campos.length + 3}, atualizado_em = now()
+                                    WHERE c.cod_ibge = $1 AND c.id = $2 AND c.excluido_em IS NULL RETURNING ${COLS_CAMADA}`, [ibge, id, ...campos.map(k => c[k]), quem(req)]);
+  if (!rows[0]) throw erroHttp(404, 'camada de imagens 360° não encontrada');
+  res.json({ ok: true, camada: camadaSaida(rows[0], true) });
+}));
+
+router.delete('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await exigirGravar(req, ibge);
+  const motivo = I.txt(req.body && req.body.motivo, 500) || '';
+  if (motivo.length < 5) throw erroHttp(400, 'informe o motivo da exclusão (pelo menos 5 caracteres)');
+  await camadaDe(ibge, id, acessosDe(n));
+  const { rows } = await db.query(`SELECT id, caminho FROM i360_imagens WHERE camada_id = $1 AND excluido_em IS NULL ORDER BY id`, [id]);
+  let apagadas = 0;
+  for (let k = 0; k < rows.length; k += 500) {           // primeiro os arquivos, em lotes; cada lote apagado é marcado logo em seguida
+    const lote = rows.slice(k, k + 500);
+    await A.remover(lote.map(r => r.caminho), ARM);
+    await db.query(`UPDATE i360_imagens SET excluido_em = now(), excluido_por_email = $2, excluido_motivo = $3 WHERE id = ANY($1::bigint[]) AND excluido_em IS NULL`,
+      [lote.map(r => Number(r.id)), quem(req), 'camada excluída: ' + motivo]);
+    apagadas += lote.length;
+  }
+  await db.query(`UPDATE i360_camadas SET excluido_em = now(), excluido_por_email = $3, excluido_motivo = $4 WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL`, [ibge, id, quem(req), motivo]);
+  res.json({ ok: true, imagens_excluidas: apagadas });
+}));
+
+router.get('/:ibge/camada/:id/imagens', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await membro(req, ibge);
+  await camadaDe(ibge, id, acessosDe(n));
+  res.set('Cache-Control', 'no-store').json(await listarImagens(ibge, id, bboxDe(req.query.bbox), n.gravar));
+}));
+
+/* o corpo (até 30 MB) só é lido depois de conferida a permissão */
+const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: I.TAMANHO_MAX, fields: 8, fieldSize: 2000 } });
+const receber = (req, res, next) => upload.single('arquivo')(req, res, err => {
+  if (!err) return next();
+  if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ erro: 'o arquivo passa do limite de ' + Math.round(I.TAMANHO_MAX / 1048576) + ' MB' });
+  res.status(400).json({ erro: 'envio inválido: mande um arquivo no campo "arquivo"' });
+});
+router.post('/:ibge/camada/:id/imagens', PERM.exigirPermissao('imagens360_gravar'), receber, rota(async (req, res, ibge, id) => {
+  const n = await exigirGravar(req, ibge);
+  const cam = await camadaDe(ibge, id, acessosDe(n));
+  const b = req.body || {}, f = req.file;
+  if (!f || !f.buffer || !f.buffer.length) throw erroHttp(400, 'nenhum arquivo recebido');
+  const qt = (await db.query(`SELECT count(*)::int AS n FROM i360_imagens WHERE camada_id = $1 AND excluido_em IS NULL`, [id])).rows[0].n;
+  if (qt >= I.MAX_POR_CAMADA) throw erroHttp(409, 'limite de ' + I.MAX_POR_CAMADA + ' imagens atingido nesta camada');
+  const m = I.metadados(f.buffer);
+  if (!m.tipo) throw erroHttp(415, 'tipo de arquivo não aceito: envie JPEG, PNG ou WebP');
+  const recorte = I.conferirPanorama(m);
+  const pd = I.posicaoEDirecao(m, { lon: b.lon, lat: b.lat, direcao: b.direcao });
+  if (!pd.posicao) throw erroHttp(422, 'o arquivo não traz a posição (GPS): marque o local da foto no mapa', { dados: { sem_posicao: true } });
+  const nomeBruto = A.nomeDoEnvio(f.originalname);
+  const nome = I.txt(b.nome, 120) ? A.nomeLimpo(b.nome, m.tipo) : A.nomeLimpo(nomeBruto, m.tipo);
+  const descricao = I.txt(b.descricao, 300);
+  const caminho = ibge + '/' + id + '/' + crypto.randomUUID() + '.' + I.EXT_DO_TIPO[m.tipo];
+  await A.enviar(caminho, f.buffer, m.tipo, ARM);
+  try {
+    const { rows } = await db.query(
+      `INSERT INTO i360_imagens AS i (camada_id, cod_ibge, nome, descricao, caminho, tipo, tamanho, largura, altura, geom, altitude_m, direcao_graus, direcao_origem, posicao_origem,
+                                   capturada_em, haov, vaov, voffset, enviado_por_id, enviado_por_email)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, extensions.ST_SetSRID(extensions.ST_MakePoint($10::float8, $11::float8), 4326), $12, $13, $14, $15, $16::timestamp, $17, $18, $19, $20, $21)
+       RETURNING ${COLS_IMAGEM}`,
+      [id, ibge, nome, descricao, caminho, m.tipo, f.buffer.length, m.largura, m.altura, pd.posicao.lon, pd.posicao.lat, m.altitude == null ? null : Math.round(m.altitude * 100) / 100,
+       pd.direcao, pd.direcao_origem, pd.posicao_origem, m.data, recorte && recorte.haov, recorte && recorte.vaov, recorte && recorte.voffset, req.usuario.id == null ? null : String(req.usuario.id), quem(req)]);
+    res.status(201).json({ ok: true, imagem: imagemSaida(rows[0], true), camada: { id: Number(cam.id), nome: cam.nome } });
+  } catch (e) {
+    try { await A.remover([caminho], ARM); } catch (_) { console.error('[imagens360] arquivo sem registro ficou no armazenamento: ' + caminho); }
+    throw e;
+  }
+}));
+
+router.get('/:ibge/imagem/:id', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await membro(req, ibge);
+  res.set('Cache-Control', 'no-store').json({ imagem: imagemSaida(await imagemDe(ibge, id, acessosDe(n)), n.gravar) });
+}));
+
+router.put('/:ibge/imagem/:id', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await exigirGravar(req, ibge);
+  const atual = await imagemDe(ibge, id, acessosDe(n));
+  const b = req.body || {}, sets = [], p = [ibge, id];
+  const add = (sql, ...v) => { const base = p.length; p.push(...v); sets.push(sql.replace(/\$(\d)/g, (_, k) => '$' + (base + Number(k)))); };
+  if ('nome' in b) { const nm = I.txt(b.nome, 120); if (!nm) throw erroHttp(400, 'informe o nome da imagem'); add('nome = $1', A.nomeLimpo(nm, atual.tipo)); }
+  if ('descricao' in b) add('descricao = $1', I.txt(b.descricao, 300));
+  if ('direcao' in b) { const d = I.conferirDirecao(b.direcao); add('direcao_graus = $1, direcao_origem = $2', d, d == null ? null : 'manual'); }
+  if ('lon' in b || 'lat' in b) {
+    const pos = I.conferirPosicao(b.lon, b.lat); if (!pos) throw erroHttp(400, 'informe a longitude e a latitude juntas, em graus decimais');
+    add(`geom = extensions.ST_SetSRID(extensions.ST_MakePoint($1::float8, $2::float8), 4326), posicao_origem = 'manual'`, pos.lon, pos.lat);
+  }
+  if (!sets.length) return res.json({ ok: true, nada: true, imagem: imagemSaida(atual, true) });
+  p.push(quem(req));
+  const { rows } = await db.query(`UPDATE i360_imagens i SET ${sets.join(', ')}, atualizado_por_email = $${p.length}, atualizado_em = now()
+                                    WHERE i.cod_ibge = $1 AND i.id = $2 AND i.excluido_em IS NULL RETURNING ${COLS_IMAGEM}`, p);
+  if (!rows[0]) throw erroHttp(404, 'imagem 360° não encontrada');
+  res.json({ ok: true, imagem: imagemSaida(rows[0], true) });
+}));
+
+router.delete('/:ibge/imagem/:id', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await exigirGravar(req, ibge);
+  const motivo = I.txt(req.body && req.body.motivo, 500) || '';
+  if (motivo.length < 5) throw erroHttp(400, 'informe o motivo da exclusão (pelo menos 5 caracteres)');
+  const r = await imagemDe(ibge, id, acessosDe(n));
+  await A.remover([r.caminho], ARM);                         // primeiro o arquivo: se falhar, o registro continua valendo
+  await db.query(`UPDATE i360_imagens SET excluido_em = now(), excluido_por_email = $3, excluido_motivo = $4 WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL`, [ibge, id, quem(req), motivo]);
+  res.json({ ok: true });
+}));
+
+router.get('/:ibge/imagem/:id/link', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await membro(req, ibge);
+  await link(req, res, await imagemDe(ibge, id, acessosDe(n)));
+}));
+
+router.get('/:ibge/melhor', exigirLogin, rota(async (req, res, ibge) => {
+  const n = await membro(req, ibge);
+  res.set('Cache-Control', 'no-store').json(await melhor(ibge, req.query, acessosDe(n), n.gravar));
+}));
+
+/* ── rotas públicas: só as camadas de acesso "público", com a consulta pública aberta e o aceite dos termos ── */
+const PUB = ['publico'];
+const limite = (req, tipo, k) => require('./solicitacoes').h.limite(req, 'imagens360-' + tipo, k);
+publico.get('/:ibge/imagens360/camadas', T.exigirAceite, rota(async (req, res, ibge) => {
+  limite(req, 'camadas', 300);
+  res.set('Cache-Control', 'no-store').json({ itens: (await listarCamadas(ibge, PUB)).map(r => camadaSaida(r, false)) });
+}));
+publico.get('/:ibge/imagens360/camada/:id/imagens', T.exigirAceite, rota(async (req, res, ibge, id) => {
+  limite(req, 'imagens', 600);
+  await camadaDe(ibge, id, PUB);
+  res.set('Cache-Control', 'no-store').json(await listarImagens(ibge, id, bboxDe(req.query.bbox), false));
+}));
+publico.get('/:ibge/imagens360/melhor', T.exigirAceite, rota(async (req, res, ibge) => {
+  limite(req, 'melhor', 600);
+  res.set('Cache-Control', 'no-store').json(await melhor(ibge, req.query, PUB, false));
+}));
+publico.get('/:ibge/imagens360/imagem/:id/link', T.exigirAceite, rota(async (req, res, ibge, id) => {
+  limite(req, 'link', 600);
+  await link(req, res, await imagemDe(ibge, id, PUB));
+}));
+
+module.exports = router;
+module.exports.publico = publico;

@@ -20,7 +20,10 @@ const RECURSOS = Object.assign({
   auditoria: 'Ver o histórico de alterações do cadastro (quem alterou, quando, o quê e o motivo)',
   equipes: 'Criar equipes do processo digital e incluir ou retirar membros',
   configuracao: 'Configurar o cadastro do município (campos do BIC e informações abertas ao público)',
-}, Object.fromEntries(Object.keys(CAMADAS_EDICAO).map(c => ['edicao:' + c, 'Editar ' + CAMADAS_EDICAO[c] + ' (incluir, corrigir, excluir, restaurar, importar e mesclar)'])));
+}, Object.fromEntries(Object.keys(CAMADAS_EDICAO).map(c => ['edicao:' + c, 'Editar ' + CAMADAS_EDICAO[c] + ' (incluir, corrigir, excluir, restaurar, importar e mesclar)'])), {
+  imagens360: 'Ver imagens 360° das camadas de acesso restrito ao perfil',                                    // F079 (Planalto nº 20)
+  imagens360_gravar: 'Configurar camadas de imagens 360° e enviar, corrigir e excluir imagens',
+});
 const TODOS = Object.keys(RECURSOS);
 const SEM_PERFIL = ['pesquisa', 'arquivos', 'auditoria'];   // o que todo usuário logado já podia antes dos perfis
 
