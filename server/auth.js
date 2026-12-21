@@ -82,20 +82,35 @@ function autocadastroPode(req, u) {
   return ROTAS_SEM_MUNICIPIO_AUTOCADASTRO.includes(req.baseUrl);
 }
 
-async function exigirLogin(req, res, next) {
-  try {
-    const u = await usuarioDoToken(tokenDe(req));
-    if (!u) return res.status(401).json({ erro: 'login necessário' });
-    if (u.autocadastro && !autocadastroPode(req, u)) return res.status(403).json({ erro: 'o seu cadastro vale só no município em que foi feito' });
-    req.usuario = u;
-    next();
-  } catch (e) {
-    res.status(e.status || 500).json({ erro: e.status ? e.message : 'falha na autenticação' });
-  }
+/** Projeto do município da rota (F006, server/projeto.js): inativo → só o administrador; restrito → só quem tem perfil no município. */
+async function recusaDoProjeto(req, u) {
+  const ibge = req.params && req.params.ibge;
+  if (u.admin || ibge === undefined || !/^\d{7}$/.test(String(ibge))) return null;
+  return require('./projeto').recusaDoProjeto(u, parseInt(ibge, 10));
 }
 
+/** login (e, com `projeto`, a regra do projeto do município da rota) */
+function entrar(projeto) {
+  return async (req, res, next) => {
+    try {
+      const u = await usuarioDoToken(tokenDe(req));
+      if (!u) return res.status(401).json({ erro: 'login necessário' });
+      if (u.autocadastro && !autocadastroPode(req, u)) return res.status(403).json({ erro: 'o seu cadastro vale só no município em que foi feito' });
+      const recusa = projeto ? await recusaDoProjeto(req, u) : null;
+      if (recusa) return res.status(403).json({ erro: recusa, projeto: true });
+      req.usuario = u;
+      next();
+    } catch (e) {
+      res.status(e.status || 500).json({ erro: e.status ? e.message : 'falha na autenticação' });
+    }
+  };
+}
+const exigirLogin = entrar(true);
+const _loginSemProjeto = entrar(false);
+
+/** administrador: conferido antes de qualquer leitura do banco (o projeto não restringe o administrador) */
 function exigirAdmin(req, res, next) {
-  exigirLogin(req, res, () => {
+  _loginSemProjeto(req, res, () => {
     if (!req.usuario.admin) return res.status(403).json({ erro: 'acesso restrito ao perfil admin' });
     next();
   });

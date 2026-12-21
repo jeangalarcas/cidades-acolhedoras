@@ -97,7 +97,9 @@ process.env.SUPABASE_ANON_KEY = 'anon-teste';
 const consultas = []; let temTabelas = true;
 const dbPath = path.join(__dirname, '..', 'db.js');
 const responder = async (sql, params) => {
-  const s = sql.replace(/\s+/g, ' ').trim(); consultas.push({ sql: s, params });
+  const s = sql.replace(/\s+/g, ' ').trim();
+  if (/^SELECT status, acesso FROM public\.cfg_projeto WHERE cod_ibge = \$1$/.test(s)) return { rows: [] };   // projeto do município (F006): consulta fixa pelo código IBGE, sem projeto
+  consultas.push({ sql: s, params });
   if (/cad_zona/.test(s) && !temTabelas) { const e = new Error('relation "cad_zonas" does not exist'); e.code = '42P01'; throw e; }
   if (/^DELETE FROM cad_zona_regras/.test(s)) return { rows: params[1] === 'ZR1' ? [{ id: 1 }] : [] };
   if (/^DELETE FROM cad_zona_atividades/.test(s)) return { rows: [], rowCount: 0 };

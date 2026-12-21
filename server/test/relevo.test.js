@@ -37,7 +37,9 @@ const consultas = []; let temTabela = true, quantos = 1, repetido = false;
 const LINHA = { id: '7', nome: 'MDT 2024', tipo: 'MDT', formato: 'geotiff', url: TIF.url, codificacao: null, zoom: null, fonte: null, datum_vertical: null, observacao: null, ativo: true, ordem: 0, atualizado_em: '2026-12-19T09:00:00Z' };
 const dbPath = path.join(__dirname, '..', 'db.js');
 const responder = async (sql, params) => {
-  const s = sql.replace(/\s+/g, ' ').trim(); consultas.push({ sql: s, params });
+  const s = sql.replace(/\s+/g, ' ').trim();
+  if (/^SELECT status, acesso FROM public\.cfg_projeto WHERE cod_ibge = \$1$/.test(s)) return { rows: [] };   // projeto do município (F006): consulta fixa pelo código IBGE, sem projeto
+  consultas.push({ sql: s, params });
   if (!temTabela) { const e = new Error('relation "mapa_modelos_elevacao" does not exist'); e.code = '42P01'; throw e; }
   if (/^SELECT count/.test(s)) return { rows: [{ n: quantos }] };
   if (/^INSERT/.test(s)) { if (repetido) { const e = new Error('duplicate key'); e.code = '23505'; throw e; } return { rows: [LINHA] }; }

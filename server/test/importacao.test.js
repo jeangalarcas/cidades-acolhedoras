@@ -14,7 +14,9 @@ const consultas = []; let dupDe = null, vazia = false, quebra = false, inclusoes
 const dados = () => consultas.filter(c => !/seg_usuario_perfis/.test(c.sql));
 const dbPath = path.join(__dirname, '..', 'db.js');
 const responder = async (sql, params) => {
-  const s = sql.replace(/\s+/g, ' ').trim(); consultas.push({ sql: s, params });
+  const s = sql.replace(/\s+/g, ' ').trim();
+  if (/^SELECT status, acesso FROM public\.cfg_projeto WHERE cod_ibge = \$1$/.test(s)) return { rows: [] };   // projeto do município (F006): consulta fixa pelo código IBGE, sem projeto
+  consultas.push({ sql: s, params });
   if (/to_regclass/.test(s)) return { rows: [{ tem: true }] };
   if (/ST_Centroid\(extensions.ST_Extent/.test(s)) return { rows: [{ lon: -51.35, lat: -29.2 }] };
   if (/^SELECT 1 FROM cad_historico/.test(s)) { if (!comHistorico) { const e = new Error('relation "cad_historico" does not exist'); e.code = '42P01'; throw e; } return { rows: [{}] }; }

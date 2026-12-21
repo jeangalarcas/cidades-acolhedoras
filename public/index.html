@@ -4,18 +4,19 @@
 <script>(function(){
   // Link de recuperação de senha que caiu na página inicial: levar ao login
   if(/[#&](type=recovery|error_code=)/.test(location.hash)){window.location.replace("login.html"+location.hash);return;}
-  // Verificar sessão
+  // Verificar sessão (sem sessão: tela de login do projeto do município do endereço, F006)
+  var params=new URLSearchParams(window.location.search);
+  var munId=params.get('municipio');
+  var login="login.html"+(munId?"?projeto="+encodeURIComponent(munId):"");
   var s=localStorage.getItem("sga_session");
-  if(!s){window.location.href="login.html";return;}
+  if(!s){window.location.href=login;return;}
   try{
     var d=JSON.parse(s);
     if(!d.access_token||(d.expires_at&&new Date(d.expires_at*1000)<new Date())){
-      localStorage.removeItem("sga_session");window.location.href="login.html";return;
+      localStorage.removeItem("sga_session");window.location.href=login;return;
     }
-  }catch(e){window.location.href="login.html";return;}
+  }catch(e){window.location.href=login;return;}
   // Se não tem município selecionado E não tem parâmetro na URL, ir para seletor
-  var params=new URLSearchParams(window.location.search);
-  var munId=params.get('municipio');
   var bacId=params.get('bacia');
   var ssJson=sessionStorage.getItem('sga_municipio_json');
   var ssBac=sessionStorage.getItem('sga_bacia');
@@ -61,6 +62,7 @@
   <!-- aparência do usuário (F007): aplicada antes de a página aparecer -->
   <script src="/src/services/salvamentoAutomatico.js"></script>
   <script src="/src/services/aparencia.js"></script>
+  <script src="/src/services/projeto.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.20.9/dist/leaflet-geoman.js"></script>
   <!-- Turf.js — análises espaciais (buffer/interseção/área) no navegador -->

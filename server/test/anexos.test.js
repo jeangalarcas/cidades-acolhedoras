@@ -110,6 +110,7 @@ const dbPath = path.join(__dirname, '..', 'db.js');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
   query: async (sql, params) => {
     const s = sql.replace(/\s+/g, ' ').trim();
+    if (/^SELECT status, acesso FROM public\.cfg_projeto WHERE cod_ibge = \$1$/.test(s)) return { rows: [] };   // projeto do município (F006): consulta fixa pelo código IBGE, sem projeto
     consultas.push({ sql: s, params });
     if (semTabela && /cad_anexos|mapa_temas/.test(s)) { const e = new Error('relation "' + (/cad_anexos/.test(s) ? 'cad_anexos' : 'mapa_temas') + '" does not exist'); e.code = '42P01'; throw e; }
     if (/^SELECT 1 FROM cad_(lotes|quadras|logradouros)/.test(s)) return { rows: existeFeicao ? [{}] : [] };
