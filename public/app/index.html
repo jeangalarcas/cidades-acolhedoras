@@ -253,7 +253,7 @@ function distKm(a,b){
 function carregarMunicipios(){
   fetch(API+'/api/cidadao/municipios').then(r=>r.json()).then(d=>{
     MUNICIPIOS=(d.municipios||[]).filter(m=>m.nome&&m.cod_ibge);
-    if(MUNICIPIOS.length){ renderMun(); if(window.avisosMun) avisosMun(); if(window.avEstado) avEstado(); }
+    if(MUNICIPIOS.length){ renderMun(); if(window.avisosMun) avisosMun(); if(window.avEstado) avEstado(); if(window.srvMunicipios) srvMunicipios(); }
     else document.getElementById('card-mun').style.display='none';
   }).catch(()=>{ /* sem lista: campo some e o relato segue sem município (como antes) */
     document.getElementById('card-mun').style.display='none';

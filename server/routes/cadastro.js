@@ -6,6 +6,7 @@
  * ROTAS:
  *   GET  /api/cadastro/:ibge/resumo                 → o município tem cadastro? contagens e área coberta (sem login)
  *   GET  /api/cadastro/:ibge/camada/:camada?bbox=   → feições da área pedida, em GeoJSON (login)
+ *   (blocos vetoriais MVT das mesmas camadas: routes/tiles.js)
  *   GET  /api/cadastro/:ibge/busca?q=               → lotes por inscrição/código, quadras e logradouros por nome (login)
  *   GET  /api/cadastro/:ibge/lote/:id               → ficha do lote (login)
  *   GET  /api/cadastro/:ibge/lote/:id/memorial      → memorial descritivo calculado (login)
@@ -17,6 +18,7 @@ const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 const PERM = require('../permissoes');   // F018: pesquisa e edição por camada conforme o perfil no município
 const M = require('../cadastroMemorial');
+const TV = require('../tilesVetoriais');   // F005: o resumo diz se o banco gera blocos vetoriais (MVT) e o zoom mínimo de cada camada neles
 
 const CAMADAS = {
   lotes:       { tabela: 'cad_lotes',       campos: ['inscricao', 'cod_lote'],        extrai: 3, limite: 6000 },
@@ -142,6 +144,7 @@ router.get('/:ibge/resumo', async (req, res) => {
       lotes: r.lotes || 0, quadras: r.quadras || 0, logradouros: r.logradouros || 0, edificacoes: edif, zonas, divisoes, secoes,
       bbox: m ? [+m[1], +m[2], +m[3], +m[4]] : null,
       zoomMinimo: { lotes: 16, quadras: 14, logradouros: 14, edificacoes: 17, zonas: 12, bairros: 12, distritos: 10, setores: 12, loteamentos: 13, secoes: 15 },
+      tiles: await TV.disponivel(db), zoomMinimoTiles: TV.ZMIN,
     };
     _resumo.set(ibge, { ate: Date.now() + TTL_RESUMO, dados });
     res.json(dados);

@@ -50,6 +50,15 @@
     V.ibge = document.getElementById('v-mun').value || null;
     mostrar('t-srv'); abrirAba(V.aba);
   };
+  /* A lista de municípios pode chegar depois de a área abrir (rede lenta): completa o campo sem desfazer a escolha
+     e, se havia um município salvo neste aparelho, abre a aba dele. */
+  window.srvMunicipios = function () {
+    const sel = document.getElementById('v-mun'); if (!sel || !sessao()) return;
+    const atual = sel.value || V.ibge || localStorage.getItem('sga_srv_mun') || localStorage.getItem('sga_svc_mun') || '';
+    const az = [...MUNICIPIOS].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    sel.innerHTML = '<option value="">Selecione o município…</option>' + az.map(m => '<option value="' + m.cod_ibge + '"' + (String(atual) === String(m.cod_ibge) ? ' selected' : '') + '>' + E(m.nome) + '</option>').join('');
+    if (!V.ibge && sel.value) { V.ibge = sel.value; abrirAba(V.aba); }
+  };
   function abrirAba(aba) {
     V.aba = aba;
     ['sol', 'novo'].forEach(k => { const b = document.getElementById('v-aba-' + k); if (b) b.className = 'btn ' + (k === aba ? 'btn-p' : 'btn-s'); });

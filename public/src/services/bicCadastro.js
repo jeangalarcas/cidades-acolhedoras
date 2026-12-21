@@ -265,7 +265,7 @@ const BicCadastro = {
     alvo.querySelector('#bc-pub-ver').onclick = async () => {
       const id = alvo.querySelector('#bc-pub-id').value.trim(), pv = alvo.querySelector('#bc-pub-previa');
       if (!/^\d{1,12}$/.test(id)) { pv.innerHTML = '<div class="cdt-nota">Digite o número do lote no cadastro.</div>'; return; }
-      try {   // a rota é a mesma do público e entrega só os campos abertos; o login só dispensa o aceite dos termos de uso (F008)
+      try {   // a rota é a mesma do público e entrega só os campos abertos; o login só dispensa o aceite dos termos de uso (F009)
         const r = await fetch(C._API + '/api/cadastro/' + C._ibge + '/publico/lote/' + id, { headers: C._cab() }), j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.erro || ('erro ' + r.status));
         pv.innerHTML = '<table class="bc-tab" id="bc-pub-tab"><thead><tr><th colspan="2">O público vê do lote nº ' + E(j.id) + '</th></tr></thead><tbody>' +

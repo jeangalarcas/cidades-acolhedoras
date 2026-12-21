@@ -64,9 +64,11 @@ const EdificacoesCadastro = {
     this._ligada = ligar; if (b) b.className = ligar ? 'layer-btn on-blue' : 'layer-btn';
     if (ligar) { if (!m.hasLayer(this._cam)) this._cam.addTo(m); this._caixa = null; this._carregar(); }
     else { if (this._ctrl) this._ctrl.abort(); m.removeLayer(this._cam); this._cam.clearLayers(); this._caixa = null; }
+    if (C._modoTiles) C._sincTiles();                       // modo de blocos vetoriais (F005): a camada entra nos blocos
   },
   async _carregar() {
     const C = this._C(), m = this._m(); if (!this._ligada) return;
+    if (C._modoTiles) { this._cam.clearLayers(); this._caixa = null; return; }   // desenhada pelos blocos vetoriais
     if (m.getZoom() < this.ZMIN) { this._cam.clearLayers(); this._caixa = null; return C._status('Edificações: aproxime o mapa (zoom ' + this.ZMIN + ' ou mais).'); }
     const b = m.getBounds().pad(0.15);
     if (this._caixa && this._caixa.contains(m.getBounds())) return;
@@ -79,7 +81,7 @@ const EdificacoesCadastro = {
       C._status(g.features.length + (g.features.length === 1 ? ' edificação' : ' edificações') + ' na tela' + (g.truncado ? ' (limite atingido: aproxime para ver todas)' : '') + '.');
     } catch (e) { if (e.name !== 'AbortError') C._status('Edificações: ' + e.message, true); }
   },
-  recarregar() { this._caixa = null; if (this._ligada) this._carregar(); },
+  recarregar() { this._caixa = null; const C = this._C(); if (C && C._modoTiles) return C._recarregarTiles(); if (this._ligada) this._carregar(); },
   /** depois de gravar pelo editor: liga a camada e relê o resumo (a contagem mudou) */
   aposGravar() { if (this.habilitado() && !this._ligada) this.toggle(true); else this.recarregar(); },
 
