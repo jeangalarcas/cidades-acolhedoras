@@ -6,6 +6,15 @@
    O tema escuro é o tema-comando.css (vale sempre que o tema não for "claro"); o claro são os tokens de variables.css.
    ═══════════════════════════════════════════════════════════════ */
 
+/* ── tema claro: tons de texto com contraste de pelo menos 4,5:1 (WCAG 2.x) sobre os fundos claros. Os tokens originais do
+   tema claro (#888880, #C17D2A e o acento #4BAF82) ficavam entre 2,7 e 3:1 quando usados como texto. ── */
+html[data-tema="claro"] { --text-3: #66665F; --amber: #8A5410; }
+html[data-tema="claro"][data-cor="verde"] { --green-light: #1F6E4A; }
+html[data-tema="claro"] .ds-cem { color: #9C4A00; }
+/* cores de risco escritas como texto no código das páginas (style="color:…") */
+html[data-tema="claro"] [style^="color:#E8A23A" i] { color: #8A5410 !important; }
+html[data-tema="claro"] [style^="color:#4BAF82" i] { color: #1F6E4A !important; }
+
 /* ── cor principal: texto sobre o botão principal (no escuro, as cores novas pedem texto escuro) ── */
 .btn-primary { color: var(--on-principal, #fff); }
 html[data-cor]:not([data-cor="verde"]) .btn-primary:hover { background: var(--green-mid); filter: brightness(.88); }

@@ -23,14 +23,15 @@ const Aparencia = {
     conteudo: ['Largura do conteúdo', { largo: 'Largo (wide)', compacto: 'Compacto (compact)' }],
   },
   /* cor principal por tema: [botão e links, acento, texto sobre o botão]. O verde é o de sempre (variables.css e tema-comando.css).
-     As demais foram escolhidas com contraste de pelo menos 4,5:1 como texto sobre o fundo de cada tema (WCAG 2.x); no escuro, o
-     texto do botão principal fica escuro, porque o branco sobre elas não chegaria a esse contraste. */
+     As demais foram escolhidas com contraste de pelo menos 4,5:1 como texto sobre o fundo de cada tema (WCAG 2.x), também o acento
+     no tema claro (o do verde claro fica em aparencia.css); no escuro, o texto do botão principal fica escuro, porque o branco
+     sobre elas não chegaria a esse contraste. */
   CORES: {
     verde:   { claro: ['#2D7A5C', '#4BAF82', null], escuro: ['#3FA97C', '#5ECD9B', null] },
-    azul:    { claro: ['#1F5F9E', '#4A90D9', '#FFFFFF'], escuro: ['#5B9BD5', '#8CBBE8', '#0E1613'] },
-    roxo:    { claro: ['#5B3FB0', '#8467D7', '#FFFFFF'], escuro: ['#9B7BE8', '#B9A2F0', '#0E1613'] },
-    laranja: { claro: ['#9A4F0E', '#D9822B', '#FFFFFF'], escuro: ['#E0913A', '#F0B061', '#0E1613'] },
-    grafite: { claro: ['#3F4A55', '#6B7785', '#FFFFFF'], escuro: ['#9AA7B4', '#C3CDD6', '#0E1613'] },
+    azul:    { claro: ['#1F5F9E', '#2563A8', '#FFFFFF'], escuro: ['#5B9BD5', '#8CBBE8', '#0E1613'] },
+    roxo:    { claro: ['#5B3FB0', '#6A4BC4', '#FFFFFF'], escuro: ['#9B7BE8', '#B9A2F0', '#0E1613'] },
+    laranja: { claro: ['#9A4F0E', '#A14B00', '#FFFFFF'], escuro: ['#E0913A', '#F0B061', '#0E1613'] },
+    grafite: { claro: ['#3F4A55', '#4E5A66', '#FFFFFF'], escuro: ['#9AA7B4', '#C3CDD6', '#0E1613'] },
   },
   _usu: {}, _mun: null, _srv: null, _v: null, _escopo: 'usuario', _estado: null, _svs: {},
 
@@ -126,6 +127,7 @@ const Aparencia = {
   },
   _gravar(escopo) {
     if (!this._podeServidor()) { this._estado = { e: 'local', info: {}, escopo }; return this._mostrarEstado(); }
+    this._estado = { e: 'salvando', info: {}, escopo }; this._mostrarEstado();      // a mudança já está a caminho (não fica o "Salvo" anterior)
     this._salvador(escopo).mudou(escopo === 'municipio' ? Object.assign({}, this._mun || {}) : Object.assign({}, this._usu));
   },
   /** volta ao padrão (as escolhas do escopo ficam vazias; gravado como as demais) */
