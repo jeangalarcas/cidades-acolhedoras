@@ -1,0 +1,36 @@
+# Ordem em que as migrações de docs/migracoes/ foram aplicadas no banco de produção (do registro em docs e nas execuções
+# do workflow "Migração — aplicar SQL no banco"). O banco novo do Docker aplica nesta ordem, uma vez, na criação.
+# Migração nova: acrescente o nome do arquivo no fim desta lista.
+2026-12-07_acessos_log.sql
+2026-12-07_avisos_celular.sql
+2026-12-16_relatos_bucket_privado.sql
+2026-12-16_indices_espaciais.sql
+2026-12-17_cadastro_imobiliario.sql
+2026-12-17_cadastro_historico.sql
+2026-12-18_cadastro_corrige_acentos.sql
+2026-12-18_temas_e_anexos.sql
+2026-12-18_bic_pessoas_permissoes.sql
+2026-12-19_numeracao_predial.sql
+2026-12-19_edificacoes.sql
+2026-12-19_zoneamento_viabilidade.sql
+2026-12-19_modelos_elevacao.sql
+2026-12-19_camadas_base.sql
+2026-12-19_territorios.sql
+2026-12-19_secoes.sql
+2026-12-19_pgv.sql
+2026-12-19_pgv_etapa2.sql
+2026-12-19_pgv_etapa3.sql
+2026-12-20_pgv_etapa4.sql
+2026-12-20_pgv_etapa5.sql
+2026-12-20_rural_itr.sql
+2026-12-20_rural_itr_etapa2.sql
+2026-12-20_processo_digital.sql
+2026-12-20_processo_solicitacoes.sql
+2026-12-20_processo_pareceres_portal.sql
+2026-12-20_processo_app_local_fotos_mensagens.sql
+2026-12-20_processo_app_avisos.sql
+2026-12-20_auditoria_requisicoes.sql
+2026-12-20_publico_e_politica_senha.sql
+2026-12-20_perfis_permissoes.sql
+2026-12-20_autocadastro.sql
+2026-12-20_consulta_publica_termos.sql
