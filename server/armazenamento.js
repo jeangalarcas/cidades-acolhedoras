@@ -116,6 +116,18 @@ async function assinar(caminho, nomeDownload, opts) {
   return { url: abs + (nomeDownload ? '&download=' + encodeURIComponent(nomeDownload) : ''), expira_em_s: validade };
 }
 
+/** Conteúdo do arquivo, lido com a chave de serviço (rota oficial de leitura de bucket privado: /object/authenticated/…). */
+async function baixar(caminho, opts) {
+  const { base, chave, fetchFn } = cfg(opts);
+  let r;
+  try {
+    r = await fetchFn(base + '/storage/v1/object/authenticated/' + BUCKET + '/' + codPath(caminho), { headers: cab(chave), signal: AbortSignal.timeout(15000) });
+  } catch (_) { throw erroArm('o armazenamento de arquivos não respondeu'); }
+  if (r.status === 400 || r.status === 404) throw erroArm('o arquivo não foi encontrado no armazenamento', 404);
+  if (!r.ok) { console.error('[anexos] leitura recusada pelo armazenamento: HTTP ' + r.status); throw erroArm('o armazenamento de arquivos recusou a leitura'); }
+  return Buffer.from(await r.arrayBuffer());
+}
+
 async function remover(caminhos, opts) {
   const { base, chave, fetchFn } = cfg(opts);
   let r;
@@ -129,4 +141,4 @@ async function remover(caminhos, opts) {
   return true;
 }
 
-module.exports = { BUCKET, TAMANHO_MAX, VALIDADE_S, EXT_DO_TIPO, tipoDoConteudo, nomeDoEnvio, nomeLimpo, pastaLimpa, caminhoNovo, enviar, assinar, remover };
+module.exports = { BUCKET, TAMANHO_MAX, VALIDADE_S, EXT_DO_TIPO, tipoDoConteudo, nomeDoEnvio, nomeLimpo, pastaLimpa, caminhoNovo, enviar, assinar, baixar, remover };

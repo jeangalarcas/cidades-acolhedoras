@@ -21,6 +21,7 @@ const db = require('../db');
 const { exigirAdmin } = require('../auth');
 const P = require('../permissoes');
 const AUD = require('../auditoria');
+const PJ = require('../projeto');
 
 const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$/;
 const PADRAO = { habilitado: false, perfil_id: null, limite_por_ip: 1, periodo_dias: 30 };   // 1 a cada 30 dias: Luiziana nº 21
@@ -73,7 +74,9 @@ abertos.get('/abertos', async (req, res) => {
   try {
     let r;
     try { r = await db.query(sql(true)); } catch (e) { if (e.code !== '42P01' || !/municipios/.test(e.message)) throw e; r = await db.query(sql(false)); }
-    res.set('Cache-Control', 'no-store').json({ municipios: r.rows.map(x => ({ cod_ibge: x.cod_ibge, nome: x.nome || null })) });
+    const ativos = [];
+    for (const x of r.rows) { const pj = await PJ.estado(x.cod_ibge); if (!pj || pj.status !== 'inativo') ativos.push(x); }   // projeto inativo (F006) fica de fora
+    res.set('Cache-Control', 'no-store').json({ municipios: ativos.map(x => ({ cod_ibge: x.cod_ibge, nome: x.nome || null })) });
   } catch (e) {
     if (e.code === '42P01') return res.json({ municipios: [] });
     console.error('[autocadastro]', e.message); res.status(500).json({ erro: 'falha no autocadastro' });

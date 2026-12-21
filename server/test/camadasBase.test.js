@@ -55,7 +55,9 @@ const consultas = []; let temTabela = true, quantos = 1, repetido = false;
 const LINHA = Object.assign({ id: '7', nome: 'Ortofoto 2024', grupo: 'Imagens do município', tipo: 'xyz', url: XYZ.url }, PADRAO, { observacao: 'entregue pelo contrato 12/2024', atualizado_em: '2026-12-19T10:00:00Z' });
 const dbPath = path.join(__dirname, '..', 'db.js');
 const responder = async (sql, params) => {
-  const s = sql.replace(/\s+/g, ' ').trim(); consultas.push({ sql: s, params });
+  const s = sql.replace(/\s+/g, ' ').trim();
+  if (/^SELECT status, acesso FROM public\.cfg_projeto WHERE cod_ibge = \$1$/.test(s)) return { rows: [] };   // projeto do município (F006): consulta fixa pelo código IBGE, sem projeto
+  consultas.push({ sql: s, params });
   if (!temTabela) { const e = new Error('relation "mapa_camadas_base" does not exist'); e.code = '42P01'; throw e; }
   if (/^SELECT count/.test(s)) return { rows: [{ n: quantos }] };
   if (/^SELECT/.test(s)) return { rows: /AND ativo/.test(s) ? [LINHA] : [LINHA, Object.assign({}, LINHA, { id: '8', nome: 'Ortofoto 2010', ativo: false })] };

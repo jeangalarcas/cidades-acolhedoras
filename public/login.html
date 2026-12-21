@@ -154,19 +154,34 @@
     }
 
     @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* projeto do município (F006): identidade configurada pelo administrador (login.html?projeto=…) */
+    body { background: var(--pj-fundo, #1B3A2D); }
+    .btn-login { background: var(--pj-botao, #1B3A2D); }
+    .btn-login:hover { background: var(--pj-botao-sobre, #2D7A5C); }
+    .login-badge { background: var(--pj-destaque, #4BAF82); white-space: nowrap; flex-shrink: 0; }
+    .link-esqueci { color: var(--pj-botao, #2D7A5C); }
+    input:focus { border-color: var(--pj-destaque, #4BAF82); }
+    .login-banner { display: block; width: calc(100% + 72px); margin: -40px -36px 22px; max-height: 180px; object-fit: cover; border-radius: 16px 16px 0 0; background: #EEF1EF; }
+    .login-banner[hidden], .projeto-status[hidden] { display: none; }
+    #login-logo-img { width: auto; max-width: 140px; height: 44px; object-fit: contain; border-radius: 10px; flex-shrink: 0; }
+    .projeto-status { margin: -16px 0 22px; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; background: #FDF1DC; color: #6B4100; }
+    .projeto-status.inativo { background: #FAECEB; color: #8A2318; }
   </style>
 </head>
 <body>
 
 <div class="login-card">
+  <img id="login-banner" class="login-banner" alt="" hidden>
   <div class="login-logo">
-    <img src="/app/icon-192.png" alt="Cidades Acolhedoras" style="width:44px;height:44px;border-radius:10px;flex-shrink:0">
+    <img id="login-logo-img" src="/app/icon-192.png" alt="Cidades Acolhedoras">
     <span class="login-badge">SGA · v3</span>
-    <span class="login-title">Cidades Acolhedoras</span>
+    <span class="login-title" id="login-title">Cidades Acolhedoras</span>
   </div>
 
   <h2>Acesso ao Sistema</h2>
-  <p class="login-sub">Sistema de Gestão e Alertas · Rio Grande do Sul</p>
+  <p class="login-sub" id="login-sub">Sistema de Gestão e Alertas · Rio Grande do Sul</p>
+  <div class="projeto-status" id="projeto-status" role="status" hidden></div>
 
   <label for="email">E-mail</label>
   <input type="email" id="email" placeholder="seu@email.com.br" autocomplete="email">
@@ -249,10 +264,59 @@
     .then(function (p) { if (p && Number.isInteger(p.senha_min) && p.senha_min >= 6) { SENHA_MIN = p.senha_min; mostrarRegra(); } })
     .catch(function () {});
 
-  // ?volta=app: veio da área do servidor do aplicativo (só esse destino fixo, para não virar redirecionamento aberto)
-  function destinoDepoisDoLogin() {
-    return new URLSearchParams(window.location.search).get('volta') === 'app' ? '/app/#servidor' : 'selecionar.html';
+  // ── Projeto do município (F006): login.html?projeto=<apelido ou código IBGE> mostra o logotipo, o banner, o nome, a
+  //    descrição, o status e a cor do projeto (identidade pública, lida da API do SGA); o login segue direto no Supabase Auth.
+  const CORES_PROJETO = {   // fundo da página, botão (texto branco), botão sob o mouse, destaque; o verde é o padrão do SGA
+    azul: ['#13304F', '#2563A8', '#1D4F87', '#2563A8'], roxo: ['#2B1F52', '#6A4BC4', '#563A9F', '#6A4BC4'],
+    laranja: ['#4A2300', '#A14B00', '#803B00', '#A14B00'], grafite: ['#252B31', '#4E5A66', '#3E4851', '#4E5A66'] };
+  function chaveProjeto(v) { v = String(v == null ? '' : v).trim(); return /^\d{7}$/.test(v) || (v.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v)) ? v : null; }
+  const PROJETO_CHAVE = chaveProjeto(new URLSearchParams(window.location.search).get('projeto'));
+  let PROJETO = null;
+  const PADRAO_LOGIN = { titulo: document.title, nome: document.getElementById('login-title').textContent, sub: document.getElementById('login-sub').textContent,
+                         logo: document.getElementById('login-logo-img').getAttribute('src'), alt: document.getElementById('login-logo-img').alt };
+  function urlImagemProjeto(img) { return img && typeof img.url === 'string' && /^\/api\/projetos\/publico\/\d{7}\/(logo|banner)\?v=[0-9a-f-]+$/.test(img.url) ? API_SGA + img.url : null; }
+  function aplicarProjeto(p) {
+    PROJETO = p && typeof p.nome === 'string' && /^\d{7}$/.test(String(p.cod_ibge)) ? p : null;
+    const q = PROJETO, logo = document.getElementById('login-logo-img'), ban = document.getElementById('login-banner'), st = document.getElementById('projeto-status');
+    document.title = q ? q.nome + ' · Login' : PADRAO_LOGIN.titulo;
+    document.getElementById('login-title').textContent = q ? q.nome : PADRAO_LOGIN.nome;
+    document.getElementById('login-sub').textContent = q && q.descricao ? q.descricao : PADRAO_LOGIN.sub;
+    const ul = q && urlImagemProjeto(q.logo);
+    logo.src = ul || PADRAO_LOGIN.logo; logo.alt = ul ? 'Logotipo — ' + q.nome : PADRAO_LOGIN.alt;
+    const ub = q && urlImagemProjeto(q.banner);
+    if (ub) { ban.src = ub; ban.alt = 'Banner — ' + q.nome; ban.hidden = false; } else { ban.hidden = true; ban.removeAttribute('src'); }
+    st.hidden = !q || q.status === 'ativo'; st.className = 'projeto-status' + (q && q.status === 'inativo' ? ' inativo' : '');
+    st.textContent = !q ? '' : q.status === 'inativo' ? 'Projeto inativo: o acesso aos dados deste município está suspenso (só o administrador do SGA entra).'
+      : q.status === 'implantacao' ? 'Projeto em implantação.' : '';
+    const c = q && CORES_PROJETO[q.cor], b = document.body.style;
+    ['--pj-fundo', '--pj-botao', '--pj-botao-sobre', '--pj-destaque'].forEach(function (k, i) { if (c) b.setProperty(k, c[i]); else b.removeProperty(k); });
+    selecionarMunicipioDoProjeto();
   }
+  function carregarProjeto() {
+    if (!PROJETO_CHAVE) return;
+    const k = 'sga_projeto_login:' + PROJETO_CHAVE;
+    try { const c = JSON.parse(localStorage.getItem(k) || 'null'); if (c) aplicarProjeto(c); } catch (e) {}   // a última identidade vista, enquanto a API responde
+    fetch(API_SGA + '/api/projetos/publico/' + encodeURIComponent(PROJETO_CHAVE), { cache: 'no-store', signal: AbortSignal.timeout(20000) })
+      .then(function (r) { if (r.status === 404) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (p) {
+        aplicarProjeto(p);
+        try { if (PROJETO) localStorage.setItem(k, JSON.stringify(PROJETO)); else localStorage.removeItem(k); } catch (e) {}
+      }).catch(function () {});
+  }
+  function selecionarMunicipioDoProjeto() {
+    const sel = document.getElementById('cad-mun');
+    if (PROJETO && sel && [].some.call(sel.options, function (o) { return o.value === String(PROJETO.cod_ibge); })) sel.value = String(PROJETO.cod_ibge);
+  }
+
+  // ?volta=app: veio da área do servidor do aplicativo (só esse destino fixo, para não virar redirecionamento aberto);
+  // ?projeto=<apelido>: o painel do município do projeto (index.html?municipio=<apelido>)
+  function destinoDepoisDoLogin() {
+    if (new URLSearchParams(window.location.search).get('volta') === 'app') return '/app/#servidor';
+    const apelido = PROJETO && chaveProjeto(PROJETO.apelido) && !/^\d{7}$/.test(PROJETO.apelido) ? PROJETO.apelido
+      : PROJETO_CHAVE && !/^\d{7}$/.test(PROJETO_CHAVE) ? PROJETO_CHAVE : null;
+    return apelido ? 'index.html?municipio=' + encodeURIComponent(apelido) : 'selecionar.html';
+  }
+  carregarProjeto();
 
   // Verificar se já está logado
   window.addEventListener('load', function() {
@@ -363,6 +427,7 @@
         if (!l.length) return;
         document.getElementById('cad-mun').innerHTML = l.map(function (m) { return '<option value="' + escHtml(m.cod_ibge) + '">' + escHtml(m.nome || ('Município ' + m.cod_ibge)) + '</option>'; }).join('');
         document.getElementById('link-cadastro').style.display = 'inline-block';
+        selecionarMunicipioDoProjeto();
       }).catch(function () {});
   }
   let modoCadastro = false;

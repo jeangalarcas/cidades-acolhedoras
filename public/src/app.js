@@ -15,6 +15,7 @@ const App = {
     // 2. Renderizar UI
     this.renderShell();
     if (window.Aparencia) Aparencia.iniciar();      // aparência do usuário (F007): já aplicada no <head>; aqui lê a do servidor
+    if (window.Projeto) Projeto.iniciar();          // projeto do município aberto (F006): logotipo e nome na barra do topo
 
     // 3. Funcionalidades
     this.startClock();
@@ -177,7 +178,9 @@ function checkMobileBtn() {
 function fazerLogout() {
   localStorage.removeItem('sga_session');
   sessionStorage.clear();
-  window.location.href = 'login.html';
+  // volta à tela de login do projeto do município aberto (F006), quando o endereço tem o município
+  var mun = new URLSearchParams(window.location.search).get('municipio');
+  window.location.href = 'login.html' + (mun ? '?projeto=' + encodeURIComponent(mun) : '');
 }
 window.toggleSidebar = toggleSidebar;
 window.closeSidebar  = closeSidebar;

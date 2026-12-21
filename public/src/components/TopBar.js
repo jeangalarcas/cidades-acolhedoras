@@ -19,6 +19,9 @@ const TopBar = {
       <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden">
         <img src="/app/icon-192.png" alt="Cidades Acolhedoras" style="width:34px;height:34px;border-radius:8px;flex-shrink:0">
         <span style="background:#4BAF82;color:#fff;font-size:10px;font-weight:700;padding:3px 8px;border-radius:4px;white-space:nowrap;flex-shrink:0">SGA V3</span>
+        <span id="tb-projeto-marca" class="tb-projeto-marca" hidden>
+          <img id="tb-projeto-logo" alt="" hidden><b id="tb-projeto-nome"></b><span id="tb-projeto-status" class="tb-projeto-status" hidden></span>
+        </span>
         <span id="tb-title-text" style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
           Sistema de Gestao e Alertas
         </span>
@@ -34,6 +37,12 @@ const TopBar = {
                  color:#fff;padding:4px 10px;border-radius:5px;
                  font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0">
           Acessos
+        </button>
+        <button id="tb-projeto" onclick="Projeto.abrir()" title="Projeto do município: nome, status, descrição, acesso, logotipo e banner da tela de login (perfil admin)"
+          style="display:none;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
+                 color:rgba(255,255,255,.8);padding:4px 10px;border-radius:5px;
+                 font-size:10px;cursor:pointer;white-space:nowrap;flex-shrink:0">
+          Projeto
         </button>
         <button id="tb-aparencia" onclick="Aparencia.abrir()" title="Aparência e layout: tema claro, escuro ou do sistema, cor principal, estilo, menu, barra do topo e largura do conteúdo"
           style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);

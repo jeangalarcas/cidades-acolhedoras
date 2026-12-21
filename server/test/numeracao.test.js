@@ -74,7 +74,9 @@ const consultas = []; let semTabela = false, lotesDoMunicipio = 2;
 const dbPath = path.join(__dirname, '..', 'db.js');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
   query: async (sql, params) => {
-    const s = sql.replace(/\s+/g, ' ').trim(); consultas.push({ sql: s, params });
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (/^SELECT status, acesso FROM public\.cfg_projeto WHERE cod_ibge = \$1$/.test(s)) return { rows: [] };   // projeto do município (F006): consulta fixa pelo código IBGE, sem projeto
+    consultas.push({ sql: s, params });
     if (/cad_numeracoes/.test(s) && semTabela) { const e = new Error('relation "cad_numeracoes" does not exist'); e.code = '42P01'; throw e; }
     if (/^SELECT count\(\*\)::int AS n FROM cad_lotes/.test(s)) return { rows: [{ n: lotesDoMunicipio }] };
     if (/^INSERT INTO cad_numeracoes/.test(s)) return { rows: [{ id: '7', criado_em: '2026-12-19T10:00:00Z' }] };

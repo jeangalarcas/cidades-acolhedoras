@@ -139,8 +139,10 @@ const Aparencia = {
   },
 
   /* ── janela ── */
-  abrir() {
+  /** abre a janela; abrir('municipio') já mostra o padrão do município (botão "Cores e tema do projeto", F006) */
+  abrir(escopo) {
     this.fechar();
+    this._pedido = escopo === 'municipio' ? 'municipio' : null;
     const f = document.createElement('div'); f.id = 'ap-fundo'; f.className = 'ap-fundo';
     f.innerHTML = '<div class="ap-jan" role="dialog" aria-modal="true" aria-labelledby="ap-titulo"><div class="ap-topo"><b id="ap-titulo">Aparência e layout</b>' +
       '<button type="button" class="ap-botao" id="ap-fechar">Fechar</button></div><div class="ap-corpo" id="ap-corpo"></div></div>';
@@ -157,6 +159,7 @@ const Aparencia = {
   _redesenhar(focoCampo, focoValor) {
     const corpo = document.getElementById('ap-corpo'); if (!corpo) return;
     const s = this._srv, E = x => this._esc_(x), podeMun = !!(s && s.podeMunicipio && s.ibge);
+    if (podeMun && this._pedido) { this._escopo = this._pedido; this._pedido = null; }
     if (!podeMun) this._escopo = 'usuario';
     const mun = this._escopo === 'municipio';
     const atual = mun ? this._limpo(this._mun || {}) : this.valendo(), proprio = mun ? (this._mun || {}) : (this._usu || {});
