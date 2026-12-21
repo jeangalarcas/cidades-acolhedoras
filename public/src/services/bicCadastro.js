@@ -15,7 +15,9 @@ const BicCadastro = {
   _C() { return window.CadastroMapa; },
   async _req(metodo, caminho, corpo) {
     const C = this._C(), cab = (window.Auth && Auth.headers) ? Auth.headers() : {};
-    const r = await fetch(C._API + '/api/cadastro/' + C._ibge + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(C._API + '/api/cadastro/' + C._ibge + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { const e = new Error('sem conexão com o servidor'); e.status = 0; throw e; }
     let j = null; try { j = await r.json(); } catch (_) {}
     if (r.ok) return j;
     const e = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : (j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e;
@@ -24,7 +26,7 @@ const BicCadastro = {
     if (document.getElementById('bc-css')) return;
     const st = document.createElement('style'); st.id = 'bc-css';
     st.textContent = '.bc-bloco{margin-top:6px}.bc-bloco summary{cursor:pointer}.bc-bloco .cdt-tab th.bc-g{background:#eef3f0;color:#355;text-align:left;font-size:10.5px;text-transform:uppercase;letter-spacing:.3px}' +
-      '.bc-msg{font-size:11px;color:#555;min-height:14px;margin-top:4px}.bc-msg.erro{color:#b23b00}.bc-form{display:flex;flex-direction:column;gap:5px;margin-top:6px}' +
+      '.bc-msg{font-size:11px;color:#555;min-height:14px;margin-top:4px}.bc-msg.erro{color:#b23b00}.bc-msg.ok{color:#1f6e4a}.bc-est{font-size:11px;color:#555;min-height:14px;margin-top:4px}.bc-est.erro{color:#b23b00}.bc-est.ok{color:#1f6e4a}.bc-form{display:flex;flex-direction:column;gap:5px;margin-top:6px}' +
       '.bc-form label{display:flex;flex-direction:column;gap:2px;color:#333;font-size:11.5px}.bc-form input,.bc-form select,.bc-tab input[type=text],.bc-tab select{background:#fff!important;color:#222!important;border:1px solid #bbb!important;border-radius:3px;padding:3px 5px;font-size:12px;max-width:100%;box-sizing:border-box}' +
       '.bc-form .bc-g{font-weight:700;font-size:10.5px;text-transform:uppercase;color:#355;margin-top:4px}.bc-p{padding:5px 0;border-top:1px solid #e3e8e5;display:flex;gap:6px;align-items:flex-start}.bc-p:first-of-type{border-top:0}' +
       '.bc-p .bc-n{flex:1;min-width:0;overflow-wrap:anywhere;color:#222}.bc-p .bc-m{color:#555;font-size:10.5px}.bc-restrito{background:#f3f0fa;border:1px solid #cfc4ea;color:#3c2a6b;border-radius:4px;padding:5px 7px;margin:4px 0;font-size:11.5px}' +
@@ -112,16 +114,43 @@ const BicCadastro = {
       if (c.tipo === 'lista') return '<label>' + rot + '<select data-k="' + E(c.chave) + '" id="' + id + '"><option value=""></option>' + c.opcoes.map(o => '<option' + (o === v ? ' selected' : '') + '>' + E(o) + '</option>').join('') + '</select></label>';
       if (c.tipo === 'simnao') return '<label>' + rot + '<select data-k="' + E(c.chave) + '" id="' + id + '"><option value=""></option><option value="sim"' + (v === true ? ' selected' : '') + '>Sim</option><option value="nao"' + (v === false ? ' selected' : '') + '>Não</option></select></label>';
       return '<label>' + rot + '<input data-k="' + E(c.chave) + '" id="' + id + '" type="' + (c.tipo === 'data' ? 'date' : 'text') + '"' + (c.tipo === 'numero' ? ' inputmode="decimal"' : '') + ' maxlength="500" value="' + E(v == null ? '' : c.tipo === 'numero' ? String(v).replace('.', ',') : v) + '"></label>'; };
-    cx.innerHTML = '<div class="bc-form">' + grupos.map(g => '<div class="bc-g">' + E(g) + '</div>' + b.campos.filter(c => c.grupo === g).map(campo).join('')).join('') +
-      '<label>Motivo da alteração * <input id="bcf-motivo" type="text" maxlength="300" placeholder="ex.: vistoria de campo de 18/12"></label>' +
-      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="bcf-ok">Gravar BIC</button><button class="cdt-b" id="bcf-nao">Cancelar</button></div></div>';
-    cx.querySelector('#bcf-nao').onclick = () => { cx.innerHTML = ''; msg(''); };
+    // F008: o motivo vem primeiro (vale para toda esta edição); depois, cada campo alterado grava sozinho, com o motivo,
+    // e cada gravação entra no histórico do BIC. Sem motivo nada é gravado. Voltar ao valor já gravado não grava.
+    cx.innerHTML = '<div class="bc-form">' +
+      '<label>Motivo desta edição * <input id="bcf-motivo" type="text" maxlength="300" placeholder="ex.: vistoria de campo de 18/12"></label>' +
+      grupos.map(g => '<div class="bc-g">' + E(g) + '</div>' + b.campos.filter(c => c.grupo === g).map(campo).join('')).join('') +
+      '<div class="cdt-nota">Gravação automática: cada campo alterado grava sozinho com o motivo acima e fica no histórico do BIC.</div>' +
+      '<div class="bc-est" id="bcf-estado" role="status" aria-live="polite"></div>' +
+      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="bcf-ok">Concluir</button><button class="cdt-b" id="bcf-tentar" hidden>Tentar agora</button><button class="cdt-b" id="bcf-nao">Fechar sem gravar o que falta</button></div></div>';
+    const lerValores = () => { const v = {}; cx.querySelectorAll('[data-k]').forEach(i => { v[i.dataset.k] = i.value.trim(); }); return v; };
+    const destino = caminho || ('/bic/lote/' + loteId);
+    let base = JSON.stringify(lerValores()), gravou = false;          // o que está gravado no servidor (atualiza a cada gravação)
+    const MSG_MOTIVO = 'Informe o motivo da alteração (pelo menos 5 caracteres) para gravar.';
+    const form = SalvamentoAutomatico.formulario({
+      raiz: cx, estado: cx.querySelector('#bcf-estado'), tentar: cx.querySelector('#bcf-tentar'),
+      inicial: { valores: JSON.parse(base) }, comparar: d => JSON.stringify(d.valores),   // o motivo sozinho não é alteração
+      ler: () => {
+        const valores = lerValores(), motivo = cx.querySelector('#bcf-motivo').value.trim();
+        if (motivo.length < 5) return { falta: JSON.stringify(valores) === base ? '' : MSG_MOTIVO };
+        return { dados: { valores, motivo } };
+      },
+      salvar: async dd => {
+        let r;
+        try { r = await this._req('PUT', destino, dd); gravou = true; }
+        catch (e) { if (!(e.status === 409 && /nada foi alterado/.test(e.message))) throw e; r = { ok: true, nada: true }; }   // já estava assim no servidor
+        base = JSON.stringify(dd.valores); return r;
+      },
+    });
+    cx.querySelector('#bcf-nao').onclick = () => { form.sv.parar(); cx.innerHTML = ''; msg(''); };
     cx.querySelector('#bcf-ok').onclick = async () => {
-      const valores = {}; cx.querySelectorAll('[data-k]').forEach(i => { valores[i.dataset.k] = i.value.trim(); });
-      const motivo = cx.querySelector('#bcf-motivo').value.trim();
-      if (motivo.length < 5) return msg('Informe o motivo da alteração (pelo menos 5 caracteres).', true);
+      const valores = JSON.stringify(lerValores());
+      if (valores === base && !form.sv.pendente()) { form.sv.parar(); return refaz('bic', gravou ? 'BIC gravado.' : 'Nada mudou no BIC.'); }
+      if (cx.querySelector('#bcf-motivo').value.trim().length < 5) { form.mudou(); return msg('Informe o motivo da alteração (pelo menos 5 caracteres).', true); }
       const bt = cx.querySelector('#bcf-ok'); bt.disabled = true;
-      try { await this._req('PUT', caminho || ('/bic/lote/' + loteId), { valores, motivo }); await refaz('bic', 'BIC gravado.'); } catch (e) { bt.disabled = false; msg(e.message, true); }
+      const r = await form.gravarAgora();
+      if (r.estado === 'salvo' && JSON.stringify(lerValores()) === base) { form.sv.parar(); return refaz('bic', 'BIC gravado.'); }
+      bt.disabled = false;
+      msg(r.info && r.info.mensagem ? r.info.mensagem : 'não foi possível gravar', true);
     };
   },
   _formPessoa(cx, loteId, msg, refaz) {
@@ -188,7 +217,10 @@ const BicCadastro = {
         ? '<div class="cdt-nota">Marque “Sensível” no campo que guarda dado pessoal: só o administrador e os técnicos responsáveis o veem e alteram. Campo desmarcado em “Ativo” some da ficha, mas o que já foi preenchido fica guardado.</div>' +
           '<div style="overflow:auto"><table class="bc-tab" id="bc-campos"><thead><tr><th></th><th>Campo</th><th>Grupo</th><th>Tipo</th><th>Opções da lista</th><th>Obrigatório</th><th>Sensível 🔒</th><th>Ativo</th></tr></thead><tbody>' +
           campos.campos.map(linhaCampo).join('') + '</tbody></table></div>' +
-          '<div class="cdt-acoes"><button class="cdt-b" id="bc-novo">＋ Campo</button><button class="cdt-b" id="bc-modelo" title="Acrescenta os campos mais comuns de um BIC de lote, para você ajustar">Carregar modelo sugerido</button><button class="cdt-b cdt-pri" id="bc-salvar">Gravar campos</button></div>'
+          '<div class="bc-msg" id="bc-cestado" role="status" aria-live="polite"></div>' +
+          '<div class="cdt-acoes"><button class="cdt-b" id="bc-novo">＋ Campo</button><button class="cdt-b" id="bc-modelo" title="Acrescenta os campos mais comuns de um BIC de lote, para você ajustar">Carregar modelo sugerido</button>' +
+          '<button class="cdt-b" id="bc-salvar" title="Cada mudança já grava sozinha; este botão grava na hora o que faltar">Gravar agora</button><button class="cdt-b" id="bc-ctentar" hidden>Tentar agora</button></div>' +
+          '<div class="cdt-nota">Gravação automática a cada mudança. Linha nova só é gravada depois de ter nome; campo que sai da lista é desativado, nunca apagado.</div>'
         : (campos.campos.length ? '<table class="bc-tab"><thead><tr><th>Campo</th><th>Grupo</th><th>Tipo</th></tr></thead><tbody>' + campos.campos.map(c => '<tr><td>' + E(c.rotulo) + (c.sensivel ? ' 🔒' : '') + '</td><td>' + E(c.grupo) + '</td><td>' + E(this.TIPOS[c.tipo]) + '</td></tr>').join('') + '</tbody></table>'
                                 : '<div class="cdt-nota">Nenhum campo configurado. A configuração é feita pelo administrador.</div>')) +
       (eu.admin ? '<h3 class="bc-sec">Técnicos responsáveis deste município</h3>' +
@@ -213,20 +245,42 @@ const BicCadastro = {
     if (window.TermosCadastro) TermosCadastro.montar(folha.querySelector('#bc-termos'));
     if (eu.admin && window.PerfisCadastro) PerfisCadastro.montar(folha.querySelector('#bc-perfis'));
     const corpo = folha.querySelector('#bc-campos tbody');
+    // F008: a lista de campos grava sozinha a cada mudança; linha nova sem nome fica de fora até ter nome
+    const lerCampos = () => {
+        const linhas = [...corpo.querySelectorAll('tr')];
+        const sem = linhas.findIndex(tr => tr.dataset.chave && !tr.querySelector('.bcc-rot').value.trim());
+        if (sem >= 0) return { falta: 'O campo da linha ' + (sem + 1) + ' está sem nome: digite o nome para gravar (o que já foi gravado continua).' };
+        return { dados: { campos: linhas.map(tr => ({ chave: tr.dataset.chave || undefined, rotulo: tr.querySelector('.bcc-rot').value.trim(), grupo: tr.querySelector('.bcc-grupo').value.trim(), tipo: tr.querySelector('.bcc-tipo').value,
+          opcoes: tr.querySelector('.bcc-op').value, obrigatorio: tr.querySelector('.bcc-obr').checked, sensivel: tr.querySelector('.bcc-sens').checked, ativo: tr.querySelector('.bcc-ativo').checked })).filter(c => c.rotulo || c.chave) } };
+    };
+    const formCampos = SalvamentoAutomatico.formulario({
+      raiz: folha.querySelector('#bc-campos'), estado: folha.querySelector('#bc-cestado'), tentar: folha.querySelector('#bc-ctentar'),
+      ler: lerCampos,
+      comparar: d => JSON.stringify(d.campos.map(c => [c.rotulo, c.grupo, c.tipo, c.opcoes, c.obrigatorio, c.sensivel, c.ativo])),   // a chave que chega depois não é mudança
+      // lê a tela na hora de enviar: uma linha nova já gravada leva a chave que o servidor deu na gravação anterior
+      salvar: dd => { const l = lerCampos(); return this._req('PUT', '/bic/campos/' + ent, l.dados || dd); },
+      aoSalvo: r => {        // linha nova recebe a chave que o servidor deu: mudar o nome depois não cria outro campo
+        const usadas = new Set([...corpo.querySelectorAll('tr')].map(tr => tr.dataset.chave).filter(Boolean)), lista = (r && r.campos) || [];
+        corpo.querySelectorAll('tr').forEach(tr => {
+          if (tr.dataset.chave) return;
+          const rot = tr.querySelector('.bcc-rot').value.trim(), livre = x => x.rotulo === rot && !usadas.has(x.chave);
+          const c = rot && (lista.find(x => x.ativo && livre(x)) || lista.find(livre));
+          if (c) { tr.dataset.chave = c.chave; usadas.add(c.chave); }
+        });
+        corpo.querySelectorAll('tr').forEach(tr => tr.classList.toggle('inativo', !tr.querySelector('.bcc-ativo').checked));
+      },
+    });
     corpo.onclick = ev => { const b = ev.target.closest('[data-mv]'); if (!b) return; const tr = b.closest('tr');
-      if (b.dataset.mv === '-1' && tr.previousElementSibling) corpo.insertBefore(tr, tr.previousElementSibling); else if (b.dataset.mv === '1' && tr.nextElementSibling) corpo.insertBefore(tr.nextElementSibling, tr); };
+      if (b.dataset.mv === '-1' && tr.previousElementSibling) corpo.insertBefore(tr, tr.previousElementSibling); else if (b.dataset.mv === '1' && tr.nextElementSibling) corpo.insertBefore(tr.nextElementSibling, tr);
+      formCampos.mudou(); };
     folha.querySelector('#bc-novo').onclick = () => { corpo.insertAdjacentHTML('beforeend', linhaCampo({})); corpo.lastElementChild.querySelector('.bcc-rot').focus(); };
     folha.querySelector('#bc-modelo').onclick = async () => { try {
         const m = await this._req('GET', '/bic/modelo/' + ent), tem = new Set([...corpo.querySelectorAll('tr')].map(tr => tr.dataset.chave).filter(Boolean));
         const novos = m.campos.filter(c => !tem.has(c.chave)); novos.forEach(c => corpo.insertAdjacentHTML('beforeend', linhaCampo(c)));
-        gmsg(novos.length ? novos.length + ' campos do modelo acrescentados à lista. Ajuste o que quiser e clique em “Gravar campos”.' : 'Todos os campos do modelo já estão na lista.');
+        gmsg(novos.length ? novos.length + ' campos do modelo acrescentados à lista e gravados. Ajuste o que quiser: cada mudança grava sozinha.' : 'Todos os campos do modelo já estão na lista.');
+        if (novos.length) formCampos.mudou();
       } catch (e) { gmsg(e.message, true); } };
-    folha.querySelector('#bc-salvar').onclick = async () => {
-      const lista = [...corpo.querySelectorAll('tr')].map(tr => ({ chave: tr.dataset.chave || undefined, rotulo: tr.querySelector('.bcc-rot').value.trim(), grupo: tr.querySelector('.bcc-grupo').value.trim(), tipo: tr.querySelector('.bcc-tipo').value,
-        opcoes: tr.querySelector('.bcc-op').value, obrigatorio: tr.querySelector('.bcc-obr').checked, sensivel: tr.querySelector('.bcc-sens').checked, ativo: tr.querySelector('.bcc-ativo').checked })).filter(c => c.rotulo || c.chave);
-      const bt = folha.querySelector('#bc-salvar'); bt.disabled = true;
-      try { const r = await this._req('PUT', '/bic/campos/' + ent, { campos: lista }); await this.abrirGestao('Campos do BIC gravados: ' + r.campos.filter(c => c.ativo).length + ' ativos.'); } catch (e) { bt.disabled = false; gmsg(e.message, true); }
-    };
+    folha.querySelector('#bc-salvar').onclick = () => formCampos.gravarAgora();
     if (!eu.admin) return;
     folha.querySelector('#bc-tindicar').onclick = async () => { const bt = folha.querySelector('#bc-tindicar'); bt.disabled = true;
       try { await this._req('POST', '/permissoes', { email: folha.querySelector('#bc-temail').value.trim(), observacao: folha.querySelector('#bc-tobs').value.trim() }); await this.abrirGestao('Técnico indicado: ele já pode ver e alterar dados pessoais deste município.'); }
@@ -251,17 +305,23 @@ const BicCadastro = {
         c.campos.map(x => '<tr><td>' + E(x.rotulo) + (x.campo !== x.rotulo ? ' <span class="cdt-cinza">(' + E(x.campo) + ')</span>' : '') + '</td><td>' + E(x.origem) + '</td><td style="text-align:center">' +
           (x.bloqueado ? '<span title="Campo sensível do BIC: nunca é público">🔒</span>' : '<input type="checkbox" data-pcampo="' + E(x.campo) + '"' + (x.publico ? ' checked' : '') + '>') + '</td></tr>').join('') +
         '</tbody></table></details>').join('') +
-      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="bc-pub-salvar">Gravar informações públicas</button></div>' +
-      '<div class="bc-form" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px"><label>Ver como o público vê o lote nº <input id="bc-pub-id" type="text" inputmode="numeric" maxlength="12" style="width:110px" placeholder="nº no cadastro"></label>' +
+      '<div class="cdt-acoes"><button class="cdt-b" id="bc-pub-salvar" title="A escolha já grava sozinha a cada mudança; este botão grava na hora o que faltar">Gravar agora</button><button class="cdt-b" id="bc-pub-tentar" hidden>Tentar agora</button></div>' +
+      '<div class="bc-form" data-sem-auto style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px"><label>Ver como o público vê o lote nº <input id="bc-pub-id" type="text" inputmode="numeric" maxlength="12" style="width:110px" placeholder="nº no cadastro"></label>' +
         '<button class="cdt-b" id="bc-pub-ver">Ver</button></div><div id="bc-pub-previa"></div>';
-    const msg = (t, erro) => { const m = alvo.querySelector('#bc-pub-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); };
-    alvo.querySelector('#bc-pub-salvar').onclick = async () => {
-      const escolhas = {};
-      alvo.querySelectorAll('[data-pcam]').forEach(sec => { const e = {}; sec.querySelectorAll('[data-pcampo]').forEach(cb => { e[cb.dataset.pcampo] = cb.checked; }); escolhas[sec.dataset.pcam] = e; });
-      const bt = alvo.querySelector('#bc-pub-salvar'); bt.disabled = true;
-      try { const r = await this._req('PUT', '/publico/campos', { escolhas }); await this._publico(alvo, r.mudaram ? 'Gravado: ' + r.mudaram + ' campo(s) mudaram. Já vale no aplicativo e na consulta pública.' : 'Nada mudou.'); }
-      catch (e) { bt.disabled = false; msg(e.message, true); }
-    };
+    // F008: cada marcação grava sozinha (salvando, salvo, erro e novas tentativas); o resumo de cada camada acompanha
+    const resumo = () => alvo.querySelectorAll('[data-pcam]').forEach(sec => {
+      const sm = sec.querySelector('summary'), cs = d.camadas.find(c => c.camada === sec.dataset.pcam); if (!sm || !cs) return;
+      const n = [...sec.querySelectorAll('[data-pcampo]')].filter(cb => cb.checked).length + cs.campos.filter(x => x.bloqueado && x.publico).length;
+      sm.innerHTML = '<b>' + E(cs.rotulo) + '</b> · ' + n + ' de ' + cs.campos.length + ' públicos';
+    });
+    const form = SalvamentoAutomatico.formulario({
+      raiz: alvo, estado: alvo.querySelector('#bc-pub-msg'), tentar: alvo.querySelector('#bc-pub-tentar'),
+      ler: () => { const escolhas = {}; alvo.querySelectorAll('[data-pcam]').forEach(sec => { const e = {}; sec.querySelectorAll('[data-pcampo]').forEach(cb => { e[cb.dataset.pcampo] = cb.checked; }); escolhas[sec.dataset.pcam] = e; }); return { dados: { escolhas } }; },
+      salvar: dd => this._req('PUT', '/publico/campos', dd),
+      aoSalvo: r => { const m = alvo.querySelector('#bc-pub-msg'); if (m && r && r.mudaram) m.textContent += ' ' + r.mudaram + ' campo(s) mudaram. Já vale no aplicativo e na consulta pública.'; },
+    });
+    alvo.addEventListener('change', e => { if (e.target && e.target.matches('[data-pcampo]')) resumo(); });
+    alvo.querySelector('#bc-pub-salvar').onclick = () => form.gravarAgora();
     alvo.querySelector('#bc-pub-ver').onclick = async () => {
       const id = alvo.querySelector('#bc-pub-id').value.trim(), pv = alvo.querySelector('#bc-pub-previa');
       if (!/^\d{1,12}$/.test(id)) { pv.innerHTML = '<div class="cdt-nota">Digite o número do lote no cadastro.</div>'; return; }

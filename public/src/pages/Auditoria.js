@@ -117,7 +117,8 @@ const AuditoriaRequisicoes = {
       inp.value = d.retencao_dias; max.value = d.max_linhas;
       if (uso) uso.textContent = 'Guardados agora: ' + Number(d.linhas).toLocaleString('pt-BR') + ' registro(s), ' + mb(d.bytes_tabela) + ' (banco inteiro: ' + mb(d.bytes_banco) + ')' +
         (d.mais_antiga ? '; o mais antigo é de ' + AcessosPage._quando(d.mais_antiga) + '.' : '.');
-      info.innerHTML = 'O servidor apaga o que passa do prazo ou do limite de registros, a começar pelo mais antigo. Padrões adotados: ' + e(d.padrao) + ' dias (' + e(d.base_do_padrao) +
+      info.innerHTML = 'Este ajuste não grava sozinho, só no botão Salvar: diminuir o prazo ou o limite apaga registros antigos de forma definitiva. ' +
+        'O servidor apaga o que passa do prazo ou do limite de registros, a começar pelo mais antigo. Padrões adotados: ' + e(d.padrao) + ' dias (' + e(d.base_do_padrao) +
         '; se esse prazo se aplica ao município é decisão do contratante) e ' + Number(d.padrao_max_linhas).toLocaleString('pt-BR') +
         ' registros (escolha técnica para a tabela caber no espaço do banco; com mais espaço contratado, o limite pode subir).' +
         (d.definido ? ' Definido por ' + e(d.atualizado_por || '—') + ' em ' + e(AcessosPage._quando(d.atualizado_em)) + '.' : ' Ainda não foi definido pelo administrador: valem os padrões.');
