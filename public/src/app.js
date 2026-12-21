@@ -14,6 +14,7 @@ const App = {
 
     // 2. Renderizar UI
     this.renderShell();
+    if (window.Aparencia) Aparencia.iniciar();      // aparência do usuário (F007): já aplicada no <head>; aqui lê a do servidor
 
     // 3. Funcionalidades
     this.startClock();

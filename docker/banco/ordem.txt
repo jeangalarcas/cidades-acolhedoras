@@ -34,3 +34,4 @@
 2026-12-20_perfis_permissoes.sql
 2026-12-20_autocadastro.sql
 2026-12-20_consulta_publica_termos.sql
+2026-12-21_aparencia.sql

@@ -7,8 +7,10 @@
    no index.html, adicionar DEPOIS do variables.css:
      <link rel="stylesheet" href="/src/styles/tema-comando.css">
    REVERSÃO: remover essa <link>.
+   TEMA CLARO (F007): tudo aqui vale só quando o tema escolhido não é o claro (aparencia.js põe data-tema no <html>);
+   no claro, valem os tokens de variables.css. Os rótulos das bacias valem nos dois.
    ═══════════════════════════════════════════════════════════════ */
-:root {
+:root:not([data-tema="claro"]) {
   /* Fundos — grafite-esverdeado profundo (fadiga visual baixa em plantão) */
   --bg:        #0E1613;
   --bg-2:      #16211B;
@@ -44,18 +46,18 @@
 }
 
 /* Ajustes pontuais que tokens não cobrem */
-img.leaflet-tile { filter: brightness(.85) contrast(1.05) saturate(.9); } /* mapa integrado ao escuro */
-.leaflet-container { background: var(--bg-2); }
-input, select, textarea {
+:root:not([data-tema="claro"]) img.leaflet-tile { filter: brightness(.85) contrast(1.05) saturate(.9); } /* mapa integrado ao escuro */
+:root:not([data-tema="claro"]) .leaflet-container { background: var(--bg-2); }
+:root:not([data-tema="claro"]) input, :root:not([data-tema="claro"]) select, :root:not([data-tema="claro"]) textarea {
   background: var(--bg-2) !important; color: var(--text) !important;
   border-color: var(--border) !important;
 }
-::placeholder { color: var(--text-3); }
+:root:not([data-tema="claro"]) ::placeholder { color: var(--text-3); }
 
 /* ── Legenda do mapa legível no tema escuro (fix 19/07/2026) ── */
-.map-legend{background:rgba(10,22,17,.95)!important;border:1px solid #2a4238!important}
-.map-legend,.map-legend span{color:#dfe9e4!important}
-.map-legend-title{color:#8fb8a5!important}
+:root:not([data-tema="claro"]) .map-legend{background:rgba(10,22,17,.95)!important;border:1px solid #2a4238!important}
+:root:not([data-tema="claro"]) .map-legend,:root:not([data-tema="claro"]) .map-legend span{color:#dfe9e4!important}
+:root:not([data-tema="claro"]) .map-legend-title{color:#8fb8a5!important}
 
 /* rótulos das bacias sobre o mapa escuro do SGA */
 .bacia-label-dark{background:transparent!important;border:none!important;box-shadow:none!important;

@@ -75,7 +75,7 @@ async function usuarioDaRequisicao(req) {
 }
 
 /** Usuário do autocadastro: só rotas do município em que se cadastrou (parâmetro :ibge) e o registro de acessos do painel. */
-const ROTAS_SEM_MUNICIPIO_AUTOCADASTRO = ['/api/acessos'];
+const ROTAS_SEM_MUNICIPIO_AUTOCADASTRO = ['/api/acessos', '/api/aparencia'];   // a aparência do painel é só do próprio usuário (F007)
 function autocadastroPode(req, u) {
   const ibge = req.params && req.params.ibge;
   if (ibge !== undefined) return /^\d{7}$/.test(String(ibge)) && u.municipio != null && parseInt(ibge, 10) === u.municipio;
