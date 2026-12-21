@@ -1,5 +1,5 @@
 /**
- * SGA — Consulta pública do mapa e termos de uso (F008), na janela "BIC e acesso" (administrador ou perfil com "configuração").
+ * SGA — Consulta pública do mapa e termos de uso (F009), na janela "BIC e acesso" (administrador ou perfil com "configuração").
  * O administrador escreve os termos de uso do município (o SGA não traz texto jurídico pronto), publica versões e abre ou fecha a
  * consulta pública. Cada publicação é uma versão nova: quem aceitou a anterior precisa aceitar de novo. A consulta pública mostra
  * só o que está marcado em "Informações abertas ao público"; anexos e documentos nunca são públicos.

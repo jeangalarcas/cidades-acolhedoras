@@ -1,5 +1,5 @@
 /**
- * SGA — Consulta pública do mapa por URL, com aceite dos termos de uso (F008; Luiziana nº 13 e 14). Regras em server/termos.js.
+ * SGA — Consulta pública do mapa por URL, com aceite dos termos de uso (F009; Luiziana nº 13 e 14). Regras em server/termos.js.
  *
  * Públicas (/api/publico):
  *   GET  /:ibge                 situação: aberta, termos em vigor, o que o aceite guarda, área do cadastro; dispensado (logado e autorizado)

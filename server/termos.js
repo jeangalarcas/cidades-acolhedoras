@@ -1,5 +1,5 @@
 /**
- * SGA — Termos de uso e aceite da consulta pública (F008; Luiziana nº 13 e 14).
+ * SGA — Termos de uso e aceite da consulta pública (F009; Luiziana nº 13 e 14).
  *
  * A consulta pública do município só funciona aberta pelo administrador e com termos de uso publicados (texto do próprio município).
  * Quem não está logado aceita a versão em vigor e recebe uma chave aleatória, guardada no navegador; o servidor guarda só o resumo

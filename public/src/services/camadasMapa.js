@@ -196,6 +196,7 @@ const CamadasMapa = {
     if (campo === 'zmin' || campo === 'zmax') this._aplicarZoom();
     else if (campo === 'rotulo' || campo === 'rotuloZoom') this._rotular();
     else this._aplicarEstilo(id);
+    if (id.startsWith('cad:') && window.CadastroMapa && CadastroMapa._modoTiles && CadastroMapa._tv) CadastroMapa._tv.redraw();   // blocos vetoriais: redesenha com o estilo novo
     this._legenda(); this._desenhar();
   },
   redefinir(id) {
