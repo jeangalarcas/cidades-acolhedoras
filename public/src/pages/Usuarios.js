@@ -2,14 +2,16 @@
  * SGA — Usuários (F022 a F024), dentro da página Acessos e Uso (só perfil admin).
  * Lista os usuários do Supabase Auth com situação, perfil de administrador, perfis por município e indicação de técnico;
  * o administrador convida (o próprio usuário cria a senha pelo link do e-mail), ativa e inativa (bloqueio reversível),
- * dá ou tira o perfil de administrador e corrige o nome. Tudo passa pelo servidor do SGA, que fala com a API administrativa
+ * dá ou tira o perfil de administrador e corrige o nome (grava sozinho ao sair do campo, F008). Tudo passa pelo servidor do SGA, que fala com a API administrativa
  * do Supabase; nenhuma senha passa pelo SGA. Os perfis de cada município ficam na janela "BIC e acesso" do mapa.
  */
 const GestaoUsuarios = {
   _e(v) { return AcessosPage._esc(v); },
   async _req(metodo, caminho, corpo) {
-    const r = await fetch(Auth._API + '/api/usuarios' + caminho, { method: metodo, signal: AbortSignal.timeout(30000),
-      headers: Object.assign(corpo ? { 'Content-Type': 'application/json' } : {}, Auth.headers()), body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(Auth._API + '/api/usuarios' + caminho, { method: metodo, signal: AbortSignal.timeout(30000),
+      headers: Object.assign(corpo ? { 'Content-Type': 'application/json' } : {}, Auth.headers()), body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (er) { throw Object.assign(new Error(er && er.name === 'TimeoutError' ? 'o servidor não respondeu a tempo' : 'sem conexão com o servidor'), { status: 0 }); }   // o salvamento automático tenta de novo
     const j = await r.json().catch(function () { return {}; });
     if (!r.ok) { const er = new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : (j.erro || ('HTTP ' + r.status))); er.status = r.status; throw er; }
     return j;
@@ -63,14 +65,18 @@ const GestaoUsuarios = {
     alvo.querySelector('#us-corpo').onclick = async ev => {
       const bt = ev.target.closest('[data-us]'); if (!bt || bt.disabled) return;
       const tr = bt.closest('tr'), u = doId(tr.dataset.id), acao = bt.dataset.us;
-      if (acao === 'nome') {
-        const cel = bt.parentNode; cel.innerHTML = '<input type="text" class="us-in" maxlength="120" value="' + e(u.nome || '') + '" style="' + campo + ';width:160px"> <button class="btn btn-outline" data-us="nome-ok" style="padding:1px 6px;font-size:11px">Gravar</button>';
+      if (acao === 'nome') {      // F008: o nome grava sozinho ao sair do campo; Concluir grava o que faltar e fecha
+        const cel = bt.parentNode, bo = 'padding:1px 6px;font-size:11px';
+        cel.innerHTML = '<input type="text" class="us-in" maxlength="120" value="' + e(u.nome || '') + '" style="' + campo + ';width:160px"> <button class="btn btn-outline" data-us="nome-ok" style="' + bo + '">Gravar</button> <button class="btn btn-outline" data-us="nome-no" style="' + bo + '">Cancelar</button>';
+        const fim = gravou => (gravou ? self.montar('Nome de ' + u.email + ' gravado.') : self.montar());
+        SalvamentoAutomatico.edicao({ raiz: cel, ok: cel.querySelector('[data-us=nome-ok]'), nao: cel.querySelector('[data-us=nome-no]'), estadoApos: cel.querySelector('[data-us=nome-no]'),
+          ler: () => ({ dados: { nome: cel.querySelector('.us-in').value.trim() } }), inicial: { nome: u.nome || '' }, salvar: d => self._req('PUT', '/' + u.id + '/nome', d), concluir: fim });
         cel.querySelector('.us-in').focus(); return;
       }
-      if (acao !== 'nome-ok' && bt.dataset.certo !== '1') { bt.dataset.certo = '1'; bt.textContent = 'Confirmar: ' + bt.textContent.toLowerCase(); return; }
+      if (acao === 'nome-ok' || acao === 'nome-no') return;          // botões do salvamento automático (acima)
+      if (bt.dataset.certo !== '1') { bt.dataset.certo = '1'; bt.textContent = 'Confirmar: ' + bt.textContent.toLowerCase(); return; }
       bt.disabled = true;
       try {
-        if (acao === 'nome-ok') { await self._req('PUT', '/' + u.id + '/nome', { nome: tr.querySelector('.us-in').value.trim() }); return self.montar('Nome de ' + u.email + ' gravado.'); }
         if (acao === 'situacao') { await self._req('PUT', '/' + u.id + '/situacao', { ativo: u.inativo }); return self.montar(u.inativo ? u.email + ' reativado.' : u.email + ' inativado: não entra nem faz nada a partir de agora.'); }
         if (acao === 'liberar') { await self._req('PUT', '/' + u.id + '/liberar'); return self.montar(u.email + ' liberado: deixou de ficar preso ao município do autocadastro.'); }
         if (acao === 'admin') { await self._req('PUT', '/' + u.id + '/admin', { admin: !u.admin }); return self.montar(u.admin ? u.email + ' deixou de ser administrador.' : u.email + ' agora é administrador.'); }

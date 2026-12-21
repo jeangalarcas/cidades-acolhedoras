@@ -438,9 +438,11 @@ const RelevoMapa = {
   /* ── cadastro dos modelos do município (administrador) ─────────────────── */
   async _reqMod(metodo, caminho, corpo) {
     const C = this._C(), cab = C._cab();
-    const r = await fetch(C._API + '/api/relevo/' + this._ibge() + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(C._API + '/api/relevo/' + this._ibge() + caminho, { method: metodo, headers: corpo ? Object.assign({ 'Content-Type': 'application/json' }, cab) : cab, body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
-    if (!r.ok) throw new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador cadastra modelos de elevação.' : (j && j.erro) || ('erro ' + r.status));
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? 'Só o perfil administrador cadastra modelos de elevação.' : (j && j.erro) || ('erro ' + r.status)), { status: r.status });
     return j;
   },
   /** abre o modelo e lê uma cota de conferência: no centro do arquivo ou, para blocos, no centro do mapa */
@@ -496,12 +498,14 @@ const RelevoMapa = {
                          datum_vertical: g('rlm-datum').value, observacao: g('rlm-obs').value, ordem: g('rlm-ordem').value, ativo: g('rlm-ativo').checked });
     const testar = async (mod, bt) => { bt.disabled = true; msg('Testando a leitura de “' + (mod.nome || 'modelo') + '”…'); try { msg('“' + (mod.nome || 'modelo') + '”: ' + await this._testar(mod)); } catch (e) { msg('“' + (mod.nome || 'modelo') + '”: ' + e.message + '.', true); } bt.disabled = false; };
     g('rlm-testar').onclick = () => { const c = ler(); if (!/^https:\/\//.test(c.url)) return msg('O endereço precisa começar com https://', true); testar(Object.assign(c, { id: 'teste-' + Date.now() }), g('rlm-testar')); };
-    g('rlm-ok').onclick = async () => {
+    if (ed) {      // F008: o modelo já cadastrado grava sozinho a cada mudança; Concluir grava o que faltar e volta à lista
+      SalvamentoAutomatico.edicao({ raiz: folha.querySelector('.rl-form'), ok: g('rlm-ok'), nao: g('rlm-novo'), estadoApos: folha.querySelector('.rl-form .cdt-acoes'), ler: () => ({ dados: ler() }),
+        salvar: d => this._reqMod('PUT', '/modelo/' + ed.id, d), concluir: gravou => this.abrirModelos(gravou ? 'Modelo alterado.' : null) }).estado.classList.add('rl-larga');
+    } else g('rlm-ok').onclick = async () => {
       const bt = g('rlm-ok'); bt.disabled = true;
-      try { const c = ler(); if (ed) await this._reqMod('PUT', '/modelo/' + ed.id, c); else await this._reqMod('POST', '/modelos', c); await this.abrirModelos(ed ? 'Modelo alterado.' : 'Modelo cadastrado.'); }
+      try { await this._reqMod('POST', '/modelos', ler()); await this.abrirModelos('Modelo cadastrado.'); }
       catch (e) { bt.disabled = false; msg(e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.', true); }
     };
-    if (g('rlm-novo')) g('rlm-novo').onclick = () => this.abrirModelos();
     folha.querySelectorAll('[data-t]').forEach(b => { b.onclick = () => testar(ms.lista.find(m => m.id === +b.dataset.t), b); });
     folha.querySelectorAll('[data-e]').forEach(b => { b.onclick = () => this.abrirModelos(null, +b.dataset.e); });
     folha.querySelectorAll('[data-x]').forEach(b => { b.onclick = async () => {
