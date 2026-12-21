@@ -3,6 +3,7 @@
  *
  *   GET    /api/estilos    login · os estilos do usuário: camadas (cor, traço, preenchimento, rótulo, faixa de zoom) e ajustes do mapa base
  *   PUT    /api/estilos    login · grava { camadas: { id: {...} }, base: { opacidade, brilho, contraste, saturacao } | null }
+ *                                  (id "cb:<n>" = ajustes da camada base nº n do município: opacidade, brilho, contraste, saturação)
  *   DELETE /api/estilos    login · volta ao padrão
  *
  * O painel "Camadas e estilos" grava sozinho a cada mudança (public/src/services/camadasMapa.js), e o estilo vale em qualquer
@@ -16,6 +17,7 @@ const { exigirLogin } = require('../auth');
 
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 const ID_CAMADA = /^(of|cad|ed):[A-Za-z0-9_.-]{1,60}$/;          // camadas oficiais do IBGE, do cadastro e do desenho (as de identidade estável)
+const ID_BASE = /^cb:[1-9][0-9]{0,11}$/;                          // camada base do município (id de mapa_camadas_base): só os ajustes da imagem
 const COR = /^#[0-9a-fA-F]{6}$/;
 const NUM = { espessura: [0, 12], opacPreench: [0, 1], raio: [1, 30], rotuloZoom: [1, 19], zmin: [1, 19], zmax: [1, 19] };
 const INTEIRO = ['rotuloZoom', 'zmin', 'zmax'];
@@ -38,10 +40,19 @@ function conferir(b) {
   if (ids.length > MAX_CAMADAS) throw erroHttp(400, 'no máximo ' + MAX_CAMADAS + ' camadas');
   const camadas = {};
   for (const id of ids) {
-    if (!ID_CAMADA.test(id)) throw erroHttp(400, 'camada inválida: ' + id.slice(0, 40));
+    const base = ID_BASE.test(id);
+    if (!base && !ID_CAMADA.test(id)) throw erroHttp(400, 'camada inválida: ' + id.slice(0, 40));
     const e = cam[id];
     if (!e || typeof e !== 'object' || Array.isArray(e)) throw erroHttp(400, 'estilo da camada ' + id + ': envie um objeto');
     const o = {};
+    if (base) {                      // opacidade, brilho, contraste e saturação da camada base, nas mesmas faixas do mapa base
+      for (const k of Object.keys(e)) {
+        if (!Object.prototype.hasOwnProperty.call(BASE, k)) throw erroHttp(400, 'ajuste da camada base desconhecido: ' + String(k).slice(0, 30));
+        o[k] = numero(e[k], k, BASE[k], false);
+      }
+      if (Object.keys(o).length) camadas[id] = o;
+      continue;
+    }
     for (const k of Object.keys(e)) {
       const v = e[k];
       if (k === 'cor' || k === 'preench') { if (typeof v !== 'string' || !COR.test(v)) throw erroHttp(400, 'cor não aceita em ' + k + ' (use #rrggbb)'); o[k] = v.toLowerCase(); }

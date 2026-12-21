@@ -14,6 +14,8 @@
  *       grava sozinha o que `ler()` devolver — { dados } para gravar, ou { falta: 'frase' } quando ainda não dá para gravar
  *       (a frase aparece no lugar do estado). Elementos com data-sem-auto ficam de fora. Voltar ao que já está gravado não envia
  *       nada. Devolve { sv, mudou(), concluir(), gravarAgora() } — gravarAgora() confere e grava já ("Gravar agora").
+ *   SalvamentoAutomatico.edicao({ raiz, ler, salvar, ok, nao, concluir, fechar, ... })
+ *       o mesmo, para um formulário de edição que se fecha: "Concluir" grava o que faltar e fecha; "Fechar" também (ver abaixo).
  *       comparar(dados) → o que conta para "já está gravado" (padrão: os dados inteiros); inicial = os dados já gravados ao abrir,
  *       quando ler() ainda não pode devolvê-los (por exemplo, falta o motivo).
  *
@@ -84,13 +86,93 @@ const SalvamentoAutomatico = {
     return { texto: '', classe: '', tentar: false };
   },
 
+  /** página de configuração que não se fecha (F008): o botão de gravar vira "Gravar agora", com "Tentar agora" e a linha do estado
+   *  ao lado; cada mudança grava sozinha. o = { raiz, botao, ler, salvar, frase(resposta) → texto depois de "Salvo às…" } */
+  pagina(o) {
+    this.estilo();
+    const bt = o.botao, tentar = document.createElement('button'), est = document.createElement('span');
+    tentar.type = 'button'; tentar.className = String(bt.className || '').replace(/\s*\bcdt-pri\b/, ''); tentar.textContent = 'Tentar agora'; tentar.hidden = true;
+    est.className = 'sa-estado'; est.setAttribute('role', 'status'); est.setAttribute('aria-live', 'polite'); est.style.margin = '0 0 0 6px';
+    bt.after(tentar); tentar.after(est);
+    bt.textContent = 'Gravar agora'; bt.classList.remove('cdt-pri'); bt.title = 'Cada mudança já grava sozinha; este botão grava na hora o que faltar';
+    const f = this.formulario({ raiz: o.raiz, estado: est, tentar, ler: o.ler, salvar: o.salvar, aoSalvo: r => { const t = o.frase && o.frase(r); if (t) est.textContent += ' ' + t; } });
+    bt.onclick = () => f.gravarAgora();
+    return Object.assign(f, { estado: est, tentar });
+  },
+
+  /** formulário de edição com "Concluir" e "Fechar" (F008): cada mudança grava sozinha (formulario); Concluir grava o que faltar e
+   *  chama concluir(gravou, resposta) (que devolve false para manter o formulário aberto); Fechar também grava o que faltar antes
+ *  de fechar e, se não der, pede um segundo clique.
+   *  o = { raiz, ler, salvar, ok, nao, concluir(gravou, resposta), fechar(gravou, resposta), comparar, inicial, aoSalvo, estadoApos }
+   *  Insere a linha do estado depois de `estadoApos` (padrão: a linha dos botões) e o botão "Tentar agora" ao lado de `ok`. */
+  /** cores da linha de estado (classe sa-estado), uma vez por página */
+  estilo() {
+    if (typeof document === 'undefined' || document.getElementById('sa-css')) return;
+    const st = document.createElement('style'); st.id = 'sa-css';
+    // altura fixa de duas linhas: o texto do estado muda no meio do clique (o campo perde o foco e grava) e não pode empurrar os botões
+    st.textContent = '.sa-estado{font-size:11px;line-height:14px;height:28px;margin:4px 0;color:#555;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
+      '.sa-estado.ok{color:#1f6e4a}.sa-estado.erro{color:#b23b00}';
+    document.head.appendChild(st);
+  },
+  edicao(o) {
+    this.estilo();
+    const ok = o.ok, tentar = document.createElement('button'), est = document.createElement('div');
+    tentar.type = 'button'; tentar.className = String(ok.className || '').replace(/\s*\bcdt-pri\b/, ''); tentar.textContent = 'Tentar agora'; tentar.hidden = true; tentar.dataset.saTentar = '1';
+    ok.after(tentar);
+    est.className = 'sa-estado'; est.setAttribute('role', 'status'); est.setAttribute('aria-live', 'polite');
+    (o.estadoApos || ok.parentElement).after(est);
+    ok.textContent = 'Concluir'; ok.title = 'Cada mudança já grava sozinha; Concluir grava o que faltar e fecha';
+    if (o.nao) { o.nao.textContent = 'Fechar'; o.nao.title = 'O que já foi gravado fica; grava o que faltar antes de fechar'; }
+    let gravou = false, ultima = null;
+    const f = this.formulario({ raiz: o.raiz, estado: est, tentar, ler: o.ler, comparar: o.comparar, inicial: o.inicial, aoSalvo: o.aoSalvo,
+      salvar: async d => { const r = await o.salvar(d); if (!(r && r.nada)) { gravou = true; ultima = r; } return r; } });
+    const terminar = async (fim, bt) => {
+      bt.disabled = true;
+      const r = await f.gravarAgora();
+      bt.disabled = false;
+      if (r.estado === 'salvo' || (r.estado === 'falta' && !est.textContent)) {
+        if ((await fim(gravou, ultima)) === false) return true;      // quem chamou manteve o formulário aberto: segue gravando sozinho
+        f.sv.parar(); return true;
+      }
+      return false;                                              // erro ou falta: a frase fica na linha do estado
+    };
+    ok.onclick = () => terminar(o.concluir, ok);
+    if (o.nao) o.nao.onclick = async () => {
+      const fim = o.fechar || o.concluir;
+      if (o.nao.dataset.saForcar === '1') { f.sv.parar(); return fim(gravou, ultima); }
+      if (!(await terminar(fim, o.nao))) { o.nao.dataset.saForcar = '1'; o.nao.textContent = 'Fechar sem gravar o que falta'; }
+    };
+    return Object.assign(f, { estado: est, tentar, gravou: () => gravou });
+  },
+
+  /** edição de dados que entram no histórico com motivo (F008): o motivo vale para a edição; sem ele nada é gravado (e só se
+   *  pede o motivo quando há mudança); com ele, cada mudança grava sozinha; mudar só o motivo não grava; "nada foi alterado"
+   *  do servidor (409) conta como gravado. o = { raiz, ok, nao, motivo (o campo), props() → os dados, validar(props) → frase,
+   *  salvar({ motivo, properties }), concluir(gravou, resposta), fechar(gravou, resposta), estadoApos } */
+  edicaoComMotivo(o) {
+    const ini = JSON.stringify(o.props());
+    return this.edicao({
+      raiz: o.raiz, ok: o.ok, nao: o.nao, estadoApos: o.estadoApos, concluir: o.concluir, fechar: o.fechar,
+      inicial: { properties: JSON.parse(ini) }, comparar: d => JSON.stringify(d.properties),
+      ler: () => {
+        const p = o.props(), m = o.motivo.value.trim(), v = o.validar && o.validar(p);
+        if (v) return { falta: v };
+        if (m.length < 5) return { falta: JSON.stringify(p) === ini ? '' : 'Informe o motivo da alteração (pelo menos 5 caracteres) para gravar.' };
+        return { dados: { motivo: m, properties: p } };
+      },
+      salvar: async d => { try { return await o.salvar(d); } catch (e) { if (e.status === 409 && /nada foi alterado/.test(e.message)) return { nada: true }; throw e; } },
+    });
+  },
+
   /** liga um formulário à gravação automática (ver o topo do arquivo) */
   formulario(o) {
     const pintar = (e, info) => {
       const t = this.texto(e, info), el = typeof o.estado === 'function' ? o.estado() : o.estado, bt = typeof o.tentar === 'function' ? o.tentar() : o.tentar;
-      if (el) { el.textContent = t.texto; el.classList.remove('ok', 'erro'); if (t.classe) el.classList.add(t.classe); el.dataset.estado = e; }
+      if (el) { el.textContent = t.texto; el.title = t.texto; el.classList.remove('ok', 'erro'); if (t.classe) el.classList.add(t.classe); el.dataset.estado = e; }
       if (bt) bt.hidden = !t.tentar;
     };
+    const el0 = typeof o.estado === 'function' ? null : o.estado;          // a linha do estado ganha altura fixa (ver estilo())
+    if (el0 && el0.classList) { this.estilo(); el0.classList.add('sa-estado'); }
     let salvo = null, enviado = null, ultimo = null;      // o que já está no servidor (chave), o último enviado e o último estado mostrado
     const chave = d => (o.comparar ? o.comparar(d) : JSON.stringify(d));
     if (o.inicial !== undefined) salvo = chave(o.inicial);
@@ -101,7 +183,7 @@ const SalvamentoAutomatico = {
     } });
     const mudou = () => {
       let l; try { l = o.ler(); } catch (err) { l = { falta: err.message }; }
-      if (!l || l.falta) { ultimo = 'falta'; pintar('falta', { mensagem: (l && l.falta) || '' }); return false; }
+      if (!l || l.falta != null) { ultimo = 'falta'; pintar('falta', { mensagem: (l && l.falta) || '' }); return false; }   // falta '' = nada a gravar, sem frase
       const js = chave(l.dados);
       if (js === salvo && !sv.pendente()) { if (ultimo === 'falta' || ultimo === 'salvando') { ultimo = null; pintar('', {}); } return true; }   // voltou ao que já está gravado: nada a enviar
       if (js === enviado && sv.pendente() && ultimo !== 'falta') return true;      // essa versão já está na fila ou sendo gravada: não envia duas vezes

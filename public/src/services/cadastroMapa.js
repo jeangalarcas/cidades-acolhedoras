@@ -645,9 +645,11 @@ const CadastroMapa = {
   _pode(recurso) { return this._acesso().then(a => !!(a.admin || (a.recursos || []).includes(recurso))); },
   _podeAlgumaEdicao() { return this._acesso().then(a => !!(a.admin || (a.recursos || []).some(k => k.startsWith('edicao:')))); },
   async _enviar(metodo, caminho, corpo) {
-    const r = await fetch(this._API + '/api/cadastro/' + this._ibge + caminho, { method: metodo, headers: Object.assign({ 'Content-Type': 'application/json' }, this._cab()), body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(this._API + '/api/cadastro/' + this._ibge + caminho, { method: metodo, headers: Object.assign({ 'Content-Type': 'application/json' }, this._cab()), body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
-    if (!r.ok) throw new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? ((j && j.erro) || 'Seu perfil neste município não permite esta alteração.') : (j && j.erro) || ('erro ' + r.status));
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'Sessão encerrada: entre de novo.' : r.status === 403 ? ((j && j.erro) || 'Seu perfil neste município não permite esta alteração.') : (j && j.erro) || ('erro ' + r.status)), { status: r.status });
     return j;
   },
   /** recarrega as camadas do cadastro ligadas (depois de uma gravação) */
@@ -776,12 +778,29 @@ const CadastroMapa = {
     const f = this._ficha, c = document.getElementById('cdt-form'); if (!f || !c) return;
     if (c.dataset.modo === modo) { c.innerHTML = ''; c.dataset.modo = ''; return; }
     c.dataset.modo = modo;
+    const motivoHtml = '<label>Motivo (obrigatório) <input id="cdf-mot" type="text" maxlength="300" placeholder="ex.: correção conforme matrícula nº …"></label>';
     c.innerHTML = '<div class="cdt-caixa">' +
-      (modo === 'corrigir' ? '<label>Inscrição imobiliária <input id="cdf-insc" type="text" maxlength="40" value="' + this.esc(f.inscricao || '') + '"></label>' +
+      (modo === 'corrigir' ? '<div class="cdt-nota">Informe o motivo: cada mudança grava sozinha com ele e entra no Histórico.</div>' + motivoHtml +
+                              '<label>Inscrição imobiliária <input id="cdf-insc" type="text" maxlength="40" value="' + this.esc(f.inscricao || '') + '"></label>' +
                               '<label>Código do lote <input id="cdf-cod" type="text" maxlength="40" value="' + this.esc(f.cod_lote || '') + '"></label>'
-                            : '<div class="cdt-aviso">O lote sai do cadastro. O registro fica no histórico e pode ser restaurado.</div>') +
-      '<label>Motivo (obrigatório) <input id="cdf-mot" type="text" maxlength="300" placeholder="ex.: correção conforme matrícula nº …"></label>' +
-      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="cdf-ok">' + (modo === 'corrigir' ? 'Gravar correção' : 'Excluir do cadastro') + '</button></div><div id="cdf-msg" class="cdt-nota"></div></div>';
+                            : '<div class="cdt-aviso">O lote sai do cadastro. O registro fica no histórico e pode ser restaurado.</div>' + motivoHtml) +
+      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="cdf-ok">' + (modo === 'corrigir' ? 'Gravar correção' : 'Excluir do cadastro') + '</button>' +
+      (modo === 'corrigir' ? '<button class="cdt-b" id="cdf-nao">Fechar</button>' : '') + '</div><div id="cdf-msg" class="cdt-nota"></div></div>';
+    if (modo === 'corrigir') {        // F008: grava sozinho com o motivo; Concluir grava o que faltar
+      const lido = () => ({ inscricao: c.querySelector('#cdf-insc').value.trim(), cod_lote: c.querySelector('#cdf-cod').value.trim() });
+      SalvamentoAutomatico.edicaoComMotivo({
+        raiz: c, ok: c.querySelector('#cdf-ok'), nao: c.querySelector('#cdf-nao'), motivo: c.querySelector('#cdf-mot'), props: lido,
+        salvar: dd => this._enviar('PUT', '/feicao/lotes/' + f.id, dd),
+        concluir: async gravou => {
+          if (!gravou) { c.querySelector('#cdf-msg').textContent = 'Nada foi alterado: mude a inscrição ou o código do lote antes de gravar.'; return false; }
+          const cod = lido().cod_lote;
+          this.recarregar(); await this.abrirLote(f.id);
+          this._status('Correção gravada no lote ' + (cod || f.id) + '. O registro está no Histórico.');
+        },
+        fechar: async gravou => { if (gravou) { this.recarregar(); await this.abrirLote(f.id); } else { c.innerHTML = ''; c.dataset.modo = ''; } },
+      });
+      return;
+    }
     c.querySelector('#cdf-ok').onclick = async () => {
       const motivo = c.querySelector('#cdf-mot').value.trim(), msg = c.querySelector('#cdf-msg');
       if (motivo.length < 5) { msg.textContent = 'Informe o motivo (pelo menos 5 caracteres).'; return; }

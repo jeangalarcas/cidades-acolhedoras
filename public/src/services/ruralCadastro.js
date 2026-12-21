@@ -19,7 +19,9 @@ window.RuralCadastro = {
   _n(v, c) { return v == null || !isFinite(v) ? '—' : this._C().num(v, c == null ? 2 : c); },
   async _req(metodo, caminho, corpo) {
     const C = this._C();
-    const r = await fetch(C._API + '/api/rural/' + C._ibge + caminho, { method: metodo, headers: Object.assign(corpo ? { 'Content-Type': 'application/json' } : {}, C._cab()), body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(C._API + '/api/rural/' + C._ibge + caminho, { method: metodo, headers: Object.assign(corpo ? { 'Content-Type': 'application/json' } : {}, C._cab()), body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
     if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : (j && j.erro) || ('erro ' + r.status)), { status: r.status });
     return j;
@@ -99,14 +101,16 @@ window.RuralCadastro = {
       '<div class="rur-lin">' + this.CAMPOS.map(([k, t, w]) => '<label>' + E(t) + ' <input type="text" data-rc="' + k + '" style="width:' + w + 'px" value="' + E(o[k] == null ? '' : (k === 'area_documental_ha' ? String(o[k]).replace('.', ',') : o[k])) + '"></label>').join('') + '</div>' +
       '<div class="rur-lin"><label>Observação <input type="text" data-rc="observacao" maxlength="2000" style="width:460px" value="' + E(o.observacao || '') + '"></label></div>' +
       '<div class="rur-lin"><button class="cdt-b cdt-pri" id="rur-fok">Gravar</button><button class="cdt-b" id="rur-fno">Cancelar</button></div></div>';
+    const ler = () => { const c = {}; el.querySelectorAll('[data-rc]').forEach(i => { c[i.dataset.rc] = i.value.trim(); }); if (geometria) c.geometry = geometria; return c; };
+    const pronto = async r => { await this._abaImoveis(); await this._ficha(r.id); this._msg('Imóvel ' + ler().codigo + ' gravado.' + (r.avisos && r.avisos.length ? ' Atenção: ' + r.avisos.join('; ') + '.' : '')); };
+    if (x) {                 // F008: corrigir um imóvel já gravado grava sozinho a cada mudança
+      SalvamentoAutomatico.edicao({ raiz: el.firstElementChild, ok: el.querySelector('#rur-fok'), nao: el.querySelector('#rur-fno'), ler: () => ({ dados: ler() }),
+        salvar: d => this._req('PUT', '/imovel/' + x.id, d), concluir: async (gravou, r) => { if (!gravou) { el.innerHTML = ''; return; } await pronto(r); } });
+      return;
+    }
     el.querySelector('#rur-fno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#rur-fok').onclick = async () => {
-      const c = {}; el.querySelectorAll('[data-rc]').forEach(i => { c[i.dataset.rc] = i.value.trim(); }); if (geometria) c.geometry = geometria;
-      try {
-        const r = x ? await this._req('PUT', '/imovel/' + x.id, c) : await this._req('POST', '/imoveis', c);
-        await this._abaImoveis(); await this._ficha(r.id);
-        this._msg('Imóvel ' + c.codigo + ' gravado.' + (r.avisos && r.avisos.length ? ' Atenção: ' + r.avisos.join('; ') + '.' : ''));
-      } catch (e) { this._msg(e.message, true); }
+      try { await pronto(await this._req('POST', '/imoveis', ler())); } catch (e) { this._msg(e.message, true); }
     };
   },
   async _ficha(id) {
@@ -213,11 +217,18 @@ window.RuralCadastro = {
       '<label>VTN (R$/ha) <input type="text" id="rur-cvtn" style="width:110px" value="' + E(o.vtn_ha === '' ? '' : String(o.vtn_ha).replace('.', ',')) + '"></label><label>Cor <input type="color" id="rur-ccor" value="' + E(o.cor || '#6a8f3a') + '"></label></div>' +
       '<div class="rur-lin">' + ck('tributavel', 'tributável') + ck('aproveitavel', 'aproveitável') + ck('utilizada', 'efetivamente utilizada') + '<label>Fonte <input type="text" id="rur-cfonte" style="width:240px" value="' + E(o.fonte || '') + '"></label></div>' +
       '<div class="rur-lin"><button class="cdt-b cdt-pri" id="rur-cok">Gravar</button><button class="cdt-b" id="rur-cno">Cancelar</button></div></div>';
+    const ler = () => { const c = { nome: el.querySelector('#rur-cnome').value, vtn_ha: el.querySelector('#rur-cvtn').value, cor: el.querySelector('#rur-ccor').value, fonte: el.querySelector('#rur-cfonte').value };
+      el.querySelectorAll('[data-rck]').forEach(i => { c[i.dataset.rck] = i.checked; }); return c; };
+    if (x) {
+      SalvamentoAutomatico.edicao({ raiz: el.firstElementChild, ok: el.querySelector('#rur-cok'), nao: el.querySelector('#rur-cno'), ler: () => ({ dados: ler() }),
+        salvar: d => this._req('PUT', '/categoria/' + x.id, d),
+        concluir: async gravou => { el.innerHTML = ''; if (gravou) { await this._abaUsos(); this._msg('Categoria “' + ler().nome.trim() + '” gravada.'); } } });
+      return;
+    }
     el.querySelector('#rur-cno').onclick = () => { el.innerHTML = ''; };
     el.querySelector('#rur-cok').onclick = async () => {
-      const c = { nome: el.querySelector('#rur-cnome').value, vtn_ha: el.querySelector('#rur-cvtn').value, cor: el.querySelector('#rur-ccor').value, fonte: el.querySelector('#rur-cfonte').value };
-      el.querySelectorAll('[data-rck]').forEach(i => { c[i.dataset.rck] = i.checked; });
-      try { x ? await this._req('PUT', '/categoria/' + x.id, c) : await this._req('POST', '/categorias', c); el.innerHTML = ''; await this._abaUsos(); this._msg('Categoria “' + c.nome.trim() + '” gravada.'); }
+      const c = ler();
+      try { await this._req('POST', '/categorias', c); el.innerHTML = ''; await this._abaUsos(); this._msg('Categoria “' + c.nome.trim() + '” gravada.'); }
       catch (e) { this._msg(e.message, true); }
     };
   },
@@ -241,8 +252,8 @@ window.RuralCadastro = {
       box.innerHTML = '<div class="rur-lin" style="align-items:flex-start;gap:24px">' + faixas('fa', 'Faixas de área total', 'ha') + faixas('fg', 'Faixas de grau de utilização', '%') + '</div>' +
         '<b style="font-size:12.5px">Alíquotas (%)</b><table class="rur-t" id="rur-tab-ali"><thead><tr><th>Área \\ GU</th>' + st.fg.map((f, j) => '<th data-rotg="' + j + '">' + E(lab(f, j, st.fg, '%')) + '</th>').join('') + '</tr></thead><tbody>' +
         st.fa.map((f, i) => '<tr><th data-rota="' + i + '">' + E(lab(f, i, st.fa, ' ha')) + '</th>' + st.fg.map((g, j) => '<td><input type="text" data-al="' + i + ',' + j + '" style="width:60px"' + ro + ' value="' + n((st.al[i] || [])[j]) + '"></td>').join('') + '</tr>').join('') + '</tbody></table>';
-      box.querySelectorAll('[data-fxmais]').forEach(b => { b.onclick = () => { ler(); const l = st[b.dataset.fxmais], u = l[l.length - 1]; if (u.ate == null) u.ate = u.de + (b.dataset.fxmais === 'fg' ? 10 : 50); l.push({ de: u.ate, ate: null }); desenha(); }; });
-      box.querySelectorAll('[data-fxmenos]').forEach(b => { b.onclick = () => { ler(); const l = st[b.dataset.fxmenos]; if (l.length > 1) { l.pop(); l[l.length - 1].ate = null; } desenha(); }; });
+      box.querySelectorAll('[data-fxmais]').forEach(b => { b.onclick = () => { ler(); const l = st[b.dataset.fxmais], u = l[l.length - 1]; if (u.ate == null) u.ate = u.de + (b.dataset.fxmais === 'fg' ? 10 : 50); l.push({ de: u.ate, ate: null }); desenha(); if (form) form.mudou(); }; });
+      box.querySelectorAll('[data-fxmenos]').forEach(b => { b.onclick = () => { ler(); const l = st[b.dataset.fxmenos]; if (l.length > 1) { l.pop(); l[l.length - 1].ate = null; } desenha(); if (form) form.mudou(); }; });
       // ao mudar uma faixa, só os rótulos da tabela mudam: refazer a tabela tiraria o campo seguinte de quem está digitando
       box.querySelectorAll('[data-fx] input').forEach(i => { i.onchange = () => { ler(); rotulos(); }; });
     };
@@ -255,12 +266,13 @@ window.RuralCadastro = {
       ['fa', 'fg'].forEach(k => { el.querySelectorAll('[data-fx="' + k + '"]').forEach((r, i) => { st[k][i] = { de: num(r.querySelector('[data-de]').value), ate: num(r.querySelector('[data-ate]').value) }; }); });
       const al = st.fa.map(() => st.fg.map(() => null)); el.querySelectorAll('[data-al]').forEach(i => { const [a, b] = i.dataset.al.split(',').map(Number); if (al[a]) al[a][b] = i.value.trim() === '' ? null : i.value.trim(); }); st.al = al;
     };
+    let form = null;
     desenha();
-    if (el.querySelector('#rur-fxok')) el.querySelector('#rur-fxok').onclick = async () => {
-      ler();
-      try { await this._req('PUT', '/itr/config', { faixas_area: st.fa, faixas_gu: st.fg, aliquotas: st.al, valor_minimo: el.querySelector('#rur-fxmin').value, base_legal: el.querySelector('#rur-fxlei').value }); await this._abaFaixas(); this._msg('Faixas e alíquotas gravadas.'); }
-      catch (e) { this._msg(e.message, true); }
-    };
+    if (el.querySelector('#rur-fxok')) form = SalvamentoAutomatico.pagina({        // F008: a tabela grava sozinha a cada mudança
+      raiz: el.querySelector('#rur-fx'), botao: el.querySelector('#rur-fxok'),
+      ler: () => { ler(); return { dados: { faixas_area: st.fa, faixas_gu: st.fg, aliquotas: st.al, valor_minimo: el.querySelector('#rur-fxmin').value, base_legal: el.querySelector('#rur-fxlei').value } }; },
+      salvar: d => this._req('PUT', '/itr/config', d), frase: () => 'Faixas e alíquotas gravadas.',
+    });
   },
 
   /* ── simulação ────────────────────────────────────────────────────────── */

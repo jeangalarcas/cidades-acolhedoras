@@ -27,7 +27,9 @@ window.PgvCadastro = {
   _n(v, c) { return v == null || !isFinite(v) ? '—' : this._C().num(v, c == null ? 2 : c); },
   async _req(metodo, caminho, corpo) {
     const C = this._C();
-    const r = await fetch(C._API + '/api/pgv/' + C._ibge + caminho, { method: metodo, headers: Object.assign(corpo ? { 'Content-Type': 'application/json' } : {}, C._cab()), body: corpo ? JSON.stringify(corpo) : undefined });
+    let r;
+    try { r = await fetch(C._API + '/api/pgv/' + C._ibge + caminho, { method: metodo, headers: Object.assign(corpo ? { 'Content-Type': 'application/json' } : {}, C._cab()), body: corpo ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }      // falha de rede: o salvamento automático tenta de novo
     let j = null; try { j = await r.json(); } catch (_) {}
     if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : r.status === 403 ? 'só o perfil administrador altera a planta de valores' : (j && j.erro) || ('erro ' + r.status)), { status: r.status });
     return j;
@@ -167,16 +169,21 @@ window.PgvCadastro = {
     };
     tc(); el.querySelector('#pgv-ftipo').addEventListener('input', tc);
     el.querySelector('#pgv-mais').onclick = () => { const r = document.createElement('div'); r.className = 'pgv-lin'; r.setAttribute('data-car', ''); r.innerHTML = '<input type="text" placeholder="característica" style="width:150px"><input type="text" placeholder="valor" style="width:150px">'; el.querySelector('#pgv-car').appendChild(r); };
-    el.querySelector('#pgv-fcancel').onclick = () => { el.innerHTML = ''; };
-    el.querySelector('#pgv-fok').onclick = async () => {
+    const ler = () => {
       const v = id => el.querySelector('#' + id).value.trim(), caracteristicas = {};
       el.querySelectorAll('[data-car]').forEach(r => { const i = r.querySelectorAll('input'); if (i[0].value.trim() && i[1].value.trim()) caracteristicas[i[0].value.trim()] = i[1].value.trim(); });
       el.querySelectorAll('[data-tc]').forEach(i => { if (i.value.trim()) caracteristicas[i.dataset.tc] = i.value.trim(); });
-      const corpo = { tipo: v('pgv-ftipo'), valor: v('pgv-fvalor'), area_m2: v('pgv-farea'), data: v('pgv-fdata'), situacao: v('pgv-fsit'), fonte: v('pgv-ffonte'), observacao: v('pgv-fobs'), caracteristicas, lon: pos.lng, lat: pos.lat };
-      try {
-        const r = ft ? await this._req('PUT', '/amostra/' + p.id, corpo) : await this._req('POST', '/amostras', corpo);
-        el.innerHTML = ''; await this._listarAmostras(); this._msg('Amostra nº ' + r.id + ' gravada (R$ ' + this._n(r.valor_unitario) + '/m²).');
-      } catch (e) { this._msg(e.message, true); }
+      return { tipo: v('pgv-ftipo'), valor: v('pgv-fvalor'), area_m2: v('pgv-farea'), data: v('pgv-fdata'), situacao: v('pgv-fsit'), fonte: v('pgv-ffonte'), observacao: v('pgv-fobs'), caracteristicas, lon: pos.lng, lat: pos.lat };
+    };
+    const pronta = async r => { el.innerHTML = ''; await this._listarAmostras(); this._msg('Amostra nº ' + r.id + ' gravada (R$ ' + this._n(r.valor_unitario) + '/m²).'); };
+    if (ft) {             // F008: corrigir uma amostra já gravada grava sozinho a cada mudança
+      SalvamentoAutomatico.edicao({ raiz: el.firstElementChild, ok: el.querySelector('#pgv-fok'), nao: el.querySelector('#pgv-fcancel'), ler: () => ({ dados: ler() }),
+        salvar: d => this._req('PUT', '/amostra/' + p.id, d), concluir: async (gravou, r) => { if (!gravou) { el.innerHTML = ''; return; } await pronta(r); } });
+      return;
+    }
+    el.querySelector('#pgv-fcancel').onclick = () => { el.innerHTML = ''; };
+    el.querySelector('#pgv-fok').onclick = async () => {
+      try { await pronta(await this._req('POST', '/amostras', ler())); } catch (e) { this._msg(e.message, true); }
     };
   },
   /** o imóvel clicado e o mercado em volta: lote (ficha e viabilidade), zona, seção de frente e amostras no raio */

@@ -51,6 +51,8 @@ test('conferência: só camadas e opções aceitas, números da tela viram núme
   for (const [k, v] of [['opacidade', 0.1], ['opacidade', 1], ['brilho', 0.4], ['brilho', 1.6], ['contraste', 0.4], ['contraste', 1.8], ['saturacao', 0], ['saturacao', 2]])
     assert.strictEqual(ES.conferir({ base: { [k]: v } }).base[k], v, k + '=' + v);
   assert.strictEqual(ES.conferir({ camadas: { 'of:a': { zmin: 10, zmax: 10 } } }).camadas['of:a'].zmax, 10, 'faixa de um nível só vale');
+  assert.deepStrictEqual(ES.conferir({ camadas: { 'cb:12': { opacidade: '0.5', brilho: 1.6, contraste: 0.4, saturacao: 0 }, 'cb:999999999999': { opacidade: 1 }, 'cb:7': {} } }).camadas,
+    { 'cb:12': { opacidade: 0.5, brilho: 1.6, contraste: 0.4, saturacao: 0 }, 'cb:999999999999': { opacidade: 1 } }, 'ajustes da camada base');
   const muitas = {}; for (let i = 0; i < ES.MAX_CAMADAS; i++) muitas['of:c' + i] = { raio: 3 };
   assert.strictEqual(Object.keys(ES.conferir({ camadas: muitas }).camadas).length, ES.MAX_CAMADAS);
 });
@@ -66,6 +68,11 @@ test('conferência: recusa (400) com o motivo', () => {
   erro({ camadas: { ['of:' + 'a'.repeat(61)]: { raio: 3 } } }, /camada inválida/);
   erro({ camadas: { 'of:a b': { raio: 3 } } }, /camada inválida/);
   erro({ camadas: { 'imp:1': { raio: 3 } } }, /camada inválida/);      // importada não tem identidade estável: não é guardada
+  for (const id of ['cb:0', 'cb:01', 'cb:x', 'cb:1000000000000', 'cb:', 'cb:1.5', 'cb:-1']) erro({ camadas: { [id]: { opacidade: 0.5 } } }, /camada inválida/);
+  erro({ camadas: { 'cb:3': { cor: '#ffffff' } } }, /ajuste da camada base desconhecido: cor/);
+  erro({ camadas: { 'cb:3': { opacidade: 0.05 } } }, /opacidade/); erro({ camadas: { 'cb:3': { brilho: 1.61 } } }, /brilho/);
+  erro({ camadas: { 'cb:3': { contraste: 0.39 } } }, /contraste/); erro({ camadas: { 'cb:3': { saturacao: 2.01 } } }, /saturacao/);
+  erro({ camadas: { 'cb:3': null } }, /envie um objeto/); erro({ camadas: { 'cb:3': { constructor: 1 } } }, /ajuste da camada base desconhecido/);
   erro({ camadas: { 'of:a': null } }, /envie um objeto/); erro({ camadas: { 'of:a': [] } }, /envie um objeto/);
   erro({ camadas: { 'of:a': { cor: 'red' } } }, /cor não aceita em cor/);
   erro({ camadas: { 'of:a': { cor: '#abc' } } }, /cor não aceita/);
