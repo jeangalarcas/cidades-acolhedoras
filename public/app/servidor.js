@@ -1,4 +1,5 @@
-/* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162).
+/* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162) e plano de trabalho do
+   recadastrador (F142; Planalto nº 45 e 46).
    Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
    Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
    fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
@@ -41,12 +42,13 @@
     const az = [...MUNICIPIOS].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')), atual = V.ibge || localStorage.getItem('sga_srv_mun') || localStorage.getItem('sga_svc_mun') || '';
     topo.innerHTML = '<div class="card"><h2>🏛️ Área do servidor</h2><div class="aviso" id="v-quem">Conectado como <b>' + E(s.email || '') + '</b></div>' +
       '<label>Município</label><select id="v-mun"><option value="">Selecione o município…</option>' + az.map(m => '<option value="' + m.cod_ibge + '"' + (String(atual) === String(m.cod_ibge) ? ' selected' : '') + '>' + E(m.nome) + '</option>').join('') + '</select>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:10px"><button class="btn btn-p" id="v-aba-sol" style="padding:9px">Solicitações</button><button class="btn btn-s" id="v-aba-novo" style="padding:9px">Novo pedido</button>' +
-      '<button class="btn btn-s" id="v-sair" style="padding:9px">Sair</button></div></div>';
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px"><button class="btn btn-p" id="v-aba-sol" style="padding:9px">Solicitações</button><button class="btn btn-s" id="v-aba-novo" style="padding:9px">Novo pedido</button>' +
+      '<button class="btn btn-s" id="v-aba-rec" style="padding:9px">🧭 Recadastramento</button><button class="btn btn-s" id="v-sair" style="padding:9px">Sair</button></div></div>';
     document.getElementById('v-sair').onclick = () => { localStorage.removeItem('sga_session'); V.ibge = null; srvInicio(); };
     document.getElementById('v-mun').onchange = e => { V.ibge = e.target.value; localStorage.setItem('sga_srv_mun', V.ibge); abrirAba(V.aba); };
     document.getElementById('v-aba-sol').onclick = () => abrirAba('sol');
     document.getElementById('v-aba-novo').onclick = () => abrirAba('novo');
+    document.getElementById('v-aba-rec').onclick = () => abrirAba('rec');
     V.ibge = document.getElementById('v-mun').value || null;
     mostrar('t-srv'); abrirAba(V.aba);
   };
@@ -61,10 +63,12 @@
   };
   function abrirAba(aba) {
     V.aba = aba;
-    ['sol', 'novo'].forEach(k => { const b = document.getElementById('v-aba-' + k); if (b) b.className = 'btn ' + (k === aba ? 'btn-p' : 'btn-s'); });
+    ['sol', 'novo', 'rec'].forEach(k => { const b = document.getElementById('v-aba-' + k); if (b) b.className = 'btn ' + (k === aba ? 'btn-p' : 'btn-s'); });
+    if (aba !== 'rec') recParar();
     const corpo = document.getElementById('v-corpo'); svcErro('v-erro');
     if (!V.ibge) { corpo.innerHTML = '<div class="aviso">Escolha o município.</div>'; return; }
     if (aba === 'novo') return novoPedido(corpo);
+    if (aba === 'rec') return recPlanos(corpo);
     corpo.innerHTML = '<div class="card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="v-sit" style="flex:1"><option value="andamento">Em andamento</option><option value="rascunho">Rascunho</option>' +
       '<option value="encerrada">Encerradas</option><option value="">Todas</option></select><label style="display:flex;gap:6px;align-items:center;font-weight:400;margin:0"><input type="checkbox" id="v-minhas" style="width:auto"> só as minhas</label></div>' +
       '<div id="v-mapa" style="height:260px;border-radius:10px;margin-top:10px;background:#e7efeb"></div></div><div id="v-lista"></div>';
@@ -301,6 +305,110 @@
       L.circleMarker(pt, { radius: 10, color: '#000', weight: 3, fillColor: d.etapa.cor || '#5c6f66', fillOpacity: 1 }).addTo(pm);
       cam.on('load', () => setTimeout(fim, 300)); setTimeout(fim, 4000);   // imprime quando o fundo do mapa chega (ou depois de 4 s)
     } catch (_) { fim(); }
+  }
+
+  /* ── recadastramento: os planos de trabalho do usuário (F142: Planalto nº 45 e 46) ───────────────────────────────
+     O plano é criado no SIGWEB pelo administrador e ligado ao e-mail de login do recadastrador; aqui ele vê os lotes no mapa,
+     com a etapa de cada um e a própria posição, e marca a etapa (a posição do aparelho vai junto, se o aparelho permitir). */
+  const R = { cfg: null, plano: null, geo: null, mapa: null, camada: null, eu: null, vigia: null, pos: null, lid: null };
+  async function apiRec(metodo, caminho, corpo) {
+    const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
+    const h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined) h['Content-Type'] = 'application/json';
+    let r; try { r = await fetch(API + '/api/recadastramento/' + V.ibge + caminho, { method: metodo, headers: h, body: corpo !== undefined ? JSON.stringify(corpo) : undefined }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }
+    let j = {}; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : r.status === 503 ? 'o recadastramento ainda não foi habilitado neste ambiente' : j.erro || 'erro ' + r.status), { status: r.status });
+    return j;
+  }
+  const etapa = id => (R.cfg.etapas.find(e => e.id === id) || { nome: id, cor: '#999' });
+  function recParar() { if (R.vigia != null && navigator.geolocation) navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.mapa) { R.mapa.remove(); R.mapa = null; } }
+  function barra(r) {
+    return '<div style="display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden;background:#eef1ef;margin-top:6px">' + R.cfg.etapas.filter(e => r.por_etapa[e.id]).map(e => '<span style="flex:' + r.por_etapa[e.id] + ';background:' + e.cor + '"></span>').join('') + '</div>' +
+      '<div class="aviso" style="margin-top:4px">' + R.cfg.etapas.map(e => '<span style="white-space:nowrap;margin-right:8px">' + chip(e.cor, e.nome) + ' <b>' + (r.por_etapa[e.id] || 0) + '</b></span>').join('') + '</div>';
+  }
+  async function recPlanos(corpo) {
+    recParar(); corpo.innerHTML = '<div class="aviso">Carregando…</div>';
+    try {
+      if (!R.cfg) R.cfg = await apiRec('GET', '/config');
+      const j = await apiRec('GET', '/planos?meus=1');
+      corpo.innerHTML = j.itens.length ? j.itens.map(p => '<div class="card" data-vrec="' + p.id + '" style="cursor:pointer"><b>' + E(p.nome) + '</b>' + (p.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') +
+          '<div class="aviso">' + p.resumo.total + ' lote(s)' + (p.prazo ? ' · prazo ' + E(p.prazo.split('-').reverse().join('/')) : '') + (p.descricao ? ' · ' + E(p.descricao) : '') + '</div>' + barra(p.resumo) + '</div>').join('')
+        : '<div class="card aviso" id="v-rec-vazio">Nenhum plano de trabalho para o seu usuário neste município. O plano é criado no SIGWEB pelo administrador, com o seu e-mail de login.</div>';
+      corpo.querySelectorAll('[data-vrec]').forEach(c => { c.onclick = () => recPlano(+c.dataset.vrec); });
+    } catch (e) { corpo.innerHTML = ''; erro('v-erro', e); }
+  }
+  async function recPlano(id) {
+    const corpo = document.getElementById('v-corpo'); recParar(); corpo.innerHTML = '<div class="aviso">Carregando…</div>';
+    try { [R.plano, R.geo] = await Promise.all([apiRec('GET', '/plano/' + id), apiRec('GET', '/plano/' + id + '/geojson')]); }
+    catch (e) { corpo.innerHTML = ''; return erro('v-erro', e); }
+    const p = R.plano;
+    corpo.innerHTML = '<div class="card"><button class="btn btn-s" id="v-rvolta" style="padding:6px;width:auto">← Planos</button><h2 style="margin-top:8px">' + E(p.nome) + '</h2>' +
+        '<div class="aviso">' + (p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
+        '<div id="v-rmapa" style="height:300px;border-radius:10px;margin-top:10px;background:#e7efeb"></div>' +
+        '<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><button class="btn btn-s" id="v-rpos" style="padding:7px;width:auto">📍 Minha posição</button><span class="aviso" id="v-rposmsg"></span></div></div>' +
+      '<div class="card" id="v-rlote" style="display:none"></div>' +
+      '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select><div id="v-rlista"></div></div>';
+    document.getElementById('v-rvolta').onclick = () => abrirAba('rec');
+    document.getElementById('v-rfil').onchange = recLista;
+    document.getElementById('v-rpos').onclick = recPosicao;
+    recLista(); await recMapa();
+  }
+  function recLista() {
+    const el = document.getElementById('v-rlista'); if (!el) return;
+    const f = document.getElementById('v-rfil').value, l = R.plano.lotes.filter(x => !f || x.etapa === f).slice(0, 200);
+    el.innerHTML = l.map(x => '<div class="hist" data-vrlote="' + x.lote_id + '" style="cursor:pointer;border-left:5px solid ' + etapa(x.etapa).cor + ';padding-left:8px">Lote <b>' + x.lote_id + '</b> · ' + E(x.inscricao || x.cod_lote || '—') +
+      ' · ' + E(etapa(x.etapa).nome) + (x.observacao ? ' <span class="aviso">· ' + E(x.observacao) + '</span>' : '') + '</div>').join('') || '<div class="aviso">Nenhum lote com este filtro.</div>';
+    el.querySelectorAll('[data-vrlote]').forEach(d => { d.onclick = () => recLote(+d.dataset.vrlote, true); });
+  }
+  async function recMapa() {
+    let L; try { L = await svcCarregarLeaflet(); } catch (e) { const m = document.getElementById('v-rmapa'); if (m) m.textContent = e.message; return; }
+    if (!document.getElementById('v-rmapa')) return;
+    R.mapa = L.map('v-rmapa').setView([-29.2, -51.3], 15);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(R.mapa);
+    R.camada = L.geoJSON(R.geo, { style: f => ({ color: etapa(f.properties.etapa).cor, weight: 2, fillColor: etapa(f.properties.etapa).cor, fillOpacity: 0.55 }),
+      onEachFeature: (f, l) => { l.on('click', () => recLote(f.properties.lote_id, false)); l.bindTooltip('Lote ' + f.properties.lote_id + ' · ' + etapa(f.properties.etapa).nome); } }).addTo(R.mapa);
+    if (R.camada.getLayers().length) R.mapa.fitBounds(R.camada.getBounds().pad(0.1), { maxZoom: 18 });
+  }
+  /** acompanha a posição do aparelho (Planalto nº 51) e a guarda para ir junto com a marcação da etapa */
+  function recPosicao() {
+    const msg = document.getElementById('v-rposmsg');
+    if (!navigator.geolocation) { if (msg) msg.textContent = 'O aparelho não informa a posição.'; return; }
+    if (R.vigia != null) { navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.eu && R.mapa) R.mapa.removeLayer(R.eu); R.eu = null; if (msg) msg.textContent = ''; return; }
+    if (msg) msg.textContent = 'Procurando a posição…';
+    R.vigia = navigator.geolocation.watchPosition(p => {
+      R.pos = { lon: p.coords.longitude, lat: p.coords.latitude, precisao_m: p.coords.accuracy };
+      if (msg) msg.textContent = 'Precisão de ' + Math.round(p.coords.accuracy) + ' m.';
+      if (!R.mapa) return;
+      if (!R.eu) R.eu = window.L.circleMarker([R.pos.lat, R.pos.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#d6336c', fillOpacity: 1 }).addTo(R.mapa).bindTooltip('Você está aqui');
+      else R.eu.setLatLng([R.pos.lat, R.pos.lon]);
+    }, e => { if (msg) msg.textContent = 'Sem a posição: ' + (e.code === 1 ? 'permissão negada no aparelho.' : 'sinal indisponível.'); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+  }
+  function recLote(lid, enquadrar) {
+    const x = R.plano.lotes.find(y => y.lote_id === lid), box = document.getElementById('v-rlote'); if (!x || !box) return;
+    R.lid = lid; const pode = R.plano.pode_marcar;
+    box.style.display = '';
+    box.innerHTML = '<h2 style="font-size:15px">Lote ' + lid + '</h2><div class="aviso">Inscrição ' + E(x.inscricao || '—') + ' · código ' + E(x.cod_lote || '—') + '</div>' +
+      '<div style="margin-top:6px">Etapa: <b id="v-ret">' + chip(etapa(x.etapa).cor, etapa(x.etapa).nome) + '</b></div>' +
+      (pode ? '<label>Observação</label><input id="v-robs" maxlength="500" value="' + E(x.observacao || '') + '">' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">' + R.cfg.etapas.map(e => '<button class="btn ' + (e.id === x.etapa ? 'btn-p' : 'btn-s') + '" data-vretapa="' + e.id + '" style="padding:9px;border-left:6px solid ' + e.cor + '">' + E(e.nome) + '</button>').join('') + '</div>' +
+        '<div class="aviso" id="v-rest" style="min-height:16px;margin-top:6px"></div>' : '');
+    box.querySelectorAll('[data-vretapa]').forEach(b => { b.onclick = () => recMarcar(lid, b.dataset.vretapa); });
+    const l = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid);
+    if (l && R.mapa) { R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor })); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
+    box.scrollIntoView({ block: 'nearest' });
+  }
+  async function recMarcar(lid, et) {
+    const est = document.getElementById('v-rest'), c = Object.assign({ etapa: et, observacao: document.getElementById('v-robs').value }, R.pos || {});
+    est.textContent = 'Salvando…'; est.style.color = '';
+    try {
+      const r = await apiRec('PUT', '/plano/' + R.plano.id + '/lote/' + lid, c), x = R.plano.lotes.find(y => y.lote_id === lid);
+      const antes = x.etapa; x.etapa = et; x.observacao = c.observacao.trim() || null;
+      if (antes !== et) { R.plano.resumo.por_etapa[antes]--; R.plano.resumo.por_etapa[et]++; document.getElementById('v-rbarra').innerHTML = barra(R.plano.resumo); }
+      const f = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid); if (f) f.feature.properties.etapa = et;
+      recLista(); recLote(lid, false);
+      document.getElementById('v-rest').textContent = r.nada ? 'Nada mudou.' : 'Salvo às ' + new Date().toLocaleTimeString('pt-BR') + (c.lat != null ? ' (com a posição do aparelho).' : '.');
+      document.getElementById('v-rest').style.color = '#1f6f43';
+    } catch (e) { est.textContent = 'Não foi salvo: ' + e.message; est.style.color = '#b23b00'; if (e.status === 401) setTimeout(srvInicio, 1500); }
   }
 
   if (location.hash === '#servidor') setTimeout(() => { history.replaceState(null, '', location.pathname); srvInicio(); }, 0);

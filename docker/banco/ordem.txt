@@ -37,3 +37,4 @@
 2026-12-21_aparencia.sql
 2026-12-21_projeto.sql
 2026-12-21_estilos_mapa.sql
+2026-12-21_recadastramento.sql
