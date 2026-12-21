@@ -141,8 +141,11 @@ const ConsultaCadastro = {
     msg.style.color = '';
     msg.innerHTML = '<b>' + C.num(r.total, 0) + (r.total === 1 ? ' lote' : ' lotes') + '</b> · área somada ' + C.num(r.area_total_m2, 2) + ' m²' +
       (r.truncado ? '<br><span style="color:#b23b00">Há mais lotes do que o limite de ' + C.num(r.limite, 0) + ': restrinja a consulta para ver todos.</span>' : '') +
-      (r.total ? '<div class="cdt-acoes" style="margin-top:6px"><button class="cdt-b cdt-pri" id="cq-tab">Ver tabela e exportar</button></div>' : '');
+      (r.total ? '<div class="cdt-acoes" style="margin-top:6px"><button class="cdt-b cdt-pri" id="cq-tab">Ver tabela e exportar</button>' +
+        '<button class="cdt-b" id="cq-rec" hidden title="Cria um plano de trabalho de recadastramento com estes lotes (administrador)">🧭 Plano de recadastramento</button></div>' : '');
     const b = msg.querySelector('#cq-tab'); if (b) b.onclick = () => this.tabela();
+    const rb = msg.querySelector('#cq-rec');      // F142: o administrador cria o plano de trabalho com os lotes da consulta
+    if (rb && window.Recadastramento) { C._admin().then(a => { rb.hidden = !a; }); rb.onclick = () => Recadastramento.abrir({ novo: r.itens.map(i => i.id) }); }
   },
 
   limpar() {

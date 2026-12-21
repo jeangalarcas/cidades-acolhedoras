@@ -61,6 +61,7 @@ app.use('/api/rural',        require('./routes/rural'));         // cadastro rur
 app.use('/api/processo',     require('./routes/processo'));      // processo digital: fluxos BPMN, formulários, categorias e equipes
 app.use('/api/processo',     require('./routes/solicitacoes'));  // processo digital: solicitações que seguem os fluxos ativos
 app.use('/api/processo',     require('./routes/solicitacaoApp')); // aplicativo do cidadão: local no mapa, fotos e mensagens das solicitações
+app.use('/api/recadastramento', require('./routes/recadastramento')); // recadastramento: plano de trabalho por recadastrador (F142)
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
