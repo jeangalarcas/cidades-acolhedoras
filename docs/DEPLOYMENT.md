@@ -3,6 +3,8 @@
 
 O SGA é publicado em três serviços, todos ligados à branch `main` deste repositório. Este guia descreve a configuração em uso na versão 3.0.0.
 
+Para instalar em um servidor da prefeitura com Docker (banco PostGIS, API e painel com Nginx), veja `docs/INSTALACAO-DOCKER.md`.
+
 | Parte | Serviço | Origem no repositório | Endereço |
 |---|---|---|---|
 | Painel e app SGA Cidadão | Vercel | `public/` | https://cidades-acolhedoras.vercel.app |

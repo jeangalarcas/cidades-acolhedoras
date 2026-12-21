@@ -1,0 +1,67 @@
+# SGA — instalação em contêineres (Docker Compose). Passo a passo em docs/INSTALACAO-DOCKER.md.
+#   cp .env.docker.example .env      (preencha as senhas e chaves; o .env nunca vai para o repositório)
+#   docker compose up -d --build
+# Painel em http://<servidor>:${SGA_PORTA:-8080} (o Nginx do painel repassa /api/ para a API).
+name: sga
+
+services:
+  banco:
+    build:
+      context: .
+      dockerfile: docker/banco/Dockerfile
+    image: sga-banco
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sga
+      POSTGRES_USER: sga
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - sga_banco:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sga -d sga"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build:
+      context: server
+    image: sga-api
+    restart: unless-stopped
+    depends_on:
+      banco:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      # banco deste Compose (sem SSL na rede interna); para usar outro banco, troque o endereço inteiro
+      DATABASE_URL: ${DATABASE_URL:-postgres://sga:${POSTGRES_PASSWORD}@banco:5432/sga?sslmode=disable}
+      SUPABASE_URL: ${SUPABASE_URL:?defina SUPABASE_URL no .env}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?defina SUPABASE_ANON_KEY no .env}
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-}
+      SGA_FRONT_URL: ${SGA_FRONT_URL:-}
+      ANA_IDENTIFICADOR: ${ANA_IDENTIFICADOR:-}
+      ANA_SENHA: ${ANA_SENHA:-}
+      ANA_SYNC_TOKEN: ${ANA_SYNC_TOKEN:-}
+      CEMADEN_EMAIL: ${CEMADEN_EMAIL:-}
+      CEMADEN_SENHA: ${CEMADEN_SENHA:-}
+      OPEN_METEO_API_KEY: ${OPEN_METEO_API_KEY:-}
+      PUSH_CONTATO: ${PUSH_CONTATO:-}
+
+  painel:
+    build:
+      context: .
+      dockerfile: docker/painel/Dockerfile
+    image: sga-painel
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${SGA_PORTA:-8080}:80"
+    environment:
+      SGA_API_INTERNA: http://api:4000
+      SGA_API_URL: ${SGA_API_URL:-}
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_ANON_KEY}     # a mesma chave pública usada pela API
+
+volumes:
+  sga_banco:
