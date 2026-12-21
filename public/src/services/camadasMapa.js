@@ -13,8 +13,10 @@
  *     entre dois mapas base
  *   • exportação da vista atual em PNG
  *   • encaixe (snap) da medição nos vértices e nas arestas das camadas ligadas
- * Tudo roda no navegador. Os estilos das camadas oficiais ficam guardados neste
- * navegador (localStorage); nada é gravado no banco.
+ * Tudo roda no navegador. Os estilos das camadas oficiais, do cadastro e do desenho e os
+ * ajustes do mapa base ficam guardados neste navegador (localStorage) e, com login, são
+ * gravados sozinhos no servidor por usuário (F008: /api/estilos, salvamento automático com
+ * os estados salvando, salvo e erro e novas tentativas), valendo em qualquer computador.
  */
 const CamadasMapa = {
   _map: null,
@@ -49,6 +51,8 @@ const CamadasMapa = {
     try { this._est = JSON.parse(localStorage.getItem('sga_estilos_camadas') || '{}') || {}; } catch (e) { this._est = {}; }
     try { this._base = JSON.parse(localStorage.getItem('sga_mapa_base') || 'null') || null; } catch (e) { this._base = null; }
     this._css();
+    this._inicio = JSON.parse(JSON.stringify({ camadas: this._persistentes(), base: this._base || {} }));   // para saber o que mudou antes da resposta do servidor
+    this._carregarServidor();
     this._lgRot = L.layerGroup().addTo(m);
     m.on('zoomend', () => { this._aplicarZoom(); this._rotular(); });
     m.on('moveend', () => this._rotular());
@@ -97,6 +101,8 @@ const CamadasMapa = {
       .cm-attrs{max-height:90px;overflow:auto;border:1px solid #ddd;background:#fff;padding:2px 5px;margin:3px 0}
       .cm-attrs label{justify-content:flex-start}
       .cm-nota{color:#666;font-size:10.5px;margin:3px 0}
+      .cm-nota.cm-ok{color:#1f6e4a}.cm-nota.cm-erro{color:#b23b00}
+      #cm-estado:empty{display:none}
       .cm-rot{background:rgba(255,255,255,.85);border:0;border-radius:3px;padding:0 3px;font-size:10px;color:#1b2a22;white-space:nowrap;
         transform:translate(-50%,-50%);display:inline-block;pointer-events:none}
       .cm-div{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:#fff;box-shadow:0 0 4px rgba(0,0,0,.6);z-index:650;cursor:ew-resize;touch-action:none}
@@ -189,9 +195,17 @@ const CamadasMapa = {
     c.camada.eachLayer(l => { if (l.setStyle) l.setStyle(st); if (l.setRadius && s.raio) l.setRadius(+s.raio); });
     c.camada._cmEstilizada = true;
   },
+  // limites dos campos numéricos: os mesmos da tela e do servidor (/api/estilos); [mín, máx, inteiro]
+  _LIM: { espessura: [0, 12], opacPreench: [0, 1], raio: [1, 30], rotuloZoom: [1, 19, 1], zmin: [1, 19, 1], zmax: [1, 19, 1] },
+  _LIM_BASE: { opacidade: [0.1, 1], brilho: [0.4, 1.6], contraste: [0.4, 1.8], saturacao: [0, 2] },
   definir(id, campo, valor) {
-    const e = this._est[id] = this._est[id] || {};
+    const e = this._est[id] = this._est[id] || {}, L = this._LIM[campo];
+    if (L && valor !== '' && valor != null) {          // número digitado fora da faixa fica no limite (o campo mostra o valor que vale)
+      let n = Number(String(valor).replace(',', '.'));
+      if (!Number.isFinite(n)) valor = ''; else { n = Math.min(L[1], Math.max(L[0], n)); valor = L[2] ? Math.round(n) : n; }
+    }
     if (valor === '' || valor == null) delete e[campo]; else e[campo] = valor;
+    if ((campo === 'zmin' || campo === 'zmax') && e.zmin != null && e.zmax != null && e.zmin > e.zmax) e[campo === 'zmin' ? 'zmax' : 'zmin'] = valor;   // faixa nunca invertida
     this._guardar();
     if (campo === 'zmin' || campo === 'zmax') this._aplicarZoom();
     else if (campo === 'rotulo' || campo === 'rotuloZoom') this._rotular();
@@ -209,9 +223,112 @@ const CamadasMapa = {
     }
     this._aplicarZoom(); this._rotular(); this._legenda(); this._desenhar();
   },
-  _guardar() {     // só as camadas oficiais têm identidade estável entre sessões
-    const o = {}; Object.keys(this._est).forEach(k => { if (k.startsWith('of:') || k.startsWith('cad:') || k.startsWith('ed:')) o[k] = this._est[k]; });
-    try { localStorage.setItem('sga_estilos_camadas', JSON.stringify(o)); } catch (e) {}
+  _persistentes() {   // só as camadas oficiais, do cadastro e do desenho têm identidade estável entre sessões
+    const o = {}; Object.keys(this._est).forEach(k => { if ((k.startsWith('of:') || k.startsWith('cad:') || k.startsWith('ed:')) && Object.keys(this._est[k] || {}).length) o[k] = this._est[k]; });
+    return o;
+  },
+  _guardar() {
+    try { localStorage.setItem('sga_estilos_camadas', JSON.stringify(this._persistentes())); } catch (e) {}
+    this._gravarServidor();
+  },
+
+  /* ── gravação no servidor por usuário (F008): o servidor guarda; o navegador guarda uma cópia para abrir já com o estilo ── */
+  _api() { return (window.Auth && Auth._API) || 'https://sga-api-1705.onrender.com'; },
+  _podeServidor() { return !!(window.Auth && Auth.token() && this._srv && this._srv.habilitado); },
+  async _req(metodo, corpo) {
+    let r;
+    try { r = await fetch(this._api() + '/api/estilos', { method: metodo, headers: Auth.headers(corpo ? { 'Content-Type': 'application/json' } : {}), body: corpo ? JSON.stringify(corpo) : undefined, cache: 'no-store' }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }
+    let j = null; try { j = await r.json(); } catch (_) {}
+    if (r.ok) return j;
+    const msg = r.status === 401 ? 'sessão encerrada: entre de novo' : (j && j.erro) || ('erro ' + r.status);
+    throw Object.assign(new Error(msg), { status: r.status, definitivo: r.status === 401 || (r.status === 503 && /habilitados/.test(msg)) });
+  },
+  _eu() { try { return String(((Auth.sessao && Auth.sessao()) || {}).email || '').toLowerCase(); } catch (_) { return ''; } },
+  async _carregarServidor() {
+    if (!window.Auth || !Auth.token()) return;
+    let j; try { j = await this._req('GET'); } catch (_) { return; }
+    this._srv = j;
+    if (!j.habilitado) return this._mostrarEstado();
+    // a cópia deste navegador é de quem? (outro usuário no mesmo navegador não herda os estilos dele)
+    let dono = null; try { dono = localStorage.getItem('sga_estilos_dono'); localStorage.setItem('sga_estilos_dono', this._eu()); } catch (_) {}
+    const doOutro = !!dono && dono !== this._eu();
+    if (!j.gravado && !doOutro) {
+      // primeira vez com o servidor: leva o que já estava guardado neste navegador (de antes da gravação no servidor)
+      if (this._mudouAntes || Object.keys(this._persistentes()).length || this._base) { this._mudouAntes = false; this._gravarServidor(); }
+      return;
+    }
+    // vale o do servidor (ou o padrão, se a cópia deste navegador é de outro usuário); o que a pessoa mudou nesta tela
+    // antes da resposta chegar vale por cima e é gravado
+    let alvo = j.gravado ? { camadas: j.camadas || {}, base: j.base || null } : { camadas: {}, base: null };
+    const mudou = this._mudouAntes; this._mudouAntes = false;
+    if (mudou) alvo = this._comMudancas(alvo);
+    this._trocar(alvo.camadas, alvo.base);
+    if (mudou) this._gravarServidor();
+  },
+  _comMudancas(b) {       // aplica sobre `b` só o que mudou nesta tela desde a abertura (campo a campo; apagar também é mudança)
+    const ini = this._inicio || { camadas: {}, base: {} }, agora = this._persistentes(), igual = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    const camadas = JSON.parse(JSON.stringify(b.camadas || {})), base = Object.assign({}, b.base || {});
+    new Set(Object.keys(ini.camadas).concat(Object.keys(agora))).forEach(id => {
+      const a = ini.camadas[id] || {}, d = agora[id] || {};
+      new Set(Object.keys(a).concat(Object.keys(d))).forEach(k => {
+        if (igual(a[k], d[k])) return;
+        camadas[id] = camadas[id] || {};
+        if (d[k] === undefined) delete camadas[id][k]; else camadas[id][k] = d[k];
+      });
+      if (camadas[id] && !Object.keys(camadas[id]).length) delete camadas[id];
+    });
+    const bi = ini.base || {}, ba = this._base || {};
+    new Set(Object.keys(bi).concat(Object.keys(ba))).forEach(k => { if (!igual(bi[k], ba[k])) { if (ba[k] === undefined) delete base[k]; else base[k] = ba[k]; } });
+    return { camadas, base: Object.keys(base).length ? base : null };
+  },
+  _trocar(camadas, base) {         // troca os estilos guardados (oficiais, cadastro, desenho) e os ajustes do mapa base pelos do servidor
+    const antes = Object.keys(this._est);
+    Object.keys(this._est).forEach(k => { if (/^(of|cad|ed):/.test(k)) delete this._est[k]; });
+    Object.assign(this._est, camadas);
+    this._base = base;
+    try { localStorage.setItem('sga_estilos_camadas', JSON.stringify(this._persistentes())); localStorage.setItem('sga_mapa_base', JSON.stringify(this._base)); } catch (e) {}
+    new Set(antes.concat(Object.keys(this._est))).forEach(id => { if (this._por(id)) this._aplicarEstilo(id); });
+    this._aplicarZoom(); this._rotular(); this._aplicarBase();
+    if (window.CadastroMapa && CadastroMapa._modoTiles && CadastroMapa._tv) CadastroMapa._tv.redraw();
+    this._legenda(); this._htmlAnt = null; this._desenhar();
+  },
+  _gravarServidor() {
+    if (window.Auth && Auth.token() && !this._srv) { this._mudouAntes = true; return; }   // a leitura do servidor ainda não voltou
+    if (!this._podeServidor()) return;
+    if (!this._svEst) this._svEst = SalvamentoAutomatico.criar({
+      salvar: d => this._req('PUT', d),
+      aoEstado: (e, info) => { this._estadoSv = { e, info }; this._mostrarEstado(); },
+    });
+    this._estadoSv = { e: 'salvando', info: {} }; this._mostrarEstado();
+    this._svEst.mudou(this._paraServidor());
+  },
+  _paraServidor() {      // só o que o servidor aceita: cópias antigas deste navegador (de antes da conferência) podem ter outros valores
+    const camadas = {}, numero = (v, L) => { const n = Number(v); return Number.isFinite(n) && n >= L[0] && n <= L[1] && (!L[2] || Number.isInteger(n)) ? n : undefined; };
+    Object.entries(this._persistentes()).slice(0, 300).forEach(([id, e]) => {
+      if (!/^(of|cad|ed):[A-Za-z0-9_.-]{1,60}$/.test(id)) return;
+      const o = {};
+      Object.keys(e).forEach(k => {
+        const v = e[k];
+        if (k === 'cor' || k === 'preench') { if (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) o[k] = v; }
+        else if (k === 'traco') { if (['solida', 'tracejada', 'pontilhada'].includes(v)) o[k] = v; }
+        else if (k === 'rotulo') { if (typeof v === 'string' && v.length && v.length <= 200 && !/[\u0000-\u001f]/.test(v)) o[k] = v; }
+        else if (this._LIM[k]) { const n = numero(v, this._LIM[k]); if (n !== undefined) o[k] = n; }
+      });
+      if (o.zmin != null && o.zmax != null && o.zmin > o.zmax) delete o.zmax;
+      if (Object.keys(o).length) camadas[id] = o;
+    });
+    const base = {};
+    Object.keys(this._base || {}).forEach(k => { if (this._LIM_BASE[k]) { const n = numero(this._base[k], this._LIM_BASE[k]); if (n !== undefined) base[k] = n; } });
+    return { camadas, base: Object.keys(base).length ? base : null };
+  },
+  _mostrarEstado() {
+    const el = this._painel && this._painel.querySelector('#cm-estado'), bt = this._painel && this._painel.querySelector('#cm-tentar'); if (!el) return;
+    const s = this._estadoSv;
+    if (!s) { el.textContent = this._srv && this._srv.habilitado === false ? 'Neste ambiente o servidor ainda não grava os estilos: ficam só neste navegador.' : ''; el.className = 'cm-nota'; if (bt) bt.hidden = true; return; }
+    const t = SalvamentoAutomatico.texto(s.e, s.info);
+    el.textContent = 'Estilos: ' + t.texto.charAt(0).toLowerCase() + t.texto.slice(1); el.className = 'cm-nota' + (t.classe ? ' cm-' + t.classe : ''); el.dataset.estado = s.e;
+    if (bt) bt.hidden = !t.tentar;
   },
 
   /* ── liga/desliga, ordem e faixa de zoom ────────────────────────────── */
@@ -334,6 +451,7 @@ const CamadasMapa = {
     const html =
       '<button class="cm-x" onclick="CamadasMapa.fechar()" title="Fechar">✕</button>' +
       '<h4 style="margin-top:0">Camadas vetoriais <span style="font-weight:400;text-transform:none">(a de cima cobre as de baixo)</span></h4>' +
+      '<div class="cm-nota" id="cm-estado" role="status" aria-live="polite"></div><button class="cm-b" id="cm-tentar" hidden onclick="CamadasMapa._svEst && CamadasMapa._svEst.agora()">Tentar agora</button>' +
       (ordem.length ? ordem.map(linha).join('') : '<div class="cm-nota">Nenhuma camada.</div>') +
       '<div class="cm-nota">Camadas importadas entram aqui (botão “📂 Importar camada”).</div>' +
       '<h4>Medição</h4><label><input type="checkbox" ' + (this.encaixeLigado ? 'checked' : '') +
@@ -356,6 +474,7 @@ const CamadasMapa = {
     // não redesenha enquanto a pessoa digita ou arrasta um controle do painel
     if (soSeMudou && p.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return;
     this._htmlAnt = html; p.innerHTML = html;
+    this._mostrarEstado();
   },
 
   _formEstilo(c) {
@@ -541,6 +660,7 @@ const CamadasMapa = {
   base(k, v) {
     if (k == null) this._base = null; else { this._base = this._base || {}; this._base[k] = +v; }
     try { localStorage.setItem('sga_mapa_base', JSON.stringify(this._base)); } catch (e) {}
+    this._gravarServidor();
     this._aplicarBase(); if (k == null) this._desenhar();
   },
   _aplicarBase() {

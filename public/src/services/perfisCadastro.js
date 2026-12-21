@@ -30,7 +30,8 @@ const PerfisCadastro = {
           '<div class="bc-form"><label>Nome <input type="text" class="pf-nome" maxlength="80" value="' + E(p.nome) + '"></label>' +
           '<label>Descrição (opcional) <input type="text" class="pf-desc" maxlength="300" value="' + E(p.descricao || '') + '"></label></div>' + caixas(p.permissoes) +
           '<div class="cdt-nota">Usuários neste perfil: ' + (p.membros.length ? p.membros.map(E).join(', ') : 'nenhum') + '</div>' +
-          '<div class="cdt-acoes"><button class="cdt-b cdt-pri" data-pf="gravar">Gravar perfil</button><button class="cdt-b" data-pf="excluir"' + (p.membros.length ? ' disabled title="Mude o perfil dos usuários antes de excluir"' : '') + '>Excluir perfil</button></div></details>').join('')
+          '<div class="bc-msg pf-estado" role="status" aria-live="polite"></div>' +
+          '<div class="cdt-acoes"><button class="cdt-b" data-pf="gravar" title="Cada mudança já grava sozinha; este botão grava na hora o que faltar">Gravar agora</button><button class="cdt-b pf-tentar" hidden>Tentar agora</button><button class="cdt-b" data-pf="excluir"' + (p.membros.length ? ' disabled title="Mude o perfil dos usuários antes de excluir"' : '') + '>Excluir perfil</button></div></details>').join('')
         : '<div class="cdt-nota">Nenhum perfil criado ainda: todo usuário que não é administrador só pesquisa e vê arquivos.</div>') +
       '<details class="pf-perfil" id="pf-novo"><summary>＋ Novo perfil</summary><div class="bc-form"><label>Nome <input type="text" class="pf-nome" maxlength="80" placeholder="ex.: Fiscal de obras"></label>' +
         '<label>Descrição (opcional) <input type="text" class="pf-desc" maxlength="300"></label></div>' + caixas(d.sem_perfil) +
@@ -47,11 +48,26 @@ const PerfisCadastro = {
     const ler = bloco => ({ nome: bloco.querySelector('.pf-nome').value.trim(), descricao: bloco.querySelector('.pf-desc').value.trim(),
       permissoes: Object.fromEntries([...bloco.querySelectorAll('[data-rec]')].map(c => [c.dataset.rec, c.checked])) });
     const fazer = async (bt, fn, ok) => { bt.disabled = true; try { await fn(); await this.montar(alvo, ok); } catch (e) { bt.disabled = false; msg(e.message, true); } };
+    // F008: nome, descrição e permissões de cada perfil gravam sozinhos a cada mudança e valem na próxima ação de cada usuário dele
+    const forms = {};
+    alvo.querySelectorAll('details[data-pid]').forEach(bloco => {
+      forms[bloco.dataset.pid] = SalvamentoAutomatico.formulario({
+        raiz: bloco, estado: bloco.querySelector('.pf-estado'), tentar: bloco.querySelector('.pf-tentar'),
+        ler: () => { const l = ler(bloco); return l.nome.length < 2 ? { falta: 'O nome do perfil tem de 2 a 80 caracteres.' } : { dados: l }; },
+        salvar: dd => this._req('PUT', '/perfil/' + bloco.dataset.pid, dd),
+        aoSalvo: r => {
+          const sm = bloco.querySelector('summary'), l = ler(bloco), n = Object.values(l.permissoes).filter(Boolean).length;
+          if (sm && sm.firstChild) sm.firstChild.textContent = l.nome + ' ';
+          const pm = sm && sm.querySelector('.pf-m'); if (pm) pm.textContent = pm.textContent.replace(/^· \d+ permissões/, '· ' + n + ' permissões');
+          const e = bloco.querySelector('.pf-estado'); if (e) e.textContent += ' Vale na próxima ação de cada usuário dele.';
+        },
+      });
+    });
     alvo.onclick = ev => {
       const bt = ev.target.closest('[data-pf]'); if (!bt || bt.disabled) return;
       const acao = bt.dataset.pf, bloco = bt.closest('[data-pid]'), linha = bt.closest('tr[data-email]');
       if (acao === 'criar') return fazer(bt, () => this._req('POST', '/perfis', ler(alvo.querySelector('#pf-novo'))), 'Perfil criado.');
-      if (acao === 'gravar') return fazer(bt, () => this._req('PUT', '/perfil/' + bloco.dataset.pid, ler(bloco)), 'Perfil gravado: vale na próxima ação de cada usuário dele.');
+      if (acao === 'gravar') return forms[bloco.dataset.pid] && forms[bloco.dataset.pid].gravarAgora();
       if (acao === 'excluir') {
         if (bt.dataset.certo !== '1') { bt.dataset.certo = '1'; bt.textContent = 'Confirmar exclusão'; bt.classList.add('cdt-pri'); return; }
         return fazer(bt, () => this._req('DELETE', '/perfil/' + bloco.dataset.pid), 'Perfil excluído.');
@@ -85,21 +101,24 @@ const PerfisCadastro = {
           perfis.map(p => '<option value="' + p.id + '"' + (p.id === d.perfil_id ? ' selected' : '') + '>' + E(p.nome) + '</option>').join('') + '</select></label>' +
         '<label>Cadastros por endereço IP <input type="number" id="pf-auto-lim" min="1" max="100" step="1" value="' + E(d.limite_por_ip) + '" style="width:70px"></label>' +
         '<label>a cada (dias) <input type="number" id="pf-auto-dias" min="1" max="365" step="1" value="' + E(d.periodo_dias) + '" style="width:70px"></label>' +
-        '<button class="cdt-b cdt-pri" id="pf-auto-salvar">Gravar</button></div>' +
+        '<button class="cdt-b" id="pf-auto-salvar" title="Cada mudança já grava sozinha; este botão grava na hora o que faltar">Gravar agora</button><button class="cdt-b" id="pf-auto-tentar" hidden>Tentar agora</button></div>' +
       '<div class="cdt-nota">Padrão: ' + d.padrao.limite_por_ip + ' cadastro por endereço a cada ' + d.padrao.periodo_dias + ' dias (Luiziana nº 21). ' +
         (d.definido ? 'Alterado por ' + E(d.atualizado_por || '—') + ' em ' + quando(d.atualizado_em) + '.' : 'Ainda fechado: nunca foi configurado.') + '</div>' +
       (d.pedidos.length ? '<div style="max-height:200px;overflow:auto"><table class="bc-tab" id="pf-auto-ped"><thead><tr><th>Quando</th><th>E-mail</th><th>Endereço IP</th><th>Resultado</th></tr></thead><tbody>' +
           d.pedidos.map(x => '<tr><td style="white-space:nowrap">' + quando(x.criado_em) + '</td><td>' + E(x.email) + '</td><td>' + E(x.ip) + '</td><td>' + E(RES[x.resultado] || x.resultado) + (x.detalhe ? ' · ' + E(x.detalhe) : '') + '</td></tr>').join('') +
           '</tbody></table></div>' : '<div class="cdt-nota">Nenhum pedido de autocadastro ainda.</div>');
-    alvo.querySelector('#pf-auto-salvar').onclick = async () => {
-      const bt = alvo.querySelector('#pf-auto-salvar'), msg = alvo.querySelector('#pf-auto-msg'), v = alvo.querySelector('#pf-auto-perfil').value;
-      bt.disabled = true;
-      try {
-        const r = await this._req('PUT', '/autocadastro/config', { habilitado: alvo.querySelector('#pf-auto-on').checked, perfil_id: v ? Number(v) : null,
-          limite_por_ip: Number(alvo.querySelector('#pf-auto-lim').value), periodo_dias: Number(alvo.querySelector('#pf-auto-dias').value) });
-        await this._autocadastro(alvo, perfis, r.habilitado ? 'Autocadastro aberto: quem se cadastrar recebe o perfil ' + r.perfil + '.' : 'Autocadastro fechado.');
-      } catch (e) { bt.disabled = false; msg.textContent = e.message; msg.classList.add('erro'); }
-    };
+    // F008: grava sozinho a cada mudança (salvando, salvo, erro e novas tentativas); o resultado diz se ficou aberto e com qual perfil
+    const form = SalvamentoAutomatico.formulario({
+      raiz: alvo.querySelector('#pf-auto-on').closest('.bc-form'), estado: alvo.querySelector('#pf-auto-msg'), tentar: alvo.querySelector('#pf-auto-tentar'),
+      ler: () => {
+        const v = alvo.querySelector('#pf-auto-perfil').value, lim = Number(alvo.querySelector('#pf-auto-lim').value), dias = Number(alvo.querySelector('#pf-auto-dias').value);
+        if (!Number.isInteger(lim) || !Number.isInteger(dias)) return { falta: 'Use números inteiros no limite e nos dias.' };
+        return { dados: { habilitado: alvo.querySelector('#pf-auto-on').checked, perfil_id: v ? Number(v) : null, limite_por_ip: lim, periodo_dias: dias } };
+      },
+      salvar: dd => this._req('PUT', '/autocadastro/config', dd),
+      aoSalvo: r => { const m = alvo.querySelector('#pf-auto-msg'); if (m && r) m.textContent += r.habilitado ? ' Autocadastro aberto: quem se cadastrar recebe o perfil ' + r.perfil + '.' : ' Autocadastro fechado.'; },
+    });
+    alvo.querySelector('#pf-auto-salvar').onclick = () => form.gravarAgora();
   },
 };
 window.PerfisCadastro = PerfisCadastro;
