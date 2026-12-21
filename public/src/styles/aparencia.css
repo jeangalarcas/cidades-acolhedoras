@@ -1,0 +1,76 @@
+/* ═══════════════════════════════════════════════════════════════
+   SGA — Aparência e layout escolhidos (F007) — aparencia.js põe no <html>:
+     data-tema      claro | escuro (o "do sistema" já resolvido)    data-cor       verde | azul | roxo | laranja | grafite
+     data-estilo    padrao | bordas                                 data-menu      expandido | recolhido
+     data-barra     fixa | rola | oculta                            data-conteudo  largo | compacto
+   O tema escuro é o tema-comando.css (vale sempre que o tema não for "claro"); o claro são os tokens de variables.css.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── cor principal: texto sobre o botão principal (no escuro, as cores novas pedem texto escuro) ── */
+.btn-primary { color: var(--on-principal, #fff); }
+html[data-cor]:not([data-cor="verde"]) .btn-primary:hover { background: var(--green-mid); filter: brightness(.88); }
+
+/* ── estilo com bordas ("bordered"): sem sombras, contornos mais marcados ── */
+html[data-estilo="bordas"] { --shadow-sm: none; --shadow-md: none; }
+html[data-estilo="bordas"] .card,
+html[data-estilo="bordas"] .mc { border: 2px solid var(--text-3); }
+html[data-estilo="bordas"] .card-header { border-bottom: 2px solid var(--text-3); }
+html[data-estilo="bordas"] .btn { border-width: 2px; }
+
+/* ── menu de navegação recolhido ("collapsed"): só as siglas; o nome aparece ao parar o mouse ── */
+html[data-menu="recolhido"] .sidebar { width: 64px; }
+html[data-menu="recolhido"] .sidebar .nav-label,
+html[data-menu="recolhido"] .sidebar .nav-badge,
+html[data-menu="recolhido"] .sidebar .sb-section-label,
+html[data-menu="recolhido"] .sidebar .sb-footer { display: none; }
+html[data-menu="recolhido"] .sidebar .sb-section { padding: 8px 6px 2px; }
+html[data-menu="recolhido"] .sidebar .nav-item { justify-content: center; padding: 8px 4px; }
+@media (max-width: 768px) {          /* no celular o menu é a gaveta lateral: sempre com os nomes */
+  html[data-menu="recolhido"] .sidebar { width: var(--sidebar-w); }
+  html[data-menu="recolhido"] .sidebar .nav-label,
+  html[data-menu="recolhido"] .sidebar .nav-badge,
+  html[data-menu="recolhido"] .sidebar .sb-section-label,
+  html[data-menu="recolhido"] .sidebar .sb-footer { display: revert; }
+  html[data-menu="recolhido"] .sidebar .nav-item { justify-content: flex-start; padding: 13px 12px; }
+}
+
+/* ── barra do topo: fixa ("sticky", o normal), rola com o conteúdo ("static") ou oculta ("hidden") ── */
+.topbar { transition: margin-top .18s ease; }
+html[data-barra="rola"][data-barra-rolou="1"] .topbar { margin-top: -52px; }
+html[data-barra="oculta"] .topbar { display: none !important; }
+html[data-barra="oculta"][data-barra-ver="1"] .topbar { display: flex !important; }
+#ap-barra-ver { display: none; }
+html[data-barra="oculta"] #ap-barra-ver {
+  display: block; position: fixed; top: 6px; right: 8px; z-index: 1300;
+  background: var(--green-deep); color: #fff; border: 1px solid rgba(255,255,255,.35); border-radius: 6px;
+  font-size: 11px; padding: 4px 9px; cursor: pointer;
+}
+html[data-barra="oculta"][data-barra-ver="1"] #ap-barra-ver { top: 58px; }
+
+/* ── conteúdo compacto ("compact"): páginas com largura máxima e centradas; o mapa segue na largura toda ── */
+html[data-conteudo="compacto"] .page:not(#p-mapa) > .page-header,
+html[data-conteudo="compacto"] .page:not(#p-mapa) > .page-body {
+  max-width: 1240px; width: 100%; margin-left: auto; margin-right: auto; box-sizing: border-box;
+}
+
+/* ── janela de aparência ── */
+.ap-fundo { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding: 48px 12px; overflow: auto; }
+.ap-jan { background: var(--white); color: var(--text); border: 1px solid var(--border); border-radius: 10px; width: min(560px, 100%); box-shadow: 0 10px 30px rgba(0,0,0,.35); font-size: 13px; }
+.ap-topo { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.ap-topo b { font-size: 15px; flex: 1; }
+.ap-corpo { padding: 10px 16px 14px; }
+.ap-grupo { border: none; margin: 10px 0 0; padding: 0; }
+.ap-grupo legend { font-weight: 700; font-size: 12px; margin-bottom: 4px; padding: 0; }
+.ap-grupo legend small { font-weight: 400; color: var(--text-3); margin-left: 6px; }
+.ap-ops { display: flex; flex-wrap: wrap; gap: 6px; }
+.ap-ops label { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer; background: var(--bg); color: var(--text); }
+.ap-ops label:has(input:checked) { border-color: var(--green-mid); box-shadow: inset 0 0 0 1px var(--green-mid); font-weight: 600; }
+.ap-ops input { accent-color: var(--green-mid); margin: 0; }
+.ap-amostra { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); }
+.ap-nota { font-size: 11.5px; color: var(--text-2); margin-top: 8px; line-height: 1.4; }
+.ap-estado { min-height: 18px; font-size: 12px; margin-top: 10px; color: var(--text-2); }
+.ap-estado.erro { color: var(--red); }
+.ap-estado.ok { color: var(--green-mid); }
+.ap-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.ap-botao { font: inherit; font-size: 12px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+.ap-botao:hover { border-color: var(--text-3); }

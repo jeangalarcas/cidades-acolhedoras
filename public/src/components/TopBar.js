@@ -35,6 +35,12 @@ const TopBar = {
                  font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0">
           Acessos
         </button>
+        <button id="tb-aparencia" onclick="Aparencia.abrir()" title="Aparência e layout: tema claro, escuro ou do sistema, cor principal, estilo, menu, barra do topo e largura do conteúdo"
+          style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
+                 color:rgba(255,255,255,.8);padding:4px 10px;border-radius:5px;
+                 font-size:10px;cursor:pointer;white-space:nowrap;flex-shrink:0">
+          Aparência
+        </button>
         <button id="tb-senha" onclick="location.href='/login.html?trocar=1'" title="Alterar minha senha"
           style="background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);
                  color:rgba(255,255,255,.8);padding:4px 10px;border-radius:5px;
@@ -102,9 +108,9 @@ const Sidebar = {
       return `<div class="sb-section">
         <div class="sb-section-label">${s.section}</div>
         ${s.items.map(function(i) {
-          return `<div class="nav-item" onclick="go('${i.id}')" id="nav-${i.id}"${i.oculto ? ' style="display:none"' : ''}>
+          return `<div class="nav-item" onclick="go('${i.id}')" id="nav-${i.id}" title="${i.label}"${i.oculto ? ' style="display:none"' : ''}>
             <span style="font-size:9px;font-weight:700;opacity:.6;min-width:20px">${i.icon}</span>
-            ${i.label}
+            <span class="nav-label">${i.label}</span>
             ${i.badge ? `<span class="nav-badge ${i.badgeClass||''}">${i.badge}</span>` : ''}
           </div>`;
         }).join('')}
