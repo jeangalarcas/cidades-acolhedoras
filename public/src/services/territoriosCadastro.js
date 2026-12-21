@@ -9,6 +9,8 @@
  *   comprimento), localizar no mapa, abrir, levar a geometria ao editor e exportar a lista em CSV.
  * • Ficha da entidade: dados, medidas e o que há dentro; o administrador corrige os dados e exclui (com motivo e histórico).
  * Incluir: pelo editor ("Gravar no cadastro"). Servidor: server/routes/territorios.js e as rotas gerais de cadastro.js.
+ * Blocos vetoriais (F005): com o modo "Blocos vetoriais (MVT)" ligado, as camadas ligadas aqui são desenhadas pelos
+ * blocos (cadastroMapa.js), com o mesmo estilo e o mesmo rótulo clicável; o polígono segue sem tomar o clique.
  */
 window.TerritoriosCadastro = {
   DIV: {
@@ -40,6 +42,31 @@ window.TerritoriosCadastro = {
   habilitado() { const C = this._C(); return !!(C && C._resumo && C._resumo.divisoes != null); },
   habilitadoSec() { const C = this._C(); return !!(C && C._resumo && C._resumo.secoes != null); },
   _def(k) { return this.DIV[k] || this.CAMS[k]; },
+  /** estilo da camada no mapa (o mesmo no modo normal e nos blocos vetoriais) */
+  _estilo(k) {
+    const def = this._def(k);
+    return def.linha ? { color: def.cor, weight: 5, opacity: 0.85, lineCap: 'butt' } : { color: def.cor, weight: k === 'distritos' ? 3 : 2, dashArray: k === 'setores' ? '6 4' : null, fillColor: def.cor, fillOpacity: k === 'loteamentos' ? 0.10 : 0.04 };
+  },
+  estiloTiles(k) {
+    const e = this._estilo(k);
+    return { cor: e.color, larg: e.weight, preench: e.fillColor || null, opac: e.fillOpacity, traco: e.dashArray ? e.dashArray.split(' ').map(Number) : null, opacLinha: e.opacity };
+  },
+  /** texto escrito sobre a feição: nome da divisão; código e valor do m² da seção */
+  rotulo(k, p) {
+    const C = this._C(), def = this._def(k);
+    return k === 'secoes' ? (p.codigo || def.um) + (p.valor_m2 != null ? ' · R$ ' + C.num(Number(p.valor_m2), 2) : '') : (p.nome || def.um);
+  },
+  /** camadas ligadas, na ordem de desenho */
+  ligadas() { return Object.keys(this.DIV).concat(Object.keys(this.CAMS)).filter(k => this._c[k] && this._c[k].ligada); },
+  /** o mapa passou a desenhar pelos blocos vetoriais (tiles = true) ou voltou ao modo normal */
+  aoMudarModo(tiles, carregar) {
+    const m = this._m(); if (!m) return;
+    Object.keys(this._c).forEach(k => {
+      const c = this._c[k]; if (c.ctrl) c.ctrl.abort(); c.caixa = null;
+      if (tiles || !c.ligada) { m.removeLayer(c.cam); c.cam.clearLayers(); }
+      else { if (!m.hasLayer(c.cam)) c.cam.addTo(m); if (carregar !== false) this._carregar(k); }
+    });
+  },
   /** valor do campo para mostrar (situação do loteamento, lado da seção, valor em reais) */
   _val(k, c, v) {
     if (v == null || v === '') return v;
@@ -106,24 +133,25 @@ window.TerritoriosCadastro = {
       c = this._c[k] = { ligada: false, caixa: null, ctrl: null };
       c.cam = L.geoJSON(null, {
         pane: 'sgaDivisoes', interactive: false,
-        style: () => def.linha ? { color: def.cor, weight: 5, opacity: 0.85, lineCap: 'butt' } : ({ color: def.cor, weight: k === 'distritos' ? 3 : 2, dashArray: k === 'setores' ? '6 4' : null, fillColor: def.cor, fillOpacity: k === 'loteamentos' ? 0.10 : 0.04 }),
+        style: () => this._estilo(k),
         onEachFeature: (f, l) => {
           l.on('click', e => { if (C._captura || (m.pm && m.pm.globalDrawModeEnabled && m.pm.globalDrawModeEnabled())) return; L.DomEvent.stopPropagation(e); this.abrirEntidade(k, f.properties.id); });
-          const p = f.properties, rot = k === 'secoes' ? (p.codigo || def.um) + (p.valor_m2 != null ? ' · R$ ' + C.num(Number(p.valor_m2), 2) : '') : (p.nome || def.um);
-          l.bindTooltip(C.esc(rot), { permanent: true, direction: 'center', className: 'tr-rot tr-rot-' + k, interactive: true });
+          l.bindTooltip(C.esc(this.rotulo(k, f.properties)), { permanent: true, direction: 'center', className: 'tr-rot tr-rot-' + k, interactive: true });
         },
       });
       m.on('moveend', () => { if (c.ligada) { clearTimeout(c.t); c.t = setTimeout(() => this._carregar(k), 250); } });
     }
     c.ligada = forcar == null ? !c.ligada : !!forcar;
-    if (c.ligada) { if (!m.hasLayer(c.cam)) c.cam.addTo(m); c.caixa = null; this._carregar(k); }
+    if (c.ligada && !C._modoTiles) { if (!m.hasLayer(c.cam)) c.cam.addTo(m); c.caixa = null; this._carregar(k); }
     else { if (c.ctrl) c.ctrl.abort(); m.removeLayer(c.cam); c.cam.clearLayers(); c.caixa = null; }
     this._botao();
+    if (C._modoTiles) C._sincTiles();                       // modo de blocos vetoriais: a camada entra (ou sai) dos blocos
   },
   async _carregar(k) {
     const C = this._C(), m = this._m(), c = this._c[k], def = this._def(k); if (!c || !c.ligada) return;
+    if (C._modoTiles) { c.cam.clearLayers(); c.caixa = null; return; }        // desenhada pelos blocos vetoriais
     const zmin = (C._resumo.zoomMinimo && C._resumo.zoomMinimo[k]) || def.zmin;
-    if (m.getZoom() < zmin) { c.cam.clearLayers(); c.caixa = null; return C._status(def.rotulo + ': aproxime o mapa (zoom ' + zmin + ' ou mais).'); }
+    if (m.getZoom() < zmin) { c.cam.clearLayers(); c.caixa = null; return C._status(def.rotulo + ': aproxime o mapa (zoom ' + zmin + ' ou mais).' + C._dicaTiles(k)); }
     if (c.caixa && c.caixa.contains(m.getBounds())) return;
     const b = m.getBounds().pad(0.15);
     if (c.ctrl) c.ctrl.abort(); const ctrl = c.ctrl = new AbortController();
@@ -135,7 +163,11 @@ window.TerritoriosCadastro = {
       C._status(g.features.length ? def.rotulo + ': ' + g.features.length + ' na tela' + (g.truncado ? ' (limite atingido: aproxime)' : '') + '.' : 'Nenhum registro de ' + def.rotulo.toLowerCase() + ' nesta área.');
     } catch (e) { if (e.name !== 'AbortError') C._status(def.rotulo + ': ' + e.message, true); }
   },
-  recarregar(k) { (k ? [k] : Object.keys(this._c)).forEach(x => { const c = this._c[x]; if (c) { c.caixa = null; if (c.ligada) this._carregar(x); } }); },
+  recarregar(k) {
+    const C = this._C(), ks = k ? [k] : Object.keys(this._c);
+    if (C && C._modoTiles) { if (ks.some(x => this._c[x] && this._c[x].ligada)) C._recarregarTiles(); return; }
+    ks.forEach(x => { const c = this._c[x]; if (c) { c.caixa = null; if (c.ligada) this._carregar(x); } });
+  },
   /** depois de gravar pelo editor: relê o resumo (contagens) e liga a camada gravada */
   async aposGravar(k, n) {
     const C = this._C(); if (!this._def(k)) return;

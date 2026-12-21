@@ -8,7 +8,12 @@
  *     é uma sequência de comandos MoveTo (1), LineTo (2) e ClosePath (7) com deslocamentos em zigue-zague, em
  *     coordenadas do bloco (origem no canto superior esquerdo, y para baixo).
  *   • TilesVetoriais.camada(opções): a camada de grade. Cada bloco guarda as feições lidas, para o clique: o ponto é
- *     levado às coordenadas do bloco e testado nos polígonos (par-ímpar, que respeita os furos) e nas linhas.
+ *     levado às coordenadas do bloco e testado nos polígonos (par-ímpar, que respeita os furos) e nas linhas — só nas
+ *     camadas "clicáveis" (as demais, como as divisões e o zoneamento, não tomam o clique de quem está embaixo).
+ *   • Rótulos (opcional): o nome sobre cada polígono ou linha das camadas indicadas, num marcador clicável. O ponto sai
+ *     dos blocos já carregados: para um polígono, o meio do trecho interior mais largo numa linha horizontal da parte
+ *     visível (sempre dentro dele); para uma linha, o meio do trecho visível mais comprido. Um rótulo que continua
+ *     dentro da feição e na tela não sai do lugar; os que se sobreporiam a outro já posto ficam de fora até aproximar.
  */
 const MVT = {
   ler(bytes) {
@@ -147,8 +152,11 @@ const MVT = {
 const TilesVetoriais = {
   /**
    * opções: url(coords, camadas) → endereço do bloco; cabecalhos() → cabeçalhos do fetch (login);
-   *         camadas() → nomes ligados, na ordem de desenho; zmin {camada: zoom}; estilo(camada, props) → {cor, larg, preench, opac, traco};
-   *         aoErro(status, mensagem)
+   *         camadas() → nomes ligados, na ordem de desenho; zmin {camada: zoom};
+   *         estilo(camada, props) → {cor, larg, preench, opac, traco, opacLinha}; aoErro(status, mensagem);
+   *         clicaveis [camadas] → só elas respondem a feicaoEm (sem a opção, todas);
+   *         rotulos(camada) → {texto(props), classe, fonte, folga} ou null; aoClicarRotulo(camada, id, props, evento);
+   *         paneRotulos → painel do Leaflet dos rótulos
    */
   camada(o) {
     const Classe = L.GridLayer.extend({
@@ -174,7 +182,107 @@ const TilesVetoriais = {
     const g = new Classe({ pane: o.pane, maxNativeZoom: o.maxNativeZoom || 20, maxZoom: o.maxZoom || 22, updateWhenZooming: false, keepBuffer: 1 });
     g.on('tileunload', e => { if (e.tile && e.tile._ctrl) e.tile._ctrl.abort(); });
     g.feicaoEm = latlng => TilesVetoriais._feicaoEm(g, latlng, o);
+    if (o.rotulos) {
+      g._rot = L.layerGroup(); g._rotM = {};
+      // com blocos ainda chegando, espera todos (evento "load"): assim um redesenho não apaga e repõe os rótulos
+      const agendar = () => { clearTimeout(g._rotT); g._rotT = setTimeout(() => { if (g._map && !g.isLoading()) TilesVetoriais._rotular(g, o); }, 60); };
+      g._rotAgendar = agendar;
+      g.on('add', () => { g._rotMapa = g._map; g._rot.addTo(g._map); g._map.on('moveend', agendar); agendar(); });
+      g.on('remove', () => { clearTimeout(g._rotT); const m = g._rotMapa; if (m) { m.off('moveend', agendar); m.removeLayer(g._rot); } g._rot.clearLayers(); g._rotM = {}; g._rotMapa = null; });
+      g.on('load', agendar); g.on('tileload', agendar);
+    }
     return g;
+  },
+
+  /* ── rótulos ──────────────────────────────────────────────────────────── */
+  _esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
+  _largura(texto, fonte) {
+    const c = this._ctxMedida || (this._ctxMedida = document.createElement('canvas').getContext('2d'));
+    c.font = fonte || '600 11px sans-serif'; return c.measureText(texto).width;
+  },
+  /** ponto do rótulo de um polígono (anéis em pixels do mundo) dentro da vista V: {x, y, nota} ou null */
+  _pontoArea(aneis, V) {
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (const a of aneis) for (const p of a) { if (p[0] < bx0) bx0 = p[0]; if (p[0] > bx1) bx1 = p[0]; if (p[1] < by0) by0 = p[1]; if (p[1] > by1) by1 = p[1]; }
+    const x0 = Math.max(bx0, V.x0), x1 = Math.min(bx1, V.x1), y0 = Math.max(by0, V.y0), y1 = Math.min(by1, V.y1);
+    if (!(x0 < x1 && y0 < y1)) return null;
+    const cx = (V.x0 + V.x1) / 2, cy = (V.y0 + V.y1) / 2;
+    let melhor = null;
+    for (const f of [0.5, 0.3, 0.7]) {
+      const y = y0 + (y1 - y0) * f, xs = [];
+      for (const a of aneis) for (let i = 0, j = a.length - 1; i < a.length; j = i++) {
+        const yi = a[i][1], yj = a[j][1];
+        if ((yi > y) !== (yj > y)) xs.push(a[i][0] + (y - yi) * (a[j][0] - a[i][0]) / (yj - yi));
+      }
+      xs.sort((p, q) => p - q);
+      for (let i = 0; i + 1 < xs.length; i += 2) {           // par-ímpar: entre o 1º e o 2º cruzamento está dentro, e assim por diante
+        const l = Math.max(xs[i], x0), r = Math.min(xs[i + 1], x1); if (r <= l) continue;
+        const x = (l + r) / 2, nota = (r - l) - 0.001 * Math.hypot(x - cx, y - cy);     // o mais largo; no empate, o mais perto do centro da tela
+        if (!melhor || nota > melhor.nota) melhor = { x, y, nota };
+      }
+    }
+    return melhor;
+  },
+  /** ponto do rótulo de uma linha (partes em pixels do mundo): o meio do trecho visível mais comprido */
+  _pontoLinha(partes, V) {
+    const den = (p, m) => p[0] >= V.x0 + m && p[0] <= V.x1 - m && p[1] >= V.y0 + m && p[1] <= V.y1 - m;
+    let melhor = null;
+    for (const a of partes) {
+      let seg = [], tot = 0;
+      for (let i = 1; i < a.length; i++) if (den(a[i - 1], 4) && den(a[i], 4)) { const c = Math.hypot(a[i][0] - a[i - 1][0], a[i][1] - a[i - 1][1]); seg.push([a[i - 1], a[i], c]); tot += c; }
+      if (!tot || (melhor && tot <= melhor.nota)) continue;
+      let falta = tot / 2;
+      for (const s of seg) { if (falta <= s[2]) { const t = s[2] ? falta / s[2] : 0; melhor = { x: s[0][0] + t * (s[1][0] - s[0][0]), y: s[0][1] + t * (s[1][1] - s[0][1]), nota: tot }; break; } falta -= s[2]; }
+    }
+    return melhor;
+  },
+  _rotular(g, o) {
+    const m = g._map, z = g._tileZoom; if (!m || z == null || !g._rot) return;
+    const tam = g.getTileSize(), vb = m.getBounds(), nw = m.project(vb.getNorthWest(), z), se = m.project(vb.getSouthEast(), z);
+    const V = { x0: nw.x, y0: nw.y, x1: se.x, y1: se.y }, ant = g._rotM, cand = {};
+    const velho = {};                                        // posição atual de cada rótulo, em pixels do mundo neste zoom
+    for (const k in ant) { const p = m.project(ant[k].getLatLng(), z); velho[k] = { x: p.x, y: p.y, fica: false }; }
+    for (const key in g._tiles) {
+      const tl = g._tiles[key], t = tl.el; if (!tl.current || !t || !t._mvt || !t._nomes || tl.coords.z !== z) continue;
+      const ox = tl.coords.x * tam.x, oy = tl.coords.y * tam.y;
+      for (const nome of t._nomes) {
+        const cfg = o.rotulos(nome), c = t._mvt[nome]; if (!cfg || !c) continue;
+        const s = tam.x / c.extent;
+        for (const f of c.feicoes) {
+          if (f.id == null || (f.tipo !== 2 && f.tipo !== 3)) continue;
+          const chave = nome + ':' + f.id, pts = f.geom.map(a => a.map(p => [ox + p[0] * s, oy + p[1] * s]));
+          const v = velho[chave];
+          if (v && !v.fica && v.x >= V.x0 && v.x <= V.x1 && v.y >= V.y0 && v.y <= V.y1 &&
+              (f.tipo === 3 ? MVT.dentro(v.x, v.y, pts) : MVT.distLinha(v.x, v.y, pts) <= 2)) {
+            v.fica = true; cand[chave] = { chave, nome, id: f.id, props: f.props, cfg, x: v.x, y: v.y, nota: Infinity }; continue;
+          }
+          if (cand[chave] && cand[chave].nota === Infinity) continue;
+          const r = f.tipo === 3 ? this._pontoArea(pts, V) : this._pontoLinha(pts, V);
+          if (r && (!cand[chave] || r.nota > cand[chave].nota)) cand[chave] = { chave, nome, id: f.id, props: f.props, cfg, x: r.x, y: r.y, nota: r.nota };
+        }
+      }
+    }
+    const lista = Object.values(cand).sort((a, b) => a.nota === b.nota ? 0 : b.nota > a.nota ? 1 : -1), postos = [], caixas = [];
+    for (const it of lista) {
+      if (postos.length >= 400) break;
+      it.texto = String(it.cfg.texto(it.props) || ''); if (!it.texto) continue;
+      const w = this._largura(it.texto, it.cfg.fonte) + (it.cfg.folga == null ? 10 : it.cfg.folga), h = it.cfg.alt || 17;
+      const cx = [it.x - w / 2 - 2, it.y - h / 2 - 2, it.x + w / 2 + 2, it.y + h / 2 + 2];
+      if (caixas.some(q => cx[0] < q[2] && cx[2] > q[0] && cx[1] < q[3] && cx[3] > q[1])) continue;     // cobriria um rótulo já posto
+      caixas.push(cx); postos.push(it);
+    }
+    const novos = {};
+    for (const it of postos) {
+      const ll = m.unproject([it.x, it.y], z), a = ant[it.chave];
+      if (a && a._texto === it.texto) { if (!a.getLatLng().equals(ll)) a.setLatLng(ll); a._props = it.props; novos[it.chave] = a; delete ant[it.chave]; continue; }
+      const mk = L.marker(ll, { pane: o.paneRotulos, keyboard: false, bubblingMouseEvents: true,
+        icon: L.divIcon({ className: 'tv-rot', iconSize: null, html: '<span class="' + this._esc(it.cfg.classe || '') + '">' + this._esc(it.texto) + '</span>' }) });
+      mk._texto = it.texto; mk._camada = it.nome; mk._fid = it.id; mk._props = it.props;
+      mk.on('click', e => { if (o.aoClicarRotulo) o.aoClicarRotulo(mk._camada, mk._fid, mk._props, e); });
+      g._rot.addLayer(mk); novos[it.chave] = mk;
+    }
+    for (const k in ant) g._rot.removeLayer(ant[k]);
+    g._rotM = novos;
   },
 
   _desenhar(t, nomes, o, r) {
@@ -188,7 +296,7 @@ const TilesVetoriais = {
         ctx.beginPath();
         f.geom.forEach(a => a.forEach((p, i) => { if (i) ctx.lineTo(p[0] * k, p[1] * k); else ctx.moveTo(p[0] * k, p[1] * k); }));
         if (f.tipo === 3 && e.preench) { ctx.globalAlpha = e.opac == null ? 0.15 : e.opac; ctx.fillStyle = e.preench; ctx.fill('evenodd'); ctx.globalAlpha = 1; }
-        if (f.tipo === 2 || f.tipo === 3) { ctx.setLineDash(e.traco || []); ctx.lineWidth = e.larg || 1; ctx.strokeStyle = e.cor || '#333'; ctx.stroke(); }
+        if (f.tipo === 2 || f.tipo === 3) { ctx.setLineDash(e.traco || []); ctx.lineWidth = e.larg || 1; ctx.strokeStyle = e.cor || '#333'; ctx.globalAlpha = e.opacLinha == null ? 1 : e.opacLinha; ctx.stroke(); ctx.globalAlpha = 1; }
       });
     });
     ctx.setLineDash([]);
@@ -200,7 +308,7 @@ const TilesVetoriais = {
     const z = g._tileZoom; if (z == null) return null;
     const tam = g.getTileSize(), p = m.project(latlng, z), cx = Math.floor(p.x / tam.x), cy = Math.floor(p.y / tam.y);
     const b = g._tiles[cx + ':' + cy + ':' + z]; if (!b || !b.el || !b.el._mvt) return null;
-    const t = b.el, nomes = t._nomes.slice().reverse();
+    const t = b.el, nomes = t._nomes.filter(n => !o.clicaveis || o.clicaveis.includes(n)).reverse();   // divisões e zonas não tomam o clique
     for (const nome of nomes) {
       const c = t._mvt[nome]; if (!c) continue;
       const k = c.extent / tam.x, px = (p.x - cx * tam.x) * k, py = (p.y - cy * tam.y) * k;

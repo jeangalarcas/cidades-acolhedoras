@@ -69,7 +69,7 @@ const EdificacoesCadastro = {
   async _carregar() {
     const C = this._C(), m = this._m(); if (!this._ligada) return;
     if (C._modoTiles) { this._cam.clearLayers(); this._caixa = null; return; }   // desenhada pelos blocos vetoriais
-    if (m.getZoom() < this.ZMIN) { this._cam.clearLayers(); this._caixa = null; return C._status('Edificações: aproxime o mapa (zoom ' + this.ZMIN + ' ou mais).'); }
+    if (m.getZoom() < this.ZMIN) { this._cam.clearLayers(); this._caixa = null; return C._status('Edificações: aproxime o mapa (zoom ' + this.ZMIN + ' ou mais).' + C._dicaTiles('edificacoes')); }
     const b = m.getBounds().pad(0.15);
     if (this._caixa && this._caixa.contains(m.getBounds())) return;
     if (this._ctrl) this._ctrl.abort(); const ctrl = this._ctrl = new AbortController();
