@@ -73,18 +73,18 @@ function cfg(opts) {
   const base = ((opts && opts.base) || process.env.SUPABASE_URL || '').replace(/\/$/, '');
   const chave = (opts && opts.chave) || process.env.SUPABASE_SERVICE_KEY || '';
   if (!base || !chave) { const e = new Error('armazenamento de arquivos não configurado no servidor'); e.status = 503; throw e; }
-  return { base, chave, fetchFn: (opts && opts.fetch) || fetch };
+  return { base, chave, fetchFn: (opts && opts.fetch) || fetch, bucket: (opts && opts.bucket) || BUCKET };   // bucket: outro bucket privado (ex.: imagens-360)
 }
 const cab = (chave, extra) => Object.assign({ Authorization: 'Bearer ' + chave, apikey: chave }, extra);
 const codPath = c => String(c).split('/').map(encodeURIComponent).join('/');
 function erroArm(msg, status) { const e = new Error(msg); e.status = status || 502; return e; }
 
 async function enviar(caminho, buffer, tipo, opts) {
-  const { base, chave, fetchFn } = cfg(opts);
+  const { base, chave, fetchFn, bucket } = cfg(opts);
   let r;
   try {
-    r = await fetchFn(base + '/storage/v1/object/' + BUCKET + '/' + codPath(caminho), {
-      method: 'POST', headers: cab(chave, { 'Content-Type': tipo, 'x-upsert': 'false' }), body: buffer, signal: AbortSignal.timeout(60000),
+    r = await fetchFn(base + '/storage/v1/object/' + bucket + '/' + codPath(caminho), {
+      method: 'POST', headers: cab(chave, { 'Content-Type': tipo, 'x-upsert': 'false' }), body: buffer, signal: AbortSignal.timeout((opts && opts.timeoutMs) || 60000),
     });
   } catch (_) { throw erroArm('o armazenamento de arquivos não respondeu; nada foi gravado'); }
   if (!r.ok) {
@@ -98,11 +98,11 @@ async function enviar(caminho, buffer, tipo, opts) {
 
 /** Endereço assinado (validade curta) para abrir ou baixar o arquivo com o nome original. */
 async function assinar(caminho, nomeDownload, opts) {
-  const { base, chave, fetchFn } = cfg(opts);
+  const { base, chave, fetchFn, bucket } = cfg(opts);
   const validade = (opts && opts.validade) || VALIDADE_S;
   let lista;
   try {
-    const r = await fetchFn(base + '/storage/v1/object/sign/' + BUCKET, {
+    const r = await fetchFn(base + '/storage/v1/object/sign/' + bucket, {
       method: 'POST', headers: cab(chave, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ expiresIn: validade, paths: [caminho] }), signal: AbortSignal.timeout(15000),
     });
@@ -118,10 +118,10 @@ async function assinar(caminho, nomeDownload, opts) {
 
 /** Conteúdo do arquivo, lido com a chave de serviço (rota oficial de leitura de bucket privado: /object/authenticated/…). */
 async function baixar(caminho, opts) {
-  const { base, chave, fetchFn } = cfg(opts);
+  const { base, chave, fetchFn, bucket } = cfg(opts);
   let r;
   try {
-    r = await fetchFn(base + '/storage/v1/object/authenticated/' + BUCKET + '/' + codPath(caminho), { headers: cab(chave), signal: AbortSignal.timeout(15000) });
+    r = await fetchFn(base + '/storage/v1/object/authenticated/' + bucket + '/' + codPath(caminho), { headers: cab(chave), signal: AbortSignal.timeout(15000) });
   } catch (_) { throw erroArm('o armazenamento de arquivos não respondeu'); }
   if (r.status === 400 || r.status === 404) throw erroArm('o arquivo não foi encontrado no armazenamento', 404);
   if (!r.ok) { console.error('[anexos] leitura recusada pelo armazenamento: HTTP ' + r.status); throw erroArm('o armazenamento de arquivos recusou a leitura'); }
@@ -129,10 +129,10 @@ async function baixar(caminho, opts) {
 }
 
 async function remover(caminhos, opts) {
-  const { base, chave, fetchFn } = cfg(opts);
+  const { base, chave, fetchFn, bucket } = cfg(opts);
   let r;
   try {
-    r = await fetchFn(base + '/storage/v1/object/' + BUCKET, {
+    r = await fetchFn(base + '/storage/v1/object/' + bucket, {
       method: 'DELETE', headers: cab(chave, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ prefixes: caminhos }), signal: AbortSignal.timeout(20000),
     });

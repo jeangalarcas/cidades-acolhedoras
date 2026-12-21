@@ -36,6 +36,7 @@ app.use('/api/projetos', require('./routes/projetos'));     // projeto por munic
 app.use('/api/aparencia', require('./routes/aparencia'));   // aparência e layout do painel por usuário e por município (F007)
 app.use('/api/estilos', require('./routes/estilos'));       // estilos do mapa por usuário, com salvamento automático (F008)
 app.use('/api/publico', require('./routes/consultaPublica'));            // consulta pública do mapa por URL, com aceite dos termos (F009)
+app.use('/api/publico', require('./routes/imagens360').publico);        // imagens 360° das camadas públicas, na consulta pública (F079; Planalto nº 20)
 app.use('/api/cadastro', require('./routes/consultaPublica').admin);     // termos de uso e abertura da consulta pública (configuração)
 app.use('/api/autocadastro', require('./routes/autocadastro').abertos);   // municípios com o autocadastro aberto (F017)
 app.use('/api/cadastro', require('./routes/autocadastro'));  // autocadastro: formulário público (convite por e-mail) e configuração do admin
@@ -62,6 +63,7 @@ app.use('/api/processo',     require('./routes/processo'));      // processo dig
 app.use('/api/processo',     require('./routes/solicitacoes'));  // processo digital: solicitações que seguem os fluxos ativos
 app.use('/api/processo',     require('./routes/solicitacaoApp')); // aplicativo do cidadão: local no mapa, fotos e mensagens das solicitações
 app.use('/api/recadastramento', require('./routes/recadastramento')); // recadastramento: plano de trabalho por recadastrador (F142)
+app.use('/api/imagens360', require('./routes/imagens360'));           // imagens 360° terrestres e aéreas: camadas, envio, visualizador e melhor foto (F079)
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
