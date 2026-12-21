@@ -13,9 +13,12 @@
  * Os dados exigem login (API /api/cadastro). As camadas entram no painel
  * "Camadas e estilos" (estilo, rótulos, ordem, exportação) com o prefixo "cad:".
  *
- * Blocos vetoriais (F005): com o botão "Blocos vetoriais (MVT)", lotes, quadras, eixos e edificações passam a ser
- * desenhados a partir de blocos MVT/PBF gerados pelo PostGIS (tilesVetoriais.js), a partir de zooms menores e sem o
- * limite de feições por tela; o clique no lote segue abrindo a ficha. O modo normal (GeoJSON) continua o padrão.
+ * Blocos vetoriais (F005): com o botão "Blocos vetoriais (MVT)", as camadas ligadas do cadastro (lotes, quadras, eixos,
+ * edificações, zoneamento, bairros, distritos, setores, loteamentos e seções) passam a ser desenhadas a partir de blocos
+ * MVT/PBF gerados pelo PostGIS (tilesVetoriais.js), a partir de zooms menores e sem o limite de feições por tela. O clique
+ * no lote segue abrindo a ficha; zonas, divisões e seções não tomam o clique e abrem pelo rótulo, como no modo normal.
+ * O modo normal (GeoJSON) continua o padrão: o modo não muda sozinho com o zoom; abaixo do zoom mínimo do modo normal,
+ * a mensagem "aproxime o mapa" lembra que os blocos mostram a camada já naquele zoom.
  */
 const CadastroMapa = {
   _API: (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com',
@@ -94,6 +97,10 @@ const CadastroMapa = {
     Object.keys(this._c).forEach(k => { const c = this._c[k]; if (c.ctrl) c.ctrl.abort(); if (m.hasLayer(c.camada)) m.removeLayer(c.camada); this._botao(k, false); });
     this._c = {};
     if (this._tv) { if (m.hasLayer(this._tv)) m.removeLayer(this._tv); this._tv = null; }
+    if (this._modoTiles) {                                  // zonas e divisões voltam ao modo normal (carregam no próximo movimento)
+      if (window.TerritoriosCadastro && TerritoriosCadastro.aoMudarModo) TerritoriosCadastro.aoMudarModo(false, false);
+      if (window.ViabilidadeCadastro && ViabilidadeCadastro.aoMudarModo) ViabilidadeCadastro.aoMudarModo(false, false);
+    }
     this._modoTiles = false; this._tvNomes = ''; this._botaoTiles();
     if (this._sel) { m.removeLayer(this._sel); this._sel = null; }
     this.fecharFicha(); this._status('');
@@ -160,7 +167,8 @@ const CadastroMapa = {
       }
       this._carregar(k);
     });
-    this._msgZoom = falta.length ? 'Aproxime o mapa: ' + falta.join('; ') + ' (zoom atual ' + z + ').' : '';
+    const dica = falta.length ? Object.keys(this._c).filter(k => this._c[k].ligada && z < this._defs[k].zmin).map(k => this._dicaTiles(k)).find(Boolean) || '' : '';
+    this._msgZoom = falta.length ? 'Aproxime o mapa: ' + falta.join('; ') + ' (zoom atual ' + z + ').' + dica : '';
     if (this._msgZoom || /^Aproxime/.test((document.getElementById('cad-status') || {}).textContent || '')) this._status(this._msgZoom);
   },
 
@@ -647,6 +655,12 @@ const CadastroMapa = {
 
   /* ── blocos vetoriais (MVT/PBF) ─────────────────────────────────────── */
   _botaoTiles() { const b = document.getElementById('cad-tiles'); if (b) b.className = this._modoTiles ? 'layer-btn on-blue' : 'layer-btn'; },
+  /** no modo normal, abaixo do zoom mínimo da camada: lembra que os blocos vetoriais a mostram já neste zoom */
+  _dicaTiles(k) {
+    const r = this._resumo || {}, zt = r.zoomMinimoTiles && r.zoomMinimoTiles[k];
+    if (!r.tiles || this._modoTiles || zt == null || !this._map || this._map.getZoom() < zt) return '';
+    return ' Com “🧩 Blocos vetoriais (MVT)” ela aparece já neste zoom.';
+  },
   /** liga ou desliga o desenho por blocos vetoriais; as camadas ligadas continuam ligadas, só muda a forma de desenhar */
   alternarTiles(forcar) {
     const m = this._map; if (!m || !this._resumo || !this._resumo.disponivel) return;
@@ -656,26 +670,37 @@ const CadastroMapa = {
     if (ligar === this._modoTiles) return;
     const E = window.EdificacoesCadastro;
     this._modoTiles = ligar; this._botaoTiles(); this._tvErro = 0; this._avisoTiles = '';
+    const T = window.TerritoriosCadastro, V = window.ViabilidadeCadastro;
     if (ligar) {
       Object.keys(this._c).forEach(k => { const c = this._c[k]; if (c.ctrl) c.ctrl.abort(); if (m.hasLayer(c.camada)) m.removeLayer(c.camada); c.camada.clearLayers(); c.caixa = null; });
       if (E && E._cam) { if (E._ctrl) E._ctrl.abort(); E._cam.clearLayers(); E._caixa = null; }
+      if (T && T.aoMudarModo) T.aoMudarModo(true); if (V && V.aoMudarModo) V.aoMudarModo(true);
       if (!this._nomesTiles().length) { this.toggle('lotes', true); return; }      // sem camada ligada: começa pelos lotes
     } else {
       if (this._tv && m.hasLayer(this._tv)) m.removeLayer(this._tv);
       this._tvNomes = '';
       Object.keys(this._c).forEach(k => { const c = this._c[k]; if (c.ligada && !m.hasLayer(c.camada)) c.camada.addTo(m); });
       if (E && E._ligada && E.recarregar) E.recarregar();
+      if (T && T.aoMudarModo) T.aoMudarModo(false); if (V && V.aoMudarModo) V.aoMudarModo(false);
     }
     this._atualizar();
   },
+  /** camadas ligadas, na ordem de desenho do modo normal: divisões e seções (painel 340), zonas (350), quadras, lotes,
+      edificações e, por cima de tudo, os eixos */
   _nomesTiles() {
-    const E = window.EdificacoesCadastro, n = ['quadras', 'lotes', 'logradouros'].filter(k => this._c[k] && this._c[k].ligada);
-    if (E && E._ligada) n.splice(n.indexOf('logradouros') < 0 ? n.length : n.indexOf('logradouros'), 0, 'edificacoes');   // edificações por cima dos lotes, eixos por cima de tudo
+    const E = window.EdificacoesCadastro, T = window.TerritoriosCadastro, V = window.ViabilidadeCadastro, liga = k => this._c[k] && this._c[k].ligada;
+    const n = T && T.ligadas ? T.ligadas() : [];
+    if (V && V._ligada && !V._semCores) n.push('zonas');                 // espera a lista de siglas, que dá as cores
+    ['quadras', 'lotes'].forEach(k => { if (liga(k)) n.push(k); });
+    if (E && E._ligada) n.push('edificacoes');
+    if (liga('logradouros')) n.push('logradouros');
     return n;
   },
   _estiloTiles(nome, props) {
     let e;
     if (nome === 'edificacoes' && window.EdificacoesCadastro) { const x = EdificacoesCadastro._sit(props.situacao); e = { cor: '#1f2a26', larg: 1.5, preench: x.cor, opac: 0.55, traco: x.traco ? x.traco.split(' ').map(Number) : null }; }
+    else if (nome === 'zonas' && window.ViabilidadeCadastro) return ViabilidadeCadastro.estiloTiles(props);
+    else if (window.TerritoriosCadastro && TerritoriosCadastro._def(nome)) return TerritoriosCadastro.estiloTiles(nome);
     else {
       const d = (this._defs[nome] || {}).estilo || {};
       e = { cor: d.color, larg: d.weight, preench: d.fillColor || null, opac: d.fillOpacity, traco: d.dashArray ? d.dashArray.split(' ').map(Number) : null };
@@ -692,8 +717,13 @@ const CadastroMapa = {
     const nomes = this._nomesTiles(), zmin = (this._resumo && this._resumo.zoomMinimoTiles) || {};
     if (!this._tv) {
       if (!m.getPane('cadTiles')) { const p = m.createPane('cadTiles'); p.style.zIndex = 390; p.style.pointerEvents = 'none'; }   // abaixo das camadas vetoriais (seleção, desenho)
+      if (!m.getPane('cadTilesRot')) m.createPane('cadTilesRot').style.zIndex = 640;       // rótulos: onde ficam os do modo normal (abaixo dos popups)
+      this._cssTiles();
       this._tv = TilesVetoriais.camada({
-        pane: 'cadTiles', zmin,
+        pane: 'cadTiles', zmin, paneRotulos: 'cadTilesRot',
+        clicaveis: ['quadras', 'lotes', 'edificacoes', 'logradouros'],      // zonas, divisões e seções abrem pelo rótulo
+        rotulos: n => this._rotTiles(n),
+        aoClicarRotulo: (n, id, p, e) => this._cliqueRotuloTiles(n, id, p, e),
         camadas: () => this._nomesTiles(),
         url: (c, n) => this._API + '/api/cadastro/' + this._ibge + '/tiles/' + c.z + '/' + c.x + '/' + c.y + '.pbf?camadas=' + n.join(',') + '&v=' + this._vTiles,
         cabecalhos: () => this._cab(),
@@ -704,9 +734,28 @@ const CadastroMapa = {
     if (!nomes.length) { if (m.hasLayer(this._tv)) m.removeLayer(this._tv); this._tvNomes = ''; this._status(''); return; }
     if (!m.hasLayer(this._tv)) { this._tv.addTo(m); this._tvNomes = nomes.join(','); }
     else if (this._tvNomes !== nomes.join(',')) { this._tvNomes = nomes.join(','); this._tv.redraw(); }
-    const z = m.getZoom(), rot = { quadras: 'quadras', lotes: 'lotes', logradouros: 'eixos', edificacoes: 'edificações' };
+    const z = m.getZoom(), rot = { quadras: 'quadras', lotes: 'lotes', logradouros: 'eixos', edificacoes: 'edificações', zonas: 'zonas', bairros: 'bairros', distritos: 'distritos', setores: 'setores', loteamentos: 'loteamentos', secoes: 'seções' };
     const falta = nomes.filter(k => z < (zmin[k] == null ? 99 : zmin[k])).map(k => rot[k] + ' a partir do zoom ' + zmin[k]);
     this._status('Blocos vetoriais (MVT)' + (falta.length ? ': aproxime o mapa — ' + falta.join('; ') + ' (zoom atual ' + z + ').' : '.'));
+  },
+  _cssTiles() {
+    if (document.getElementById('tv-css')) return;
+    const s = document.createElement('style'); s.id = 'tv-css';
+    s.textContent = '.tv-rot{background:none;border:none}.tv-rot>span{position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;display:inline-block;cursor:pointer}';
+    document.head.appendChild(s);
+  },
+  /** rótulo de cada camada nos blocos: o mesmo texto e a mesma aparência do modo normal */
+  _rotTiles(n) {
+    const T = window.TerritoriosCadastro, V = window.ViabilidadeCadastro;
+    if (n === 'zonas' && V) { V._css(); return { texto: p => V.rotulo(p), classe: 'vb-rot', fonte: '700 11px "Segoe UI",Arial,sans-serif', folga: 12, alt: 17 }; }
+    if (T && T._def(n)) { T._css(); return { texto: p => T.rotulo(n, p), classe: 'tr-rot tr-rot-' + n, fonte: '600 11px system-ui,sans-serif', folga: 10, alt: 17 }; }
+    return null;
+  },
+  _cliqueRotuloTiles(n, id, p, e) {
+    const m = this._map;
+    if (this._captura || (window.MedirMapa && MedirMapa._modo) || (m && m.pm && m.pm.globalDrawModeEnabled && m.pm.globalDrawModeEnabled())) return;   // o clique segue para o mapa
+    L.DomEvent.stopPropagation(e);
+    if (n === 'zonas') ViabilidadeCadastro.abrirZona(p.sigla, id); else TerritoriosCadastro.abrirEntidade(n, id);
   },
   _recarregarTiles() { this._vTiles++; if (this._tv && this._map && this._map.hasLayer(this._tv)) this._tv.redraw(); },
   _erroTiles(st, msg) {

@@ -11,6 +11,8 @@
  * Os polígonos das zonas entram pelo editor ("Editar / desenhar" → Gravar no cadastro → camada Zoneamento), desenhados
  * ou copiados de um arquivo importado. Parâmetro não cadastrado aparece como "não cadastrado" e não é avaliado.
  * A descrição de cada código vem da API pública da CNAE do IBGE (servicodados.ibge.gov.br), consultada pelo navegador.
+ * Blocos vetoriais (F005): com o modo "Blocos vetoriais (MVT)" ligado, as zonas são desenhadas pelos blocos
+ * (cadastroMapa.js), com as mesmas cores, a mesma legenda e a sigla clicável; o polígono segue sem tomar o clique.
  */
 const ViabilidadeCadastro = {
   ZMIN: 12,
@@ -62,6 +64,17 @@ const ViabilidadeCadastro = {
     return this._lista;
   },
   _cor(sigla) { const i = (this._siglas || []).indexOf(String(sigla || '').trim().toUpperCase()); return i >= 0 && i < this.CORES.length ? this.CORES[i] : this.OUTRA; },
+  /** estilo e rótulo de uma zona (os mesmos no modo normal e nos blocos vetoriais) */
+  _estilo(p) { const c = this._cor(p.sigla); return { color: c, weight: 2, fillColor: c, fillOpacity: 0.26 }; },
+  estiloTiles(p) { const e = this._estilo(p); return { cor: e.color, larg: e.weight, preench: e.fillColor, opac: e.fillOpacity, traco: null }; },
+  rotulo(p) { return String(p.sigla || '?').toUpperCase(); },
+  /** o mapa passou a desenhar pelos blocos vetoriais (tiles = true) ou voltou ao modo normal; a legenda fica nos dois */
+  aoMudarModo(tiles, carregar) {
+    const m = this._m(); if (!m || !this._cam) return;
+    if (this._ctrl) this._ctrl.abort(); this._caixa = null;
+    if (tiles || !this._ligada) { m.removeLayer(this._cam); this._cam.clearLayers(); }
+    else { if (!m.hasLayer(this._cam)) this._cam.addTo(m); if (carregar !== false) this._carregar(); }
+  },
   async toggle(forcar) {
     const C = this._C(), m = this._m(), b = document.getElementById('cad-zonas'); if (!m) return;
     if (!this.habilitado()) return this._naoHabilitado();
@@ -72,17 +85,19 @@ const ViabilidadeCadastro = {
       // O polígono não recebe clique (não atrapalha a ficha do lote, o editor nem as medições): quem abre a zona é a sigla escrita sobre ela.
       this._cam = L.geoJSON(null, {
         pane: 'sgaZonas', interactive: false,
-        style: f => { const c = this._cor(f.properties.sigla); return { color: c, weight: 2, fillColor: c, fillOpacity: 0.26 }; },
+        style: f => this._estilo(f.properties),
         onEachFeature: (f, l) => {
           l.on('click', e => { if (C._captura || (m.pm && m.pm.globalDrawModeEnabled && m.pm.globalDrawModeEnabled())) return; L.DomEvent.stopPropagation(e); this.abrirZona(f.properties.sigla, f.properties.id); });
-          l.bindTooltip(C.esc(String(f.properties.sigla || '?').toUpperCase()), { permanent: true, direction: 'center', className: 'vb-rot', interactive: true });
+          l.bindTooltip(C.esc(this.rotulo(f.properties)), { permanent: true, direction: 'center', className: 'vb-rot', interactive: true });
         },
       });
       m.on('moveend', () => { if (this._ligada) { clearTimeout(this._t); this._t = setTimeout(() => this._carregar(), 250); } });
     }
     this._ligada = ligar; if (b) b.className = ligar ? 'layer-btn on-blue' : 'layer-btn';
-    if (ligar) { if (!m.hasLayer(this._cam)) this._cam.addTo(m); this._caixa = null; try { await this._zonas(true); } catch (_) {} this._legenda(); this._carregar(); }
+    // no modo de blocos vetoriais, os blocos só são pedidos depois da lista de siglas, que dá as cores
+    if (ligar) { if (!C._modoTiles && !m.hasLayer(this._cam)) this._cam.addTo(m); this._caixa = null; this._semCores = true; try { await this._zonas(true); } catch (_) {} this._semCores = false; this._legenda(); this._carregar(); }
     else { if (this._ctrl) this._ctrl.abort(); m.removeLayer(this._cam); this._cam.clearLayers(); this._caixa = null; if (this._leg) { m.removeControl(this._leg); this._leg = null; } }
+    if (C._modoTiles) C._sincTiles();
   },
   _legenda() {
     const m = this._m(), C = this._C(); if (this._leg) { m.removeControl(this._leg); this._leg = null; }
@@ -96,7 +111,8 @@ const ViabilidadeCadastro = {
   },
   async _carregar() {
     const C = this._C(), m = this._m(); if (!this._ligada) return;
-    if (m.getZoom() < this.ZMIN) { this._cam.clearLayers(); this._caixa = null; return C._status('Zoneamento: aproxime o mapa (zoom ' + this.ZMIN + ' ou mais).'); }
+    if (C._modoTiles) { m.removeLayer(this._cam); this._cam.clearLayers(); this._caixa = null; return; }   // desenhada pelos blocos vetoriais
+    if (m.getZoom() < this.ZMIN) { this._cam.clearLayers(); this._caixa = null; return C._status('Zoneamento: aproxime o mapa (zoom ' + this.ZMIN + ' ou mais).' + C._dicaTiles('zonas')); }
     const b = m.getBounds().pad(0.15);
     if (this._caixa && this._caixa.contains(m.getBounds())) return;
     if (this._ctrl) this._ctrl.abort(); const ctrl = this._ctrl = new AbortController();
@@ -109,7 +125,12 @@ const ViabilidadeCadastro = {
         : 'Nenhuma zona nesta área. As zonas entram por “Editar / desenhar” → Gravar no cadastro → camada Zoneamento.');
     } catch (e) { if (e.name !== 'AbortError') C._status('Zoneamento: ' + e.message, true); }
   },
-  async recarregar() { this._caixa = null; if (this._ligada) { try { await this._zonas(true); } catch (_) {} this._legenda(); this._cam.clearLayers(); await this._carregar(); } else this._lista = null; },
+  async recarregar() {
+    this._caixa = null; if (!this._ligada) { this._lista = null; return; }
+    try { await this._zonas(true); } catch (_) {} this._legenda();
+    const C = this._C(); if (C && C._modoTiles) return C._recarregarTiles();      // cores e polígonos novos: os blocos são pedidos de novo
+    this._cam.clearLayers(); await this._carregar();
+  },
   /** depois de gravar pelo editor: liga a camada (as cores e a legenda dependem da lista de siglas, relida) */
   aposGravar() { if (!this.habilitado()) return; if (!this._ligada) this.toggle(true); else this.recarregar(); },
 
