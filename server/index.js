@@ -67,6 +67,7 @@ app.use('/api/recadastramento', require('./routes/recadastramento')); // recadas
 app.use('/api/imagens360', require('./routes/imagens360'));           // imagens 360° terrestres e aéreas: camadas, envio, visualizador e melhor foto (F079)
 app.use('/api/maquetes', require('./routes/maquetes3d'));           // maquete digital: elementos GLB georreferenciados, posicionamento e acesso por perfil (F060)
 app.use('/api/bim', require('./routes/bimIfc'));                    // projetos BIM (IFC) e regras de verificação (IDS) (F061)
+app.use('/api/nuvens', require('./routes/nuvemPontos'));             // nuvens de pontos 3D (COPC) do município (F059)
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
