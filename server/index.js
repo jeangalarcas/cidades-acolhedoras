@@ -51,6 +51,7 @@ app.use('/api/cadastro', require('./routes/importacao'));  // importar arquivo p
 app.use('/api/cadastro', require('./routes/mesclagem'));   // mesclar atributos de planilha (CSV/XLSX) por chave, com conferência, histórico e desfazer
 app.use('/api/cadastro', require('./routes/secoes'));      // propor seções (faces de quadra) a partir das quadras e dos eixos de logradouro
 app.use('/api/cadastro', require('./routes/tiles'));      // blocos vetoriais (MVT/PBF) das camadas do cadastro (F005)
+app.use('/api/cadastro', require('./routes/unidades3d')); // unidades por pavimento e cena 3D das edificações (F058)
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
