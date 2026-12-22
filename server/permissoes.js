@@ -23,6 +23,7 @@ const RECURSOS = Object.assign({
 }, Object.fromEntries(Object.keys(CAMADAS_EDICAO).map(c => ['edicao:' + c, 'Editar ' + CAMADAS_EDICAO[c] + ' (incluir, corrigir, excluir, restaurar, importar e mesclar)'])), {
   imagens360: 'Ver imagens 360° das camadas de acesso restrito ao perfil',                                    // F079 (Planalto nº 20)
   imagens360_gravar: 'Configurar camadas de imagens 360° e enviar, corrigir e excluir imagens',
+  maquetes_gravar: 'Importar e posicionar os elementos das maquetes digitais e definir quem vê cada maquete',   // F060 (Planalto nº 236 e 237)
 });
 const TODOS = Object.keys(RECURSOS);
 const SEM_PERFIL = ['pesquisa', 'arquivos', 'auditoria'];   // o que todo usuário logado já podia antes dos perfis

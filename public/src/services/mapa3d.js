@@ -46,7 +46,7 @@ window.Mapa3D = {
     if (document.getElementById('m3d-css')) return;
     const s = document.createElement('style'); s.id = 'm3d-css';
     s.textContent = ['#mapa3d{flex:1;position:relative;min-height:320px;background:#dfe6e2}', '#mapa3d .maplibregl-map{position:absolute;inset:0}',
-      '#m3d-painel{position:absolute;left:10px;top:10px;z-index:5;background:rgba(255,255,255,.96);color:#1b2a22;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:8px 10px;font-size:12.5px;max-width:300px;line-height:1.4}',
+      '#m3d-painel{position:absolute;left:10px;top:10px;z-index:5;max-height:calc(100% - 20px);overflow:auto;box-sizing:border-box;background:rgba(255,255,255,.96);color:#1b2a22;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:8px 10px;font-size:12.5px;max-width:300px;line-height:1.4}',
       '#m3d-painel b.t{font-size:13.5px}', '#m3d-painel .lin{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:5px 0}',
       '#m3d-painel button{font:inherit;font-size:12px;padding:3px 8px;border-radius:5px;border:1px solid #b9c6bf;background:#fff;color:#1b2a22;cursor:pointer}', '#m3d-painel button.pri{background:#1d6b4a;border-color:#1d6b4a;color:#fff}',
       '#m3d-painel input[type=number]{width:70px;padding:2px 4px;border:1px solid #bbb;border-radius:4px;font:inherit}', '#m3d-painel input[type=range]{width:150px}',
@@ -79,6 +79,7 @@ window.Mapa3D = {
     const bt = document.getElementById('wg-3d'); if (bt) { bt.classList.add('on'); bt.textContent = '🗺 2D'; }
     const c = op.lat != null ? { lng: op.lon, lat: op.lat } : m.getCenter(), z = Math.max(m.getZoom(), op.lat != null ? 19 : 16) - 1;   // zoom do MapLibre = zoom do Leaflet − 1
     this._destaque = op.edificacao || null; this._corte = null; this._dados = new Map();
+    this._opMaq = op.maquete ? { maquete: op.maquete, elemento: op.elemento || null } : null;   // maquete digital (F060) já ligada
     const ml = window.maplibregl;
     this._mapa = new ml.Map({ container: d, center: [c.lng, c.lat], zoom: z, pitch: 60, bearing: -20, maxPitch: 85, attributionControl: { compact: false },
       style: { version: 8, sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© colaboradores do OpenStreetMap' } },
@@ -101,6 +102,7 @@ window.Mapa3D = {
       mp.on('click', e => this._clique(e));
       mp.on('moveend', () => { clearTimeout(this._t); this._t = setTimeout(() => this.carregar(), 300); });
       this.carregar();
+      if (window.Maquetes3D) Maquetes3D.ligar(mp, document.getElementById('m3d-maq'), this._opMaq);
     });
     if (window.Auth && Auth.registrar) Auth.registrar('tela', 'mapa 3d');
   },
@@ -115,7 +117,7 @@ window.Mapa3D = {
   },
   _painel(d) {
     const cfg = this._cfg, E = x => this.esc(x), p = document.createElement('div'); p.id = 'm3d-painel';
-    p.innerHTML = '<b class="t">🧊 Cadastro em 3D</b>' +
+    p.innerHTML = '<div class="lin" style="margin-top:0"><b class="t">🧊 Cadastro em 3D</b><button id="m3d-rec" aria-expanded="true" title="Recolher o painel e ver o mapa inteiro" style="margin-left:auto">▴</button></div><div id="m3d-corpo">' +
       '<div class="lin"><button class="pri" id="m3d-2d" title="Volta ao mapa 2D no mesmo lugar">🗺 Voltar ao 2D</button><button id="m3d-cima" title="Olhar de cima">⬇ De cima</button><button id="m3d-incl" title="Inclinar a vista">◢ Inclinar</button></div>' +
       '<div class="lin"><label for="m3d-corte">Mostrar até o pavimento</label> <input type="range" id="m3d-corte" min="1" max="1" value="1" disabled> <b id="m3d-corte-v">todos</b></div>' +
       '<div>' + Object.keys(cfg.grupos).map(g => '<div><i class="m3d-cor" style="background:' + cfg.grupos[g].cor + '"></i>' + E(cfg.grupos[g].nome) + '</div>').join('') +
@@ -123,8 +125,10 @@ window.Mapa3D = {
       '<div class="lin" id="m3d-alt">Altura do pavimento: ' + (cfg.pode_configurar ? '<input type="number" id="m3d-h" min="' + cfg.altura_min + '" max="' + cfg.altura_max + '" step="0.05" value="' + cfg.altura_pavimento_m + '"> m <span id="m3d-hest" style="color:#556"></span>'
         : '<b>' + this.num(cfg.altura_pavimento_m) + ' m</b>') + '</div>' +
       (cfg.padrao ? '<div style="color:#556">Altura de partida, só para desenhar: o administrador escolhe a do município.</div>' : '') +
-      '<div id="m3d-status">Carregando…</div>';
+      '<div id="m3d-maq"></div></div><div id="m3d-status">Carregando…</div>';
     d.appendChild(p);
+    const rec = p.querySelector('#m3d-rec');                   // recolher: fica o título e a linha de estado (útil no celular)
+    rec.onclick = () => { const c = p.querySelector('#m3d-corpo'), ab = c.hidden; c.hidden = !ab; rec.textContent = ab ? '▴' : '▾'; rec.setAttribute('aria-expanded', String(ab)); rec.title = ab ? 'Recolher o painel e ver o mapa inteiro' : 'Abrir o painel'; };
     ['mousedown', 'wheel', 'touchstart', 'dblclick', 'click'].forEach(ev => p.addEventListener(ev, e => e.stopPropagation()));
     p.querySelector('#m3d-2d').onclick = () => this.fechar();
     p.querySelector('#m3d-cima').onclick = () => this._mapa.easeTo({ pitch: 0, bearing: 0, duration: 500 });
@@ -171,6 +175,7 @@ window.Mapa3D = {
     } catch (e) { if (seq === this._seq) this._status(e.message); }
   },
   _clique(e) {
+    if (window.Maquetes3D && Maquetes3D.cliqueNoMapa(e)) return;   // posicionando um elemento da maquete
     const mp = this._mapa, E = x => this.esc(x);
     const fs = mp.queryRenderedFeatures(e.point, { layers: ['unid-3d'] });
     if (this._popup) { this._popup.remove(); this._popup = null; }
@@ -194,6 +199,7 @@ window.Mapa3D = {
   _temPropria(u) { for (const [, v] of this._dados) if (v.propria && v.edificacao_id === u.edificacao_id && v.pavimento === u.pavimento) return true; return false; },
   _nomePav(p) { return p === 1 ? 'Térreo' : p < 0 ? (-p) + 'º subsolo' : p + 'º pavimento'; },
   _fecharMapa() {
+    if (window.Maquetes3D) Maquetes3D.desligar();
     clearTimeout(this._t);
     if (this._popup) { this._popup.remove(); this._popup = null; }
     if (this._mapa) { try { this._mapa.remove(); } catch (_) {} this._mapa = null; }
