@@ -80,6 +80,7 @@ window.Mapa3D = {
     const c = op.lat != null ? { lng: op.lon, lat: op.lat } : m.getCenter(), z = Math.max(m.getZoom(), op.lat != null ? 19 : 16) - 1;   // zoom do MapLibre = zoom do Leaflet − 1
     this._destaque = op.edificacao || null; this._corte = null; this._dados = new Map();
     this._opMaq = op.maquete ? { maquete: op.maquete, elemento: op.elemento || null } : null;   // maquete digital (F060) já ligada
+    this._opNuv = op.nuvem ? { nuvem: op.nuvem } : null;                                          // nuvem de pontos (F059) já ligada
     const ml = window.maplibregl;
     this._mapa = new ml.Map({ container: d, center: [c.lng, c.lat], zoom: z, pitch: 60, bearing: -20, maxPitch: 85, attributionControl: { compact: false },
       style: { version: 8, sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© colaboradores do OpenStreetMap' } },
@@ -103,6 +104,7 @@ window.Mapa3D = {
       mp.on('moveend', () => { clearTimeout(this._t); this._t = setTimeout(() => this.carregar(), 300); });
       this.carregar();
       if (window.Maquetes3D) Maquetes3D.ligar(mp, document.getElementById('m3d-maq'), this._opMaq);
+      if (window.NuvemPontos) NuvemPontos.ligar(mp, document.getElementById('m3d-nuv'), this._opNuv);
     });
     if (window.Auth && Auth.registrar) Auth.registrar('tela', 'mapa 3d');
   },
@@ -125,7 +127,7 @@ window.Mapa3D = {
       '<div class="lin" id="m3d-alt">Altura do pavimento: ' + (cfg.pode_configurar ? '<input type="number" id="m3d-h" min="' + cfg.altura_min + '" max="' + cfg.altura_max + '" step="0.05" value="' + cfg.altura_pavimento_m + '"> m <span id="m3d-hest" style="color:#556"></span>'
         : '<b>' + this.num(cfg.altura_pavimento_m) + ' m</b>') + '</div>' +
       (cfg.padrao ? '<div style="color:#556">Altura de partida, só para desenhar: o administrador escolhe a do município.</div>' : '') +
-      '<div id="m3d-maq"></div></div><div id="m3d-status">Carregando…</div>';
+      '<div id="m3d-maq"></div><div id="m3d-nuv"></div></div><div id="m3d-status">Carregando…</div>';
     d.appendChild(p);
     const rec = p.querySelector('#m3d-rec');                   // recolher: fica o título e a linha de estado (útil no celular)
     rec.onclick = () => { const c = p.querySelector('#m3d-corpo'), ab = c.hidden; c.hidden = !ab; rec.textContent = ab ? '▴' : '▾'; rec.setAttribute('aria-expanded', String(ab)); rec.title = ab ? 'Recolher o painel e ver o mapa inteiro' : 'Abrir o painel'; };
@@ -176,6 +178,7 @@ window.Mapa3D = {
   },
   _clique(e) {
     if (window.Maquetes3D && Maquetes3D.cliqueNoMapa(e)) return;   // posicionando um elemento da maquete
+    if (window.NuvemPontos && NuvemPontos.cliqueNoMapa(e)) return;  // ferramenta da nuvem de pontos (medir, perfil, área de interesse)
     const mp = this._mapa, E = x => this.esc(x);
     const fs = mp.queryRenderedFeatures(e.point, { layers: ['unid-3d'] });
     if (this._popup) { this._popup.remove(); this._popup = null; }
@@ -200,6 +203,7 @@ window.Mapa3D = {
   _nomePav(p) { return p === 1 ? 'Térreo' : p < 0 ? (-p) + 'º subsolo' : p + 'º pavimento'; },
   _fecharMapa() {
     if (window.Maquetes3D) Maquetes3D.desligar();
+    if (window.NuvemPontos) NuvemPontos.desligar();
     clearTimeout(this._t);
     if (this._popup) { this._popup.remove(); this._popup = null; }
     if (this._mapa) { try { this._mapa.remove(); } catch (_) {} this._mapa = null; }
