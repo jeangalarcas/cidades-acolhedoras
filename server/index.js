@@ -65,6 +65,7 @@ app.use('/api/processo',     require('./routes/solicitacoes'));  // processo dig
 app.use('/api/processo',     require('./routes/solicitacaoApp')); // aplicativo do cidadão: local no mapa, fotos e mensagens das solicitações
 app.use('/api/recadastramento', require('./routes/recadastramento')); // recadastramento: plano de trabalho por recadastrador (F142)
 app.use('/api/imagens360', require('./routes/imagens360'));           // imagens 360° terrestres e aéreas: camadas, envio, visualizador e melhor foto (F079)
+app.use('/api/maquetes', require('./routes/maquetes3d'));           // maquete digital: elementos GLB georreferenciados, posicionamento e acesso por perfil (F060)
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
