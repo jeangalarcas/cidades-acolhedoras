@@ -116,7 +116,7 @@ const EdificacoesCadastro = {
       '<div class="cdt-acoes"><button class="cdt-b" id="ed-zoom">🔍 Ver no mapa</button><button class="cdt-b" id="ed-hist">🕘 Histórico</button>' +
         (f.situacao === 'irregular' ? '<button class="cdt-b cdt-pri" id="ed-carta">📄 Carta de notificação</button>' : '') +
         (adm ? '<button class="cdt-b" id="ed-corrigir">✎ Corrigir dados</button><button class="cdt-b" id="ed-excluir">🗑 Excluir</button>' : '') + '</div>' +
-      '<div class="ed-msg" id="ed-msg">' + E(aviso || '') + '</div><div id="ed-adm"></div><div id="ed-bic"></div><div id="ed-anexos"></div></div>';
+      '<div class="ed-msg" id="ed-msg">' + E(aviso || '') + '</div><div id="ed-adm"></div><div id="ed-unid"></div><div id="ed-bic"></div><div id="ed-anexos"></div></div>';
     const g = i => folha.querySelector('#' + i), msg = (t, erro) => { const m = g('ed-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); };
     if (g('ed-lote')) g('ed-lote').onclick = () => { d.remove(); C.abrirLote(f.lote.id); };
     g('ed-zoom').onclick = () => { d.remove(); this._irPara(f); };
@@ -124,6 +124,7 @@ const EdificacoesCadastro = {
     if (g('ed-carta')) g('ed-carta').onclick = () => this.abrirCarta(f);
     if (g('ed-corrigir')) g('ed-corrigir').onclick = () => this._formCorrigir(g('ed-adm'), f, msg);
     if (g('ed-excluir')) g('ed-excluir').onclick = () => this._formExcluir(g('ed-adm'), f, msg, d);
+    if (window.Mapa3D) Mapa3D.naEdificacao(g('ed-unid'), f);
     if (window.BicCadastro && BicCadastro.naEdificacao) BicCadastro.naEdificacao(g('ed-bic'), f.id);
     if (window.AnexosCadastro) AnexosCadastro.naFeicao(g('ed-anexos'), 'edificacoes', f.id);
     folha.querySelectorAll('[data-secao]').forEach(b => { b.onclick = () => { d.remove(); if (window.TerritoriosCadastro) TerritoriosCadastro.abrirEntidade('secoes', +b.dataset.secao, true); }; });
