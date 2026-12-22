@@ -13,8 +13,8 @@ test('toda camada editável do cadastro tem a sua permissão de edição', () =>
 test('recursos e o que vale sem perfil', () => {
   assert.deepStrictEqual(P.SEM_PERFIL, ['pesquisa', 'arquivos', 'auditoria']);
   assert.deepStrictEqual(P.TODOS.slice(0, 6), ['pesquisa', 'arquivos', 'arquivos_gravar', 'auditoria', 'equipes', 'configuracao']);
-  assert.strictEqual(P.TODOS.length, 6 + Object.keys(P.CAMADAS_EDICAO).length + 4);
-  assert.deepStrictEqual(P.TODOS.slice(-4), ['imagens360', 'imagens360_gravar', 'maquetes_gravar', 'bim_gravar']);
+  assert.strictEqual(P.TODOS.length, 6 + Object.keys(P.CAMADAS_EDICAO).length + 6);
+  assert.deepStrictEqual(P.TODOS.slice(-6), ['imagens360', 'imagens360_gravar', 'maquetes_gravar', 'bim_gravar', 'locacionais', 'locacionais_decidir']);
 });
 
 test('administrador pode tudo sem ler o banco; sem usuário, nada', async () => {
