@@ -290,7 +290,7 @@ const CadastroMapa = {
           (window.Imagens360 ? '<button class="cdt-b" id="cdt-360" title="Abre a imagem 360° mais próxima do centro do lote (das camadas que você pode ver), olhando para ele">🌐 360°</button>' : '') +
           '<button class="cdt-b" id="cdt-hist" title="Alterações registradas deste lote">🕘 Histórico</button>' +
           (window.ViabilidadeCadastro && ViabilidadeCadastro.habilitado() ? '<button class="cdt-b" id="cdt-viab" title="Consulta de viabilidade deste lote pelo zoneamento: edificação, parcelamento e atividades (CNAE), com a consulta prévia para imprimir">✅ Viabilidade</button>' : '') +
-        '</div><div id="cdt-adm"></div><div id="cdt-div"></div><div id="cdt-edif"></div><div id="cdt-bic"></div><div id="cdt-anexos"></div>';
+        '</div><div id="cdt-adm"></div><div id="cdt-cib"></div><div id="cdt-div"></div><div id="cdt-edif"></div><div id="cdt-bic"></div><div id="cdt-anexos"></div>';
       p.querySelector('.cdt-x').onclick = () => this.fecharFicha();
       p.querySelector('#cdt-zoom').onclick = () => m.fitBounds(this._sel.getBounds(), { maxZoom: 20, padding: [60, 60] });
       p.querySelector('#cdt-mem').onclick = () => this.abrirMemorial(f.id);
@@ -298,6 +298,7 @@ const CadastroMapa = {
       if (p.querySelector('#cdt-360')) p.querySelector('#cdt-360').onclick = () => Imagens360.melhorNoPonto(f.centro.lat, f.centro.lon, 'do centro do lote');
       p.querySelector('#cdt-hist').onclick = () => this.abrirHistorico({ camada: 'lotes', id: f.id, titulo: 'Lote ' + (f.cod_lote || f.id) });
       if (p.querySelector('#cdt-viab')) p.querySelector('#cdt-viab').onclick = () => ViabilidadeCadastro.abrirConsulta(f.id);
+      if (window.SinterCib) SinterCib.naFichaDoLote(p.querySelector('#cdt-cib'), f.id);
       if (window.TerritoriosCadastro) TerritoriosCadastro.naFichaDoLote(p.querySelector('#cdt-div'), f.id);
       if (window.EdificacoesCadastro) EdificacoesCadastro.naFichaDoLote(p.querySelector('#cdt-edif'), f.id);
       if (window.BicCadastro) BicCadastro.naFicha(p.querySelector('#cdt-bic'), f.id);

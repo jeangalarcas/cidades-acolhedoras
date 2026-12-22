@@ -44,3 +44,4 @@
 2026-12-22_projetos_bim.sql
 2026-12-22_nuvens_pontos.sql
 2026-12-22_consultas_locacionais.sql
+2026-12-22_sinter_cib.sql
