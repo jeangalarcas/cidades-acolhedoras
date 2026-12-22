@@ -24,6 +24,7 @@ const RECURSOS = Object.assign({
   imagens360: 'Ver imagens 360° das camadas de acesso restrito ao perfil',                                    // F079 (Planalto nº 20)
   imagens360_gravar: 'Configurar camadas de imagens 360° e enviar, corrigir e excluir imagens',
   maquetes_gravar: 'Importar e posicionar os elementos das maquetes digitais e definir quem vê cada maquete',   // F060 (Planalto nº 236 e 237)
+  bim_gravar: 'Enviar, corrigir e excluir os projetos BIM (IFC) e as regras de verificação (IDS) do município',   // F061 (Planalto nº 233 a 235)
 });
 const TODOS = Object.keys(RECURSOS);
 const SEM_PERFIL = ['pesquisa', 'arquivos', 'auditoria'];   // o que todo usuário logado já podia antes dos perfis

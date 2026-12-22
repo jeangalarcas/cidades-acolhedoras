@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <!-- three.js 0.188.0 (MIT) para a maquete digital no 3D (F060): carregado só quando uma maquete é ligada; mapa de importação como na documentação do three.js -->
-<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.188.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.188.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.188.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.188.0/examples/jsm/","web-ifc":"https://unpkg.com/web-ifc@0.0.81/web-ifc-api.js"}}</script>
 <script>(function(){
   // Link de recuperação de senha que caiu na página inicial: levar ao login
   if(/[#&](type=recovery|error_code=)/.test(location.hash)){window.location.replace("login.html"+location.hash);return;}
@@ -156,6 +156,8 @@
   <script src="/src/services/imagens360.js"></script>
   <script src="/src/services/mapa3d.js"></script>
   <script src="/src/services/maquetes3d.js"></script>
+  <script src="/src/services/verificadorIfc.js"></script>
+  <script src="/src/services/bimIfc.js"></script>
   <script src="/src/services/processoSolicitacoes.js"></script>
   <script src="/src/services/numeracaoPredial.js"></script>
   <script src="/src/services/edificacoesCadastro.js"></script>
