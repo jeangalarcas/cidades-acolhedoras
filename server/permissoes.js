@@ -25,6 +25,8 @@ const RECURSOS = Object.assign({
   imagens360_gravar: 'Configurar camadas de imagens 360° e enviar, corrigir e excluir imagens',
   maquetes_gravar: 'Importar e posicionar os elementos das maquetes digitais e definir quem vê cada maquete',   // F060 (Planalto nº 236 e 237)
   bim_gravar: 'Enviar, corrigir e excluir os projetos BIM (IFC) e as regras de verificação (IDS) do município',   // F061 (Planalto nº 233 a 235)
+  locacionais: 'Ver as consultas locacionais da REDESIM (lista, mapa e análise)',                               // F139 (Planalto nº 180 a 191)
+  locacionais_decidir: 'Deferir ou indeferir as consultas locacionais em análise, registrar consulta e vincular o lote',
 });
 const TODOS = Object.keys(RECURSOS);
 const SEM_PERFIL = ['pesquisa', 'arquivos', 'auditoria'];   // o que todo usuário logado já podia antes dos perfis

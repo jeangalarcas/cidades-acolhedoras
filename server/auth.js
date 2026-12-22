@@ -26,6 +26,7 @@ function config() {
 function tokenDe(req) {
   const h = req.headers.authorization || '';
   const m = /^Bearer\s+(.+)$/i.exec(h);
+  if (m && m[1].trim().startsWith('sgaloc_')) return null;   // chave de integração da REDESIM (routes/locacional.js): não é sessão e nunca vai ao Supabase Auth
   return m ? m[1].trim() : null;
 }
 
