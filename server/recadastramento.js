@@ -49,7 +49,7 @@ function conferirPlano(c) {
 function conferirPosicao(c) {
   const o = { lon: null, lat: null, precisao_m: null };
   if (c && (c.lon != null || c.lat != null)) {
-    const lon = Number(c.lon), lat = Number(c.lat);
+    const lon = c.lon == null ? NaN : Number(c.lon), lat = c.lat == null ? NaN : Number(c.lat);          // só uma das duas não vale
     if (!Number.isFinite(lon) || !Number.isFinite(lat) || lon < -180 || lon > 180 || lat < -90 || lat > 90) throw erro('posição do aparelho inválida');
     o.lon = lon; o.lat = lat;
     if (c.precisao_m != null) { const p = Number(c.precisao_m); if (!Number.isFinite(p) || p < 0) throw erro('precisão da posição inválida'); o.precisao_m = Math.min(p, 1e6); }

@@ -1,6 +1,6 @@
 /* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162), plano de trabalho do
-   recadastrador (F142; Planalto nº 45 e 46), BIC preenchido pelo aplicativo (F143; Planalto nº 47) e trajeto do aparelho
-   durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44).
+   recadastrador (F142; Planalto nº 45 e 46), BIC preenchido pelo aplicativo (F143; Planalto nº 47), trajeto do aparelho
+   durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44) e fotos do imóvel ligadas ao cadastro (F146; Planalto nº 55).
    Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
    Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
    fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
@@ -311,11 +311,11 @@
   /* ── recadastramento: os planos de trabalho do usuário (F142: Planalto nº 45 e 46) ───────────────────────────────
      O plano é criado no SIGWEB pelo administrador e ligado ao e-mail de login do recadastrador; aqui ele vê os lotes no mapa,
      com a etapa de cada um e a própria posição, e marca a etapa (a posição do aparelho vai junto, se o aparelho permitir). */
-  const R = { cfg: null, plano: null, geo: null, mapa: null, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null };
+  const R = { cfg: null, plano: null, geo: null, mapa: null, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null };
   async function apiRec(metodo, caminho, corpo) {
     const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
-    const h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined) h['Content-Type'] = 'application/json';
-    let r; try { r = await fetch(API + '/api/recadastramento/' + V.ibge + caminho, { method: metodo, headers: h, body: corpo !== undefined ? JSON.stringify(corpo) : undefined }); }
+    const fd = corpo instanceof FormData, h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined && !fd) h['Content-Type'] = 'application/json';          // no envio de arquivo o navegador põe o tipo
+    let r; try { r = await fetch(API + '/api/recadastramento/' + V.ibge + caminho, { method: metodo, headers: h, body: fd ? corpo : corpo !== undefined ? JSON.stringify(corpo) : undefined }); }
     catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }
     let j = {}; try { j = await r.json(); } catch (_) {}
     if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : r.status === 503 ? 'o recadastramento ainda não foi habilitado neste ambiente' : j.erro || 'erro ' + r.status), { status: r.status });
@@ -347,7 +347,7 @@
         '<div class="aviso">' + (p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
         '<div id="v-rmapa" style="height:300px;border-radius:10px;margin-top:10px;background:#e7efeb"></div>' +
         '<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><button class="btn btn-s" id="v-rpos" style="padding:7px;width:auto">📍 Minha posição</button><span class="aviso" id="v-rposmsg"></span></div></div>' +
-      '<div class="card" id="v-rlote" style="display:none"></div><div class="card" id="v-rbic" style="display:none"></div>' +
+      '<div class="card" id="v-rlote" style="display:none"></div><div class="card" id="v-rbic" style="display:none"></div><div class="card" id="v-rfot" style="display:none"></div>' +
       '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select><div id="v-rlista"></div></div>';
     document.getElementById('v-rvolta').onclick = () => abrirAba('rec');
     document.getElementById('v-rfil').onchange = recLista;
@@ -396,9 +396,11 @@
       (pode ? '<label>Observação</label><input id="v-robs" maxlength="500" value="' + E(x.observacao || '') + '">' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">' + R.cfg.etapas.map(e => '<button class="btn ' + (e.id === x.etapa ? 'btn-p' : 'btn-s') + '" data-vretapa="' + e.id + '" style="padding:9px;border-left:6px solid ' + e.cor + '">' + E(e.nome) + '</button>').join('') + '</div>' +
         '<div class="aviso" id="v-rest" style="min-height:16px;margin-top:6px"></div>' : '') +
-      '<button class="btn btn-s" id="v-rbicab" style="margin-top:8px">📋 BIC do lote</button>';
+      '<button class="btn btn-s" id="v-rbicab" style="margin-top:8px">📋 BIC do lote</button><button class="btn btn-s" id="v-rfotab" style="margin-top:8px">📷 Fotos do imóvel</button>';
     box.querySelectorAll('[data-vretapa]').forEach(b => { b.onclick = () => recMarcar(lid, b.dataset.vretapa); });
     document.getElementById('v-rbicab').onclick = () => recBic(lid);
+    document.getElementById('v-rfotab').onclick = () => recFotos(lid);
+    if (R.fotLid !== lid) { const ff = document.getElementById('v-rfot'); R.fotLid = null; if (ff) { ff.style.display = 'none'; ff.innerHTML = ''; } }     // as fotos abertas eram de outro lote
     if (R.bicLid !== lid) { const bb = document.getElementById('v-rbic'); R.bicLid = null; trjParar(); if (bb) { bb.style.display = 'none'; bb.innerHTML = ''; } }     // o BIC aberto era de outro lote
     const l = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid);
     if (l && R.mapa) { R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor })); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
@@ -497,6 +499,76 @@
       else { est.textContent = 'Não foi salvo: ' + e.message; est.style.color = '#b23b00'; }
       if (e.status === 401) setTimeout(srvInicio, 1500);
     } finally { bt.disabled = false; }
+  }
+
+  /* ── fotos do imóvel tiradas no aplicativo e ligadas ao cadastro (F146: Planalto nº 55) ─────────────────────────────
+     A foto é reduzida no aparelho (lado maior de até 1.600 px, JPEG) e enviada para o lote ou para uma edificação dele;
+     vira anexo do cadastro e aparece na ficha, no painel. Com "Minha posição" ligada, a posição do aparelho vai junto. */
+  const FOTO_LADO = 1600, FOTO_QUALIDADE = 0.85;
+  const kb = n => (n >= 1048576 ? (n / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)).toLocaleString('pt-BR') + ' kB');
+  /** lê a imagem escolhida e devolve um JPEG com o lado maior de até FOTO_LADO px */
+  async function fotoReduzida(arq) {
+    const url = URL.createObjectURL(arq), ruim = 'o arquivo escolhido não é uma imagem que o aparelho consiga abrir';
+    try {
+      const img = await new Promise((ok, nao) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => nao(new Error(ruim)); i.src = url; });          // o navegador já a mostra na orientação da marca EXIF
+      const w = img.naturalWidth, h = img.naturalHeight;
+      const f = Math.min(1, FOTO_LADO / Math.max(w, h)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * f)); c.height = Math.max(1, Math.round(h * f)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', FOTO_QUALIDADE)); if (!b) throw new Error('o aparelho não conseguiu preparar a foto');
+      return b;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function recFotos(lid, aviso, erro) {
+    const box = document.getElementById('v-rfot'); if (!box) return;
+    R.fotLid = lid; box.style.display = ''; if (!box.firstChild) box.innerHTML = '<div class="aviso">Carregando as fotos…</div>';
+    let d;
+    try { d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/fotos'); }
+    catch (e) { if (R.fotLid === lid && document.getElementById('v-rfot') === box) box.innerHTML = '<div id="v-rfot-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return; }
+    if (R.fotLid !== lid || document.getElementById('v-rfot') !== box) return;       // trocou de lote ou de tela enquanto carregava
+    const ed = id => d.edificacoes.find(x => x.id === id), alvo = f => (f.entidade === 'edificacao' ? (ed(f.feicao_id) ? rotEdif(ed(f.feicao_id)) : 'Edificação ' + f.feicao_id) : 'Lote');
+    box.innerHTML = '<h2 style="font-size:15px">📷 Fotos do lote ' + lid + '</h2>' +
+      (d.pode_enviar ? '<div class="aviso">A foto vai para o cadastro do lote ou da edificação escolhida e aparece na ficha, no painel. Com “Minha posição” ligada, a posição do aparelho vai junto.</div>' +
+        (d.edificacoes.length ? '<label>Foto de</label><select id="v-rfalvo"><option value="">Lote</option>' + d.edificacoes.map(e => '<option value="' + e.id + '">' + E(rotEdif(e)) + '</option>').join('') + '</select>' : '') +
+        '<label>Descrição</label><input id="v-rfdesc" maxlength="300" placeholder="opcional (ex.: fachada)">' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px"><label class="btn btn-p" style="text-align:center;padding:9px;margin:0">📷 Tirar foto<input type="file" id="v-rfcam" accept="image/*" capture="environment" style="display:none"></label>' +
+        '<label class="btn btn-s" style="text-align:center;padding:9px;margin:0">🖼 Da galeria<input type="file" id="v-rfgal" accept="image/*" style="display:none"></label></div>'
+        : '<div class="aviso" id="v-rfot-so">' + (R.plano.situacao === 'aberto' ? 'O lote foi retirado do cadastro: não recebe mais fotos.' : 'Plano concluído: só consulta.') + '</div>') +
+      '<div class="aviso" id="v-rfest" role="status" style="min-height:16px;margin-top:6px;color:' + (erro ? '#b23b00' : '#1f6f43') + '">' + E(aviso || '') + '</div>' +
+      '<div id="v-rflista">' + (d.fotos.length ? d.fotos.map(f => '<div data-vrfoto="' + f.id + '" style="border-top:1px solid #dde5e1;padding:8px 0"><b>' + E(alvo(f)) + '</b>' + (f.descricao ? ' · ' + E(f.descricao) : '') +
+          '<div class="aviso">' + new Date(f.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' + E(f.por_email) + ' · ' + kb(f.tamanho) + (f.lat != null ? ' · com posição' : '') + '</div>' +
+          '<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-s" data-vrfver="' + f.id + '" style="padding:6px;width:auto">Ver</button>' +
+          (f.pode_excluir ? '<button class="btn btn-s" data-vrfx="' + f.id + '" style="padding:6px;width:auto">Excluir</button>' : '') + '</div><div data-vrfimg></div></div>').join('')
+        : '<div class="aviso" id="v-rfvazio">Nenhuma foto deste lote pelo aplicativo.</div>') + '</div>';
+    const est = document.getElementById('v-rfest'), diz = (t, ruim) => { est.textContent = t; est.style.color = ruim ? '#b23b00' : ''; };
+    const mandar = async ev => {
+      const arq = ev.target.files[0]; ev.target.value = ''; if (!arq) return;
+      diz('Preparando a foto…');
+      try {
+        const b = await fotoReduzida(arq), fd = new FormData(), sel = document.getElementById('v-rfalvo'), desc = document.getElementById('v-rfdesc').value;
+        fd.append('arquivo', b, 'foto.jpg'); if (sel && sel.value) { fd.append('entidade', 'edificacao'); fd.append('feicao_id', sel.value); }
+        if (desc.trim()) fd.append('descricao', desc);
+        if (R.vigia != null && R.pos) { fd.append('lon', R.pos.lon); fd.append('lat', R.pos.lat); if (R.pos.precisao_m != null) fd.append('precisao_m', R.pos.precisao_m); }
+        diz('Enviando a foto (' + kb(b.size) + ')…');
+        const r = await apiRec('POST', '/plano/' + R.plano.id + '/lote/' + lid + '/fotos', fd);
+        if (R.fotLid === lid) recFotos(lid, 'Foto enviada às ' + new Date().toLocaleTimeString('pt-BR') + (r.com_posicao ? ' (com a posição do aparelho).' : '.'));
+      } catch (e) { diz('A foto não foi enviada: ' + e.message, true); if (e.status === 401) setTimeout(srvInicio, 1500); }
+    };
+    ['v-rfcam', 'v-rfgal'].forEach(i => { const x = document.getElementById(i); if (x) x.onchange = mandar; });
+    box.querySelectorAll('[data-vrfver]').forEach(bt => { bt.onclick = async () => {
+      const q = bt.closest('[data-vrfoto]').querySelector('[data-vrfimg]'); if (q.firstChild) { q.innerHTML = ''; return; }
+      try { const r = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/foto/' + bt.dataset.vrfver + '/link'); q.innerHTML = '<img alt="' + E(r.nome) + '" style="max-width:100%;border-radius:8px;margin-top:6px">'; q.firstChild.src = r.url; }
+      catch (e) { q.innerHTML = '<div style="color:#b23b00">' + E(e.message) + '</div>'; }
+    }; });
+    box.querySelectorAll('[data-vrfx]').forEach(bt => { bt.onclick = () => {
+      const q = bt.closest('[data-vrfoto]').querySelector('[data-vrfimg]');
+      q.innerHTML = '<label>Motivo da exclusão</label><input data-vrfmot maxlength="300"><div style="display:flex;gap:6px;margin-top:6px"><button class="btn btn-p" data-vrfxok style="padding:7px;width:auto">Excluir a foto</button><button class="btn btn-s" data-vrfxno style="padding:7px;width:auto">Cancelar</button></div><div data-vrfxerro style="color:#b23b00"></div>';
+      q.querySelector('[data-vrfxno]').onclick = () => { q.innerHTML = ''; };
+      q.querySelector('[data-vrfxok]').onclick = async () => {
+        try { await apiRec('DELETE', '/plano/' + R.plano.id + '/lote/' + lid + '/foto/' + bt.dataset.vrfx, { motivo: q.querySelector('[data-vrfmot]').value }); if (R.fotLid === lid) recFotos(lid, 'Foto excluída.'); }
+        catch (e) { q.querySelector('[data-vrfxerro]').textContent = e.message; }
+      };
+    }; });
+    box.scrollIntoView({ block: 'nearest' });
   }
 
   /* ── trajeto do aparelho durante o preenchimento do BIC (F144: Planalto nº 75; Nova Prata NP44) ───────────────────
