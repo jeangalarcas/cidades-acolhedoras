@@ -30,6 +30,14 @@
  *   DELETE /api/recadastramento/:ibge/plano/:id/trajetos         admin · { motivo, lote } — apaga os pontos do plano (ou de um lote dele)
  * O trajeto é dado de localização de uma pessoa: fora o administrador, cada um só lê o próprio.
  *
+ * Etapa 4 — fotos tiradas pelo aplicativo e ligadas ao cadastro (F146: Planalto nº 55) · regras em server/recadastramentoFotos.js ·
+ * tabela da migração 2026-12-23_recadastramento_fotos.sql (sem ela, só estas rotas respondem 503):
+ *   GET    /api/recadastramento/:ibge/plano/:id/lote/:lid/fotos          admin ou o recadastrador · fotos do lote e das edificações dele
+ *   POST   /api/recadastramento/:ibge/plano/:id/lote/:lid/fotos          idem, plano aberto · multipart: arquivo, entidade, feicao_id, descricao, lon, lat, precisao_m
+ *   GET    /api/recadastramento/:ibge/plano/:id/lote/:lid/foto/:fid/link idem · endereço assinado de 10 minutos para abrir a foto
+ *   DELETE /api/recadastramento/:ibge/plano/:id/lote/:lid/foto/:fid      admin, ou quem enviou (pelo mesmo plano, aberto) · { motivo }
+ * A foto é um anexo do cadastro (cad_anexos, bucket privado): aparece também na ficha do lote ou da edificação, no painel.
+ *
  * Regras: um lote fica em um só plano aberto por vez (o banco garante); plano concluído ou excluído não aceita mudança de etapa
  * nem de lotes; o recadastrador é conferido pelo e-mail de login a cada requisição (trocar o recadastrador vale na hora).
  * Lote retirado do cadastro continua no plano e vem marcado. Tudo o que muda entra em rec_eventos, com quem e quando.
@@ -41,6 +49,9 @@ const { exigirLogin, exigirAdmin } = require('../auth');
 const R = require('../recadastramento');
 const B = require('../recadastramentoBic');
 const T = require('../recadastramentoTrajeto');
+const F = require('../recadastramentoFotos');
+const A = require('../armazenamento');
+const multer = require('multer');
 const PERM = require('../permissoes');
 const { vePessoais, anotar } = require('./bic');     // a mesma regra de dados pessoais do BIC: administrador e técnico responsável
 
@@ -404,6 +415,93 @@ router.delete('/:ibge/plano/:id/trajetos', exigirAdmin, rota(async (req, res, ib
     return d.rowCount;
   });
   res.json({ ok: true, apagados: n });
+}));
+
+/* ── etapa 4: fotos tiradas pelo aplicativo e ligadas ao cadastro (F146) ─────────────────────────────────────────── */
+const uploadFoto = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 8, fieldSize: 2000 } });
+/** o lote do plano (e se foi retirado do cadastro); 404 se não está no plano */
+async function loteDoPlano(id, lid, q = db.query.bind(db)) {
+  const { rows } = await q(`SELECT (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 AND pl.lote_id = $2`, [id, lid]);
+  if (!rows[0]) throw erroHttp(404, 'o lote não está neste plano');
+  return rows[0];
+}
+/** antes de ler o corpo (até 10 MB): o plano é de quem pede, está aberto e o lote está nele e no cadastro */
+const antesDaFoto = rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
+  const p = await planoDe(req, ibge, id); aberto(p);
+  if ((await loteDoPlano(id, lid)).retirado) throw erroHttp(409, 'o lote foi retirado do cadastro: não recebe mais fotos');
+  await new Promise((ok, nao) => uploadFoto.single('arquivo')(req, res, err => (!err ? ok()
+    : nao(err.code === 'LIMIT_FILE_SIZE' ? erroHttp(413, 'a foto passa do limite de 10 MB') : erroHttp(400, 'envio inválido: mande a foto no campo "arquivo"')))));
+  req.proxima();
+});
+const SQL_FOTO = `SELECT f.id, f.plano_id, f.entidade, f.feicao_id, f.lon, f.lat, f.precisao_m, f.por_email, f.em, a.id AS anexo_id, a.nome, a.tipo, a.tamanho, a.descricao, a.caminho
+                    FROM rec_fotos f JOIN cad_anexos a ON a.id = f.anexo_id WHERE f.lote_id = $1 AND a.excluido_em IS NULL`;          // o lote já foi conferido no plano do município
+
+router.get('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
+  const p = await planoDe(req, ibge, id), pl = await loteDoPlano(id, lid);
+  const edif = pl.retirado ? [] : (await db.query(`SELECT e.id, e.inscricao, e.unidade, e.numero_predial ${SQL_EDIF_DO_LOTE} ORDER BY e.id LIMIT ${MAX_EDIF}`, [ibge, lid])).rows;
+  const f = await db.query(`${SQL_FOTO} ORDER BY f.em DESC, f.id DESC LIMIT ${F.MAX_LISTA}`, [lid]);
+  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, lote_id: lid, pode_enviar: p.situacao === 'aberto' && !pl.retirado, max_por_alvo: F.MAX_POR_ALVO, tipos: F.TIPOS, tamanho_max: A.TAMANHO_MAX,
+    edificacoes: edif.map(e => ({ id: Number(e.id), inscricao: e.inscricao, unidade: e.unidade, numero_predial: e.numero_predial })),
+    fotos: f.rows.map(x => ({ id: Number(x.id), plano_id: Number(x.plano_id), entidade: x.entidade, feicao_id: Number(x.feicao_id), nome: x.nome, tipo: x.tipo, tamanho: x.tamanho, descricao: x.descricao,
+      lon: x.lon, lat: x.lat, precisao_m: x.precisao_m, por_email: x.por_email, em: x.em, pode_excluir: F.podeExcluir(x, req.usuario, p) })) });
+}));
+
+router.post('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, (req, res, next) => { req.proxima = next; antesDaFoto(req, res); }, rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid), c = req.body || {}, arq = req.file, email = quem(req);
+  if (!arq || !arq.buffer || !arq.buffer.length) throw erroHttp(400, 'nenhuma foto recebida');
+  const tipo = F.conferirTipo(A.tipoDoConteudo(arq.buffer, 'foto')), alvo = B.alvoDe(c, lid), pos = R.conferirPosicao(F.posicaoDoEnvio(c)), descricao = F.descricaoDe(c.descricao);
+  if (alvo.entidade === 'edificacao' && !(await db.query(`SELECT 1 ${SQL_EDIF_DO_LOTE} AND e.id = $3`, [ibge, lid, alvo.feicao_id])).rows[0]) throw erroHttp(404, 'a edificação não é deste lote');
+  const camada = alvo.entidade === 'edificacao' ? 'edificacoes' : 'lotes';
+  const n = await db.query(`SELECT count(*)::int AS n FROM cad_anexos WHERE cod_ibge = $1 AND camada = $2 AND feicao_id = $3 AND excluido_em IS NULL`, [ibge, camada, alvo.feicao_id]);
+  if (n.rows[0].n >= F.MAX_POR_ALVO) throw erroHttp(409, 'limite de ' + F.MAX_POR_ALVO + ' arquivos atingido ' + (alvo.entidade === 'edificacao' ? 'nesta edificação' : 'neste lote'));
+  await db.query(`SELECT 1 FROM rec_fotos LIMIT 0`);          // sem a tabela das fotos, nada vai para o armazenamento
+  const caminho = A.caminhoNovo(ibge, camada, alvo.feicao_id, tipo);
+  await A.enviar(caminho, arq.buffer, tipo);
+  let r;
+  try {
+    r = await transacao(async q => {
+      const a = await q(`INSERT INTO cad_anexos (cod_ibge, camada, feicao_id, nome, tipo, tamanho, caminho, descricao, enviado_por_id, enviado_por_email)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, nome, enviado_em`,
+        [ibge, camada, alvo.feicao_id, F.nomeDaFoto(alvo, new Date(), tipo), tipo, arq.buffer.length, caminho, descricao, req.usuario.id, email]);
+      const f = await q(`INSERT INTO rec_fotos (cod_ibge, plano_id, lote_id, entidade, feicao_id, anexo_id, lon, lat, precisao_m, por_email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [ibge, id, lid, alvo.entidade, alvo.feicao_id, a.rows[0].id, pos.lon, pos.lat, pos.precisao_m, email]);          // a hora é a da transação, a mesma do anexo
+      await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, lon, lat, precisao_m, por_email) VALUES ($1, $2, 'plano', $3, $4, $5, $6, $7)`,
+        [id, lid, 'foto pelo aplicativo: ' + (alvo.entidade === 'edificacao' ? 'edificação ' + alvo.feicao_id : 'lote'), pos.lon, pos.lat, pos.precisao_m, email]);
+      return { id: Number(f.rows[0].id), nome: a.rows[0].nome, em: a.rows[0].enviado_em };
+    });
+  } catch (e) {
+    try { await A.remover([caminho]); } catch (_) { console.error('[recadastramento] foto sem registro ficou no armazenamento: ' + caminho); }
+    throw e;
+  }
+  res.status(201).json(Object.assign({ ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, tamanho: arq.buffer.length, tipo, com_posicao: pos.lat != null }, r));
+}));
+
+/** a foto do lote (de qualquer plano), para quem pode ver o plano pedido */
+async function fotoDe(req, ibge, id) {
+  const lid = idDe(req.params.lid), fid = idDe(req.params.fid); if (lid == null || fid == null) throw erroHttp(400, 'foto inválida');
+  const p = await planoDe(req, ibge, id); await loteDoPlano(id, lid);
+  const { rows } = await db.query(`${SQL_FOTO} AND f.id = $2`, [lid, fid]);
+  if (!rows[0]) throw erroHttp(404, 'foto não encontrada');
+  return { p, lid, f: rows[0] };
+}
+
+router.get('/:ibge/plano/:id/lote/:lid/foto/:fid/link', exigirLogin, rota(async (req, res, ibge, id) => {
+  const { f } = await fotoDe(req, ibge, id), link = await A.assinar(f.caminho, null);
+  res.set('Cache-Control', 'no-store').json({ url: link.url, expira_em_s: link.expira_em_s, nome: f.nome, tipo: f.tipo });
+}));
+
+router.delete('/:ibge/plano/:id/lote/:lid/foto/:fid', exigirLogin, rota(async (req, res, ibge, id) => {
+  const m = String(((req.body || {}).motivo) || '').replace(/\s+/g, ' ').trim().slice(0, 300); if (m.length < 5) throw erroHttp(400, 'informe o motivo (pelo menos 5 caracteres)');
+  const { p, lid, f } = await fotoDe(req, ibge, id);
+  if (!F.podeExcluir(f, req.usuario, p)) throw erroHttp(403, 'só o administrador ou quem enviou a foto, com o plano aberto, pode excluí-la');
+  await A.remover([f.caminho]);                       // primeiro o arquivo: se falhar, o registro continua valendo
+  await transacao(async q => {
+    await q(`UPDATE cad_anexos SET excluido_em = now(), excluido_por_email = $2, motivo_exclusao = $3 WHERE id = $1 AND excluido_em IS NULL`, [f.anexo_id, quem(req), m]);
+    await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, por_email) VALUES ($1, $2, 'plano', $3, $4)`, [id, lid, 'foto excluída (' + f.nome + '): ' + m, quem(req)]);
+  });
+  res.json({ ok: true });
 }));
 
 module.exports = router;

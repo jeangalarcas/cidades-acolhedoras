@@ -48,3 +48,4 @@
 2026-12-22_app_cidadao.sql
 2026-12-23_recadastramento_bic_app.sql
 2026-12-23_recadastramento_trajeto.sql
+2026-12-23_recadastramento_fotos.sql
