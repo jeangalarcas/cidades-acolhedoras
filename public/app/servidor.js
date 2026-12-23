@@ -1,5 +1,6 @@
 /* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162), plano de trabalho do
-   recadastrador (F142; Planalto nº 45 e 46) e BIC preenchido pelo aplicativo (F143; Planalto nº 47).
+   recadastrador (F142; Planalto nº 45 e 46), BIC preenchido pelo aplicativo (F143; Planalto nº 47) e trajeto do aparelho
+   durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44).
    Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
    Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
    fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
@@ -321,7 +322,7 @@
     return j;
   }
   const etapa = id => (R.cfg.etapas.find(e => e.id === id) || { nome: id, cor: '#999' });
-  function recParar() { if (R.vigia != null && navigator.geolocation) navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.mapa) { R.mapa.remove(); R.mapa = null; } }
+  function recParar() { trjParar(); if (R.vigia != null && navigator.geolocation) navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.mapa) { R.mapa.remove(); R.mapa = null; } }
   function barra(r) {
     return '<div style="display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden;background:#eef1ef;margin-top:6px">' + R.cfg.etapas.filter(e => r.por_etapa[e.id]).map(e => '<span style="flex:' + r.por_etapa[e.id] + ';background:' + e.cor + '"></span>').join('') + '</div>' +
       '<div class="aviso" style="margin-top:4px">' + R.cfg.etapas.map(e => '<span style="white-space:nowrap;margin-right:8px">' + chip(e.cor, e.nome) + ' <b>' + (r.por_etapa[e.id] || 0) + '</b></span>').join('') + '</div>';
@@ -374,15 +375,17 @@
   function recPosicao() {
     const msg = document.getElementById('v-rposmsg');
     if (!navigator.geolocation) { if (msg) msg.textContent = 'O aparelho não informa a posição.'; return; }
-    if (R.vigia != null) { navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.eu && R.mapa) R.mapa.removeLayer(R.eu); R.eu = null; if (msg) msg.textContent = ''; return; }
+    if (R.vigia != null) { navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.eu && R.mapa) R.mapa.removeLayer(R.eu); R.eu = null; if (msg) msg.textContent = ''; trjEnviar(); trjAviso(); return; }
     if (msg) msg.textContent = 'Procurando a posição…';
     R.vigia = navigator.geolocation.watchPosition(p => {
       R.pos = { lon: p.coords.longitude, lat: p.coords.latitude, precisao_m: p.coords.accuracy };
+      trjPonto(R.pos);
       if (msg) msg.textContent = 'Precisão de ' + Math.round(p.coords.accuracy) + ' m.';
       if (!R.mapa) return;
       if (!R.eu) R.eu = window.L.circleMarker([R.pos.lat, R.pos.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#d6336c', fillOpacity: 1 }).addTo(R.mapa).bindTooltip('Você está aqui');
       else R.eu.setLatLng([R.pos.lat, R.pos.lon]);
     }, e => { if (msg) msg.textContent = 'Sem a posição: ' + (e.code === 1 ? 'permissão negada no aparelho.' : 'sinal indisponível.'); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+    trjAviso();
   }
   function recLote(lid, enquadrar) {
     const x = R.plano.lotes.find(y => y.lote_id === lid), box = document.getElementById('v-rlote'); if (!x || !box) return;
@@ -396,7 +399,7 @@
       '<button class="btn btn-s" id="v-rbicab" style="margin-top:8px">📋 BIC do lote</button>';
     box.querySelectorAll('[data-vretapa]').forEach(b => { b.onclick = () => recMarcar(lid, b.dataset.vretapa); });
     document.getElementById('v-rbicab').onclick = () => recBic(lid);
-    if (R.bicLid !== lid) { const bb = document.getElementById('v-rbic'); R.bicLid = null; if (bb) { bb.style.display = 'none'; bb.innerHTML = ''; } }     // o BIC aberto era de outro lote
+    if (R.bicLid !== lid) { const bb = document.getElementById('v-rbic'); R.bicLid = null; trjParar(); if (bb) { bb.style.display = 'none'; bb.innerHTML = ''; } }     // o BIC aberto era de outro lote
     const l = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid);
     if (l && R.mapa) { R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor })); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
     box.scrollIntoView({ block: 'nearest' });
@@ -445,7 +448,7 @@
   }
   async function recBic(lid) {
     const box = document.getElementById('v-rbic'); if (!box) return;
-    R.bicLid = lid; box.style.display = ''; box.innerHTML = '<div class="aviso">Carregando o BIC…</div>';
+    R.bicLid = lid; box.style.display = ''; box.innerHTML = '<div class="aviso">Carregando o BIC…</div>'; trjParar();
     let d;
     try { d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/bic'); }
     catch (e) { if (R.bicLid === lid && document.getElementById('v-rbic') === box) box.innerHTML = '<div id="v-rbic-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return; }
@@ -458,7 +461,7 @@
       h += '<div class="aviso" id="v-rbic-vazio">' + (bl.restritos || be.restritos ? 'Os campos do BIC liberados para o aplicativo neste município são restritos ao administrador e ao técnico responsável.'
         : 'Nenhum campo do BIC foi liberado para o aplicativo neste município. Quem libera é o administrador, no SIGWEB (BIC e acesso).') + '</div>';
     else {
-      if (pode) h += '<label>Observação (vai para o histórico do BIC)</label><input id="v-rbobs" maxlength="150" placeholder="opcional">';
+      if (pode) h += '<div class="aviso" id="v-rtrj" role="status" style="margin:6px 0"></div><label>Observação (vai para o histórico do BIC)</label><input id="v-rbobs" maxlength="150" placeholder="opcional">';
       if (bl.campos.length) h += '<div id="v-rbic-lote">' + bicBloco(bl.campos, bl.valores, pode, 'lote') + '</div>';
       h += rest(bl.restritos);
       if (be.campos.length) {
@@ -471,6 +474,7 @@
     if (d.envios.length) h += '<div class="aviso" id="v-rbic-ult" style="margin-top:8px">Última gravação pelo aplicativo: ' + quando(d.envios[0].em) + ' · ' + E(d.envios[0].por_email || '') + '.</div>';
     box.innerHTML = h;
     box.querySelectorAll('[data-vbok]').forEach(b => { const bloco = b.closest('[data-vbent]'); b.onclick = () => bicGravar(lid, bloco, bloco.dataset.vbent === 'lote' ? bl.campos : be.campos, b); });
+    if (pode) trjComecar(lid);
     box.scrollIntoView({ block: 'nearest' });
   }
   async function bicGravar(lid, bloco, campos, bt) {
@@ -479,6 +483,7 @@
     const c = Object.assign({ entidade: bloco.dataset.vbent, valores, observacao: obs ? obs.value : '' }, R.pos || {});
     if (bloco.dataset.vbfid) c.feicao_id = Number(bloco.dataset.vbfid);
     est.textContent = 'Salvando…'; est.style.color = ''; bt.disabled = true;
+    trjEnviar();          // os pontos do trajeto que estavam à espera vão junto com a gravação
     try {
       const r = await apiRec('PUT', '/plano/' + R.plano.id + '/lote/' + lid + '/bic', c);
       bicMostrar(bloco, campos, r.valores);
@@ -493,6 +498,54 @@
       if (e.status === 401) setTimeout(srvInicio, 1500);
     } finally { bt.disabled = false; }
   }
+
+  /* ── trajeto do aparelho durante o preenchimento do BIC (F144: Planalto nº 75; Nova Prata NP44) ───────────────────
+     Enquanto o BIC de um lote do plano está aberto para preencher e "Minha posição" está ligada, as posições do aparelho
+     são guardadas (no máximo uma a cada 5 s) e enviadas ao servidor em grupos: a cada 30 s, ao gravar o BIC, ao desligar
+     a posição, ao trocar de lote e ao sair. A tela avisa que o trajeto está sendo registrado e quantos pontos já foram.
+     Sem rede, os pontos esperam (até 600, os mais recentes) e seguem no envio seguinte; ao trocar de lote, o que falhar
+     não volta. No painel, só o administrador e a própria pessoa veem o trajeto. */
+  const TRJ = { plano: null, lid: null, buf: [], ult: 0, enviados: 0, timer: null, enviando: false, nota: '' };
+  const TRJ_MIN_MS = 5000, TRJ_CADA_MS = 30000, TRJ_MAX = 600;
+  function trjAviso() {
+    const el = document.getElementById('v-rtrj'); if (!el) return;
+    el.textContent = TRJ.nota || (R.vigia == null ? '📍 Ligue “Minha posição” para registrar o trajeto do aparelho nesta visita.'
+      : '📍 O trajeto do aparelho está sendo registrado enquanto este BIC estiver aberto: ' + TRJ.enviados + (TRJ.enviados === 1 ? ' ponto enviado' : ' pontos enviados') +
+        (TRJ.buf.length ? ', ' + TRJ.buf.length + ' a enviar' : '') + '. Só você e o administrador veem o trajeto.');
+  }
+  function trjPonto(pos) {
+    if (TRJ.lid == null || TRJ.nota || !pos) return;
+    const t = Date.now(); if (t - TRJ.ult < TRJ_MIN_MS) return;
+    TRJ.ult = t; TRJ.buf.push({ lon: pos.lon, lat: pos.lat, precisao_m: pos.precisao_m, em: new Date(t).toISOString() });
+    if (TRJ.buf.length > TRJ_MAX) TRJ.buf.splice(0, TRJ.buf.length - TRJ_MAX);          // sem rede por muito tempo: ficam os mais recentes
+    trjAviso();
+  }
+  const trjMandar = (plano, lid, pontos) => apiRec('POST', '/plano/' + plano + '/lote/' + lid + '/trajeto', { pontos });
+  async function trjEnviar() {
+    if (TRJ.enviando || !TRJ.buf.length) return;          // só há pontos na fila com um BIC aberto
+    const plano = TRJ.plano, lid = TRJ.lid, pts = TRJ.buf.splice(0, 200), meu = () => TRJ.plano === plano && TRJ.lid === lid;
+    TRJ.enviando = true;
+    try {
+      const r = await trjMandar(plano, lid, pts);
+      if (meu()) { TRJ.enviados += r.gravados; if (r.limite) TRJ.nota = '📍 O limite de pontos do trajeto deste lote em 24 horas foi atingido: o trajeto parou de ser registrado.'; }
+    } catch (e) {
+      if (!meu()) return;
+      if (e.status === 0 || e.status === 429 || (e.status >= 500 && e.status !== 503)) TRJ.buf.unshift(...pts);          // sem rede, muitas chamadas ou falha passageira: seguem no próximo envio
+      else TRJ.nota = '📍 O trajeto não está sendo registrado: ' + e.message + '.';
+    } finally { TRJ.enviando = false; trjAviso(); }
+  }
+  function trjComecar(lid) {          // quem chama já parou o registro anterior (recBic)
+    Object.assign(TRJ, { plano: R.plano.id, lid, ult: 0, enviados: 0 });
+    TRJ.timer = setInterval(trjEnviar, TRJ_CADA_MS);
+    if (R.vigia != null && R.pos) trjPonto(R.pos);          // a posição já conhecida entra como o primeiro ponto da visita
+    trjAviso();
+  }
+  function trjParar() {
+    const plano = TRJ.plano, lid = TRJ.lid, resto = TRJ.buf;          // o que faltava enviar segue em grupos de 200, um depois do outro
+    (async () => { while (resto.length) await trjMandar(plano, lid, resto.splice(0, 200)); })().catch(() => {});
+    clearInterval(TRJ.timer); Object.assign(TRJ, { plano: null, lid: null, buf: [], timer: null, nota: '' });
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) trjEnviar(); });
 
   if (location.hash === '#servidor') setTimeout(() => { history.replaceState(null, '', location.pathname); srvInicio(); }, 0);
 })();
