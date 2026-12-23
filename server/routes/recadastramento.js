@@ -14,6 +14,15 @@
  *   GET    /api/recadastramento/:ibge/plano/:id/geojson      admin ou o recadastrador · os lotes do plano com a etapa (camada do mapa)
  *   GET    /api/recadastramento/:ibge/camada?bbox=o,s,l,n    login · lotes dos planos abertos na área (admin: todos; os demais: os seus)
  *
+ * Etapa 2 — campos do BIC que o aplicativo preenche (F143: Planalto nº 47) · regras em server/recadastramentoBic.js · tabelas da
+ * migração 2026-12-23_recadastramento_bic_app.sql (sem elas, só estas quatro rotas respondem 503):
+ *   GET    /api/recadastramento/:ibge/bic-app                configuração · campos ativos do BIC do lote e da edificação e quais vão ao aplicativo
+ *   PUT    /api/recadastramento/:ibge/bic-app                configuração · { lote: [chaves], edificacao: [chaves] }
+ *   GET    /api/recadastramento/:ibge/plano/:id/lote/:lid/bic admin ou o recadastrador · campos do aplicativo e valores do lote e das edificações dele
+ *   PUT    /api/recadastramento/:ibge/plano/:id/lote/:lid/bic admin ou o recadastrador · { entidade, feicao_id, valores, observacao, lon, lat, precisao_m }
+ * O recadastrador só preenche os campos marcados, nos lotes do plano aberto dele; campo sensível, só quem vê dados pessoais
+ * (administrador e técnico responsável). Cada gravação vai a cad_bic, a cad_bic_historico (com o motivo) e a rec_bic_envios.
+ *
  * Regras: um lote fica em um só plano aberto por vez (o banco garante); plano concluído ou excluído não aceita mudança de etapa
  * nem de lotes; o recadastrador é conferido pelo e-mail de login a cada requisição (trocar o recadastrador vale na hora).
  * Lote retirado do cadastro continua no plano e vem marcado. Tudo o que muda entra em rec_eventos, com quem e quando.
@@ -23,13 +32,16 @@ const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 const R = require('../recadastramento');
+const B = require('../recadastramentoBic');
+const PERM = require('../permissoes');
+const { vePessoais, anotar } = require('./bic');     // a mesma regra de dados pessoais do BIC: administrador e técnico responsável
 
 const erroHttp = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});
 const idDe = v => (/^[1-9]\d{0,14}$/.test(String(v == null ? '' : v)) ? Number(v) : null);
 const quem = req => (req.usuario && req.usuario.email) || null;
 function falha(res, e) {
   if (e && e.status) return res.status(e.status).json(Object.assign({ erro: e.message }, e.dados || {}));
-  if (e && e.code === '42P01' && /"(rec_|cad_lotes)/.test(e.message || '')) return res.status(503).json({ erro: 'o recadastramento ainda não foi habilitado neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"(rec_|cad_lotes|cad_bic|cad_edificacoes|cad_acessos_pessoais)/.test(e.message || '')) return res.status(503).json({ erro: 'o recadastramento ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '23505' && /rec_plano_lotes_ativo/.test((e.constraint || '') + (e.message || ''))) return res.status(409).json({ erro: 'algum lote entrou em outro plano aberto ao mesmo tempo: confira e tente de novo' });
   console.error('[recadastramento]', e && e.message);
   res.status(500).json({ erro: 'falha ao tratar o recadastramento' });
@@ -229,6 +241,114 @@ router.get('/:ibge/camada', exigirLogin, rota(async (req, res, ibge) => {
                                     LIMIT 6001`, p);
   res.set('Cache-Control', 'no-store').json({ type: 'FeatureCollection', truncado: rows.length > 6000,
     features: rows.slice(0, 6000).map(r => ({ type: 'Feature', id: Number(r.lote_id), geometry: r.g, properties: { lote_id: Number(r.lote_id), etapa: r.etapa, plano_id: Number(r.plano_id), plano: r.plano } })) });
+}));
+
+/* ── etapa 2: campos do BIC que o aplicativo preenche (F143) ─────────────────────────────────────────────────────── */
+const consulta = q => q || db.query.bind(db);
+/** definição dos campos do BIC do lote e da edificação (ativos e desativados), na ordem da ficha */
+async function camposBic(ibge, q) {
+  const { rows } = await consulta(q)(`SELECT entidade, chave, rotulo, grupo, tipo, opcoes, obrigatorio, sensivel, ativo FROM cad_bic_campos
+                                       WHERE cod_ibge = $1 AND entidade = ANY($2::text[]) ORDER BY ordem, id`, [ibge, B.ENTIDADES]);
+  const o = {}; B.ENTIDADES.forEach(e => { o[e] = []; });
+  rows.forEach(r => { const { entidade, ...c } = r; o[entidade].push(c); });
+  return o;
+}
+/** chaves marcadas para o aplicativo, por entidade */
+async function marcadasDe(ibge, q) {
+  const { rows } = await consulta(q)(`SELECT entidade, chave FROM rec_bic_campos WHERE cod_ibge = $1 AND no_app`, [ibge]);
+  const o = {}; B.ENTIDADES.forEach(e => { o[e] = []; });
+  rows.forEach(r => { if (o[r.entidade]) o[r.entidade].push(r.chave); });
+  return o;
+}
+/** o que a tela de configuração mostra: os campos ativos de cada entidade, com a marca, e o uso pelo aplicativo */
+async function configBic(ibge, q) {
+  const campos = await camposBic(ibge, q), marcadas = await marcadasDe(ibge, q);
+  const u = await consulta(q)(`SELECT atualizado_por_email, atualizado_em FROM rec_bic_campos WHERE cod_ibge = $1 ORDER BY atualizado_em DESC LIMIT 1`, [ibge]);
+  const e = await consulta(q)(`SELECT count(*)::int AS n, max(em) AS ultimo FROM rec_bic_envios WHERE cod_ibge = $1`, [ibge]);
+  const entidades = {}, marcados = {};
+  B.ENTIDADES.forEach(ent => {
+    const m = new Set(marcadas[ent]);
+    entidades[ent] = campos[ent].filter(c => c.ativo).map(c => ({ chave: c.chave, rotulo: c.rotulo, grupo: c.grupo, tipo: c.tipo, obrigatorio: c.obrigatorio, sensivel: c.sensivel, no_app: m.has(c.chave) }));
+    marcados[ent] = entidades[ent].filter(c => c.no_app).length;
+  });
+  return { entidades, marcados, envios: e.rows[0].n, ultimo_envio: e.rows[0].ultimo, atualizado_por: u.rows[0] ? u.rows[0].atualizado_por_email : null, atualizado_em: u.rows[0] ? u.rows[0].atualizado_em : null };
+}
+const SQL_EDIF_DO_LOTE = `FROM cad_edificacoes e JOIN cad_lotes l ON l.cod_ibge = e.cod_ibge AND l.geom OPERATOR(extensions.&&) e.geom
+                            AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom)) WHERE l.cod_ibge = $1 AND l.id = $2`;
+const MAX_EDIF = 50;          // edificações mostradas por lote no aplicativo
+
+router.get('/:ibge/bic-app', PERM.exigirPermissao('configuracao'), rota(async (req, res, ibge) => res.set('Cache-Control', 'no-store').json(await configBic(ibge))));
+
+router.put('/:ibge/bic-app', PERM.exigirPermissao('configuracao'), rota(async (req, res, ibge) => {
+  const email = quem(req);
+  const r = await transacao(async q => {
+    const campos = await camposBic(ibge, q), esc = B.conferirEscolha(req.body, campos);
+    let mudou = 0;
+    for (const ent of B.ENTIDADES) {
+      const a = await q(`INSERT INTO rec_bic_campos (cod_ibge, entidade, chave, no_app, atualizado_por_email) SELECT $1, $2, x, true, $3 FROM unnest($4::text[]) x
+                         ON CONFLICT (cod_ibge, entidade, chave) DO UPDATE SET no_app = true, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()
+                          WHERE NOT rec_bic_campos.no_app`, [ibge, ent, email, esc[ent]]);
+      // desmarca só entre os campos ativos: a marca de um campo desativado fica como estava (volta junto se ele for reativado)
+      const d = await q(`UPDATE rec_bic_campos SET no_app = false, atualizado_por_email = $3, atualizado_em = now()
+                          WHERE cod_ibge = $1 AND entidade = $2 AND no_app AND chave = ANY($4::text[]) AND NOT (chave = ANY($5::text[]))`,
+        [ibge, ent, email, campos[ent].filter(c => c.ativo).map(c => c.chave), esc[ent]]);
+      mudou += a.rowCount + d.rowCount;
+    }
+    return Object.assign(await configBic(ibge, q), { mudou });
+  });
+  res.json(r);
+}));
+
+router.get('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
+  const p = await planoDe(req, ibge, id);
+  const pl = await db.query(`SELECT pl.etapa, (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge
+                              WHERE pl.plano_id = $1 AND pl.lote_id = $2`, [id, lid]);
+  if (!pl.rows[0]) throw erroHttp(404, 'o lote não está neste plano');
+  const tec = await vePessoais(req.usuario, ibge), campos = await camposBic(ibge), marcadas = await marcadasDe(ibge);
+  const vl = B.camposDoApp(campos.lote, marcadas.lote, tec), ve = B.camposDoApp(campos.edificacao, marcadas.edificacao, tec);
+  let edif = [];
+  if (!pl.rows[0].retirado && (ve.campos.length || ve.restritos))
+    edif = (await db.query(`SELECT e.id, e.inscricao, e.unidade, e.numero_predial ${SQL_EDIF_DO_LOTE} ORDER BY e.id LIMIT ${MAX_EDIF + 1}`, [ibge, lid])).rows;
+  const truncado = edif.length > MAX_EDIF; edif = edif.slice(0, MAX_EDIF);
+  const v = await db.query(`SELECT entidade, feicao_id, valores, atualizado_em FROM cad_bic
+                             WHERE cod_ibge = $1 AND ((entidade = 'lote' AND feicao_id = $2) OR (entidade = 'edificacao' AND feicao_id = ANY($3::bigint[])))`, [ibge, lid, edif.map(e => e.id)]);
+  const de = (ent, fid) => v.rows.find(r => r.entidade === ent && Number(r.feicao_id) === Number(fid)) || { valores: {}, atualizado_em: null };
+  const bl = de('lote', lid);
+  const itens = edif.map(e => { const b = de('edificacao', e.id); return { id: Number(e.id), inscricao: e.inscricao, unidade: e.unidade, numero_predial: e.numero_predial, valores: B.valoresVistos(ve.campos, b.valores), atualizado_em: b.atualizado_em }; });
+  const sens = (cs, vals) => cs.some(c => c.sensivel && vals[c.chave] != null);
+  if (tec && (sens(vl.campos, bl.valores) || edif.some(e => sens(ve.campos, de('edificacao', e.id).valores)))) await anotar(null, ibge, req.usuario, 'consultou campos sensíveis do BIC', 'lote ' + lid + ' (aplicativo)');
+  const ev = await db.query(`SELECT em, por_email, entidade, feicao_id, cardinality(campos) AS campos FROM rec_bic_envios WHERE plano_id = $1 AND lote_id = $2 ORDER BY em DESC, id DESC LIMIT 5`, [id, lid]);
+  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, lote_id: lid, etapa: pl.rows[0].etapa, retirado: pl.rows[0].retirado, pessoais: tec, pode_preencher: p.situacao === 'aberto' && !pl.rows[0].retirado,
+    lote: { campos: vl.campos, valores: B.valoresVistos(vl.campos, bl.valores), restritos: vl.restritos, atualizado_em: bl.atualizado_em },
+    edificacoes: { campos: ve.campos, restritos: ve.restritos, itens, truncado },
+    envios: ev.rows.map(e => ({ em: e.em, por_email: e.por_email, entidade: e.entidade, feicao_id: Number(e.feicao_id), campos: e.campos })) });
+}));
+
+router.put('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
+  const c = req.body || {}, alvo = B.alvoDe(c, lid), pos = R.conferirPosicao(c), email = quem(req);
+  const tec = await vePessoais(req.usuario, ibge);
+  const r = await transacao(async q => {
+    const p = await planoDe(req, ibge, id, q); aberto(p);
+    const pl = await q(`SELECT (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 AND pl.lote_id = $2`, [id, lid]);
+    if (!pl.rows[0]) throw erroHttp(404, 'o lote não está neste plano');
+    if (pl.rows[0].retirado) throw erroHttp(409, 'o lote foi retirado do cadastro: o BIC dele não pode mais ser preenchido');
+    if (alvo.entidade === 'edificacao' && !(await q(`SELECT 1 ${SQL_EDIF_DO_LOTE} AND e.id = $3`, [ibge, lid, alvo.feicao_id])).rows[0]) throw erroHttp(404, 'a edificação não é deste lote');
+    const campos = (await camposBic(ibge, q))[alvo.entidade], marcadas = (await marcadasDe(ibge, q))[alvo.entidade];
+    const at = await q(`SELECT valores FROM cad_bic WHERE cod_ibge = $1 AND entidade = $2 AND feicao_id = $3 FOR UPDATE`, [ibge, alvo.entidade, alvo.feicao_id]);
+    const antes = at.rows[0] ? at.rows[0].valores : null, { depois, alteradas } = B.valoresDoApp(campos, marcadas, c.valores, antes, tec);
+    await q(`INSERT INTO cad_bic (cod_ibge, entidade, feicao_id, valores, atualizado_por_email) VALUES ($1, $2, $3, $4::jsonb, $5)
+             ON CONFLICT (cod_ibge, entidade, feicao_id) DO UPDATE SET valores = excluded.valores, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`,
+      [ibge, alvo.entidade, alvo.feicao_id, JSON.stringify(depois), email]);
+    await q(`INSERT INTO cad_bic_historico (cod_ibge, entidade, feicao_id, motivo, usuario_id, usuario_email, antes, depois) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)`,
+      [ibge, alvo.entidade, alvo.feicao_id, B.motivoDe(p.nome, c.observacao), String(req.usuario.id), email, antes == null ? null : JSON.stringify(antes), JSON.stringify(depois)]);
+    await q(`INSERT INTO rec_bic_envios (cod_ibge, plano_id, lote_id, entidade, feicao_id, campos, lon, lat, precisao_m, por_email) VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10)`,
+      [ibge, id, lid, alvo.entidade, alvo.feicao_id, alteradas, pos.lon, pos.lat, pos.precisao_m, email]);
+    if (campos.some(x => x.sensivel && alteradas.includes(x.chave))) await anotar(q, ibge, req.usuario, 'alterou campos sensíveis do BIC', (alvo.entidade === 'lote' ? 'lote ' : 'edificação ') + alvo.feicao_id + ' (aplicativo)');
+    return { valores: B.valoresVistos(B.camposDoApp(campos, marcadas, tec).campos, depois), alteradas };
+  });
+  res.json(Object.assign({ ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, com_posicao: pos.lat != null }, r));
 }));
 
 module.exports = router;

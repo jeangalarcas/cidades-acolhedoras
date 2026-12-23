@@ -45,18 +45,23 @@ function conferirPlano(c) {
   return { nome, descricao, recadastrador_email: email, prazo: prazoDe(c.prazo), situacao };
 }
 
-/** mudança de etapa de um lote: etapa, observação e, se a tela mandar, a posição do aparelho */
-function conferirEtapa(c) {
-  if (!c || typeof c !== 'object') throw erro('envie a etapa');
-  const etapa = String(c.etapa || ''); if (!IDS.includes(etapa)) throw erro('etapa inválida');
-  const o = { etapa, observacao: c.observacao == null ? null : (String(c.observacao).trim().slice(0, 500) || null), lon: null, lat: null, precisao_m: null };
-  if (c.lon != null || c.lat != null) {
+/** posição do aparelho enviada pela tela (opcional): { lon, lat, precisao_m } — tudo null quando não veio */
+function conferirPosicao(c) {
+  const o = { lon: null, lat: null, precisao_m: null };
+  if (c && (c.lon != null || c.lat != null)) {
     const lon = Number(c.lon), lat = Number(c.lat);
     if (!Number.isFinite(lon) || !Number.isFinite(lat) || lon < -180 || lon > 180 || lat < -90 || lat > 90) throw erro('posição do aparelho inválida');
     o.lon = lon; o.lat = lat;
     if (c.precisao_m != null) { const p = Number(c.precisao_m); if (!Number.isFinite(p) || p < 0) throw erro('precisão da posição inválida'); o.precisao_m = Math.min(p, 1e6); }
   }
   return o;
+}
+
+/** mudança de etapa de um lote: etapa, observação e, se a tela mandar, a posição do aparelho */
+function conferirEtapa(c) {
+  if (!c || typeof c !== 'object') throw erro('envie a etapa');
+  const etapa = String(c.etapa || ''); if (!IDS.includes(etapa)) throw erro('etapa inválida');
+  return Object.assign({ etapa, observacao: c.observacao == null ? null : (String(c.observacao).trim().slice(0, 500) || null) }, conferirPosicao(c));
 }
 
 /** lista de ids de lote: inteiros positivos, sem repetir, até MAX_LOTES */
@@ -109,4 +114,4 @@ function serie(lotes, inicio, fim) {
   return out;
 }
 
-module.exports = { ETAPAS, IDS, SITUACOES, MAX_LOTES, conferirPlano, conferirEtapa, idsDe, mesmoEmail, resumo, serie, prazoDe, diaBR };
+module.exports = { ETAPAS, IDS, SITUACOES, MAX_LOTES, conferirPlano, conferirEtapa, conferirPosicao, idsDe, mesmoEmail, resumo, serie, prazoDe, diaBR };
