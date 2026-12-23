@@ -1,5 +1,5 @@
-/* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162) e plano de trabalho do
-   recadastrador (F142; Planalto nº 45 e 46).
+/* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162), plano de trabalho do
+   recadastrador (F142; Planalto nº 45 e 46) e BIC preenchido pelo aplicativo (F143; Planalto nº 47).
    Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
    Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
    fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
@@ -310,7 +310,7 @@
   /* ── recadastramento: os planos de trabalho do usuário (F142: Planalto nº 45 e 46) ───────────────────────────────
      O plano é criado no SIGWEB pelo administrador e ligado ao e-mail de login do recadastrador; aqui ele vê os lotes no mapa,
      com a etapa de cada um e a própria posição, e marca a etapa (a posição do aparelho vai junto, se o aparelho permitir). */
-  const R = { cfg: null, plano: null, geo: null, mapa: null, camada: null, eu: null, vigia: null, pos: null, lid: null };
+  const R = { cfg: null, plano: null, geo: null, mapa: null, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null };
   async function apiRec(metodo, caminho, corpo) {
     const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
     const h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined) h['Content-Type'] = 'application/json';
@@ -346,11 +346,12 @@
         '<div class="aviso">' + (p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
         '<div id="v-rmapa" style="height:300px;border-radius:10px;margin-top:10px;background:#e7efeb"></div>' +
         '<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><button class="btn btn-s" id="v-rpos" style="padding:7px;width:auto">📍 Minha posição</button><span class="aviso" id="v-rposmsg"></span></div></div>' +
-      '<div class="card" id="v-rlote" style="display:none"></div>' +
+      '<div class="card" id="v-rlote" style="display:none"></div><div class="card" id="v-rbic" style="display:none"></div>' +
       '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select><div id="v-rlista"></div></div>';
     document.getElementById('v-rvolta').onclick = () => abrirAba('rec');
     document.getElementById('v-rfil').onchange = recLista;
     document.getElementById('v-rpos').onclick = recPosicao;
+    R.bicLid = null;
     recLista(); await recMapa();
   }
   function recLista() {
@@ -391,8 +392,11 @@
       '<div style="margin-top:6px">Etapa: <b id="v-ret">' + chip(etapa(x.etapa).cor, etapa(x.etapa).nome) + '</b></div>' +
       (pode ? '<label>Observação</label><input id="v-robs" maxlength="500" value="' + E(x.observacao || '') + '">' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">' + R.cfg.etapas.map(e => '<button class="btn ' + (e.id === x.etapa ? 'btn-p' : 'btn-s') + '" data-vretapa="' + e.id + '" style="padding:9px;border-left:6px solid ' + e.cor + '">' + E(e.nome) + '</button>').join('') + '</div>' +
-        '<div class="aviso" id="v-rest" style="min-height:16px;margin-top:6px"></div>' : '');
+        '<div class="aviso" id="v-rest" style="min-height:16px;margin-top:6px"></div>' : '') +
+      '<button class="btn btn-s" id="v-rbicab" style="margin-top:8px">📋 BIC do lote</button>';
     box.querySelectorAll('[data-vretapa]').forEach(b => { b.onclick = () => recMarcar(lid, b.dataset.vretapa); });
+    document.getElementById('v-rbicab').onclick = () => recBic(lid);
+    if (R.bicLid !== lid) { const bb = document.getElementById('v-rbic'); R.bicLid = null; if (bb) { bb.style.display = 'none'; bb.innerHTML = ''; } }     // o BIC aberto era de outro lote
     const l = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid);
     if (l && R.mapa) { R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor })); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
     box.scrollIntoView({ block: 'nearest' });
@@ -409,6 +413,85 @@
       document.getElementById('v-rest').textContent = r.nada ? 'Nada mudou.' : 'Salvo às ' + new Date().toLocaleTimeString('pt-BR') + (c.lat != null ? ' (com a posição do aparelho).' : '.');
       document.getElementById('v-rest').style.color = '#1f6f43';
     } catch (e) { est.textContent = 'Não foi salvo: ' + e.message; est.style.color = '#b23b00'; if (e.status === 401) setTimeout(srvInicio, 1500); }
+  }
+
+  /* ── BIC pelo aplicativo (F143: Planalto nº 47) ────────────────────────────────────────────────────────────────
+     O administrador marca no SIGWEB (BIC e acesso) quais campos do BIC vão ao aplicativo; aqui o recadastrador preenche esses
+     campos no lote do plano dele e nas edificações desenhadas no lote. Cada gravação entra no BIC com histórico e leva a
+     posição do aparelho, se "Minha posição" estiver ligada. Campo com 🔒 só chega aqui para quem vê dados pessoais. */
+  const rotEdif = e => 'Edificação ' + e.id + (e.unidade ? ' · unidade ' + e.unidade : '') + (e.numero_predial ? ' · nº ' + e.numero_predial : '') + (e.inscricao ? ' · inscrição ' + e.inscricao : '');
+  const numBR = v => (v == null ? '' : String(v).replace('.', ','));
+  function bicCampo(c, v, pode) {
+    const at = ' data-vb="' + E(c.chave) + '"' + (pode ? '' : ' disabled');
+    let inp;
+    if (c.tipo === 'numero') inp = '<input' + at + ' inputmode="decimal" value="' + E(numBR(v)) + '">';
+    else if (c.tipo === 'data') inp = '<input type="date"' + at + ' value="' + E(v || '') + '">';
+    else if (c.tipo === 'lista') inp = '<select' + at + '><option value="">—</option>' + (c.opcoes || []).map(o => '<option' + (v === o ? ' selected' : '') + '>' + E(o) + '</option>').join('') + '</select>';
+    else if (c.tipo === 'simnao') inp = '<select' + at + '><option value="">—</option><option value="sim"' + (v === true ? ' selected' : '') + '>Sim</option><option value="nao"' + (v === false ? ' selected' : '') + '>Não</option></select>';
+    else inp = '<input' + at + ' maxlength="500" value="' + E(v == null ? '' : v) + '">';
+    return '<label>' + E(c.rotulo) + (c.obrigatorio ? ' *' : '') + (c.sensivel ? ' 🔒' : '') + '</label>' + inp;
+  }
+  /** um formulário do BIC (o lote, ou uma edificação): campos por grupo, botão de gravar e a linha de estado */
+  function bicBloco(campos, valores, pode, ent, fid) {
+    const grupos = []; campos.forEach(c => { let g = grupos.find(x => x.nome === c.grupo); if (!g) grupos.push(g = { nome: c.grupo, campos: [] }); g.campos.push(c); });
+    return '<div data-vbent="' + ent + '"' + (fid != null ? ' data-vbfid="' + fid + '"' : '') + '>' +
+      grupos.map(g => '<div class="aviso" style="margin-top:8px;font-weight:700">' + E(g.nome) + '</div>' + g.campos.map(c => bicCampo(c, valores[c.chave], pode)).join('')).join('') +
+      (pode ? '<button class="btn btn-p" data-vbok style="margin-top:8px">💾 Gravar o BIC ' + (ent === 'lote' ? 'do lote' : 'da edificação') + '</button>' : '') +
+      '<div class="aviso" data-vbest style="min-height:16px;margin-top:6px"></div></div>';
+  }
+  function bicMostrar(bloco, campos, valores) {
+    campos.forEach(c => { const x = bloco.querySelector('[data-vb="' + CSS.escape(c.chave) + '"]'); if (!x) return; const v = valores[c.chave];
+      x.value = c.tipo === 'numero' ? numBR(v) : c.tipo === 'simnao' ? (v === true ? 'sim' : v === false ? 'nao' : '') : (v == null ? '' : v); });
+  }
+  async function recBic(lid) {
+    const box = document.getElementById('v-rbic'); if (!box) return;
+    R.bicLid = lid; box.style.display = ''; box.innerHTML = '<div class="aviso">Carregando o BIC…</div>';
+    let d;
+    try { d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/bic'); }
+    catch (e) { if (R.bicLid === lid && document.getElementById('v-rbic') === box) box.innerHTML = '<div id="v-rbic-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return; }
+    if (R.bicLid !== lid || document.getElementById('v-rbic') !== box) return;       // trocou de lote ou de tela enquanto carregava
+    const pode = !!d.pode_preencher, bl = d.lote, be = d.edificacoes, rest = n => (n ? '<div class="aviso" data-vbrest>🔒 ' + n + (n === 1 ? ' campo restrito' : ' campos restritos') + ' ao administrador e ao técnico responsável.</div>' : '');
+    let h = '<h2 style="font-size:15px">📋 BIC do lote ' + lid + '</h2>';
+    if (d.retirado) h += '<div class="aviso" id="v-rbic-so">Lote retirado do cadastro: só consulta.</div>';
+    else if (!pode) h += '<div class="aviso" id="v-rbic-so">Plano concluído: só consulta.</div>';
+    if (!bl.campos.length && !be.campos.length)
+      h += '<div class="aviso" id="v-rbic-vazio">' + (bl.restritos || be.restritos ? 'Os campos do BIC liberados para o aplicativo neste município são restritos ao administrador e ao técnico responsável.'
+        : 'Nenhum campo do BIC foi liberado para o aplicativo neste município. Quem libera é o administrador, no SIGWEB (BIC e acesso).') + '</div>';
+    else {
+      if (pode) h += '<label>Observação (vai para o histórico do BIC)</label><input id="v-rbobs" maxlength="150" placeholder="opcional">';
+      if (bl.campos.length) h += '<div id="v-rbic-lote">' + bicBloco(bl.campos, bl.valores, pode, 'lote') + '</div>';
+      h += rest(bl.restritos);
+      if (be.campos.length) {
+        h += '<h2 style="font-size:14px;margin-top:12px">Edificações do lote (' + be.itens.length + ')</h2>' +
+          (be.itens.length ? be.itens.map(e => '<details data-vbedif="' + e.id + '" style="margin-top:6px"><summary>' + E(rotEdif(e)) + '</summary>' + bicBloco(be.campos, e.valores, pode, 'edificacao', e.id) + '</details>').join('')
+            : '<div class="aviso" id="v-rbic-semedif">Nenhuma edificação desenhada neste lote.</div>') +
+          (be.truncado ? '<div class="aviso">Só as primeiras edificações do lote aparecem aqui.</div>' : '') + rest(be.restritos);
+      }
+    }
+    if (d.envios.length) h += '<div class="aviso" id="v-rbic-ult" style="margin-top:8px">Última gravação pelo aplicativo: ' + quando(d.envios[0].em) + ' · ' + E(d.envios[0].por_email || '') + '.</div>';
+    box.innerHTML = h;
+    box.querySelectorAll('[data-vbok]').forEach(b => { const bloco = b.closest('[data-vbent]'); b.onclick = () => bicGravar(lid, bloco, bloco.dataset.vbent === 'lote' ? bl.campos : be.campos, b); });
+    box.scrollIntoView({ block: 'nearest' });
+  }
+  async function bicGravar(lid, bloco, campos, bt) {
+    const est = bloco.querySelector('[data-vbest]'), valores = {}, obs = document.getElementById('v-rbobs');
+    bloco.querySelectorAll('[data-vb]').forEach(x => { valores[x.dataset.vb] = x.value; });
+    const c = Object.assign({ entidade: bloco.dataset.vbent, valores, observacao: obs ? obs.value : '' }, R.pos || {});
+    if (bloco.dataset.vbfid) c.feicao_id = Number(bloco.dataset.vbfid);
+    est.textContent = 'Salvando…'; est.style.color = ''; bt.disabled = true;
+    try {
+      const r = await apiRec('PUT', '/plano/' + R.plano.id + '/lote/' + lid + '/bic', c);
+      bicMostrar(bloco, campos, r.valores);
+      est.textContent = 'Salvo às ' + new Date().toLocaleTimeString('pt-BR') + ': ' + r.alteradas.length + (r.alteradas.length === 1 ? ' campo alterado' : ' campos alterados') + (r.com_posicao ? ' (com a posição do aparelho).' : '.');
+      est.style.color = '#1f6f43';
+      let u = document.getElementById('v-rbic-ult');
+      if (!u) { u = document.createElement('div'); u.className = 'aviso'; u.id = 'v-rbic-ult'; u.style.marginTop = '8px'; document.getElementById('v-rbic').appendChild(u); }
+      u.textContent = 'Última gravação pelo aplicativo: ' + quando(new Date()) + ' · ' + ((sessao() || {}).email || '') + '.';
+    } catch (e) {
+      if (e.status === 409 && /^nada foi alterado/.test(e.message)) est.textContent = 'Nada mudou: os valores são os que já estão no BIC.';
+      else { est.textContent = 'Não foi salvo: ' + e.message; est.style.color = '#b23b00'; }
+      if (e.status === 401) setTimeout(srvInicio, 1500);
+    } finally { bt.disabled = false; }
   }
 
   if (location.hash === '#servidor') setTimeout(() => { history.replaceState(null, '', location.pathname); srvInicio(); }, 0);

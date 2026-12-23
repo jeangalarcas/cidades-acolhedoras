@@ -238,13 +238,15 @@ const BicCadastro = {
         : '') +
       (cfg ? '<h3 class="bc-sec">Informações abertas ao público</h3><div id="bc-pub"><div class="cdt-nota">Carregando…</div></div>' +
              '<h3 class="bc-sec">Consulta pública do mapa e termos de uso</h3><div id="bc-termos"><div class="cdt-nota">Carregando…</div></div>' +
-             '<h3 class="bc-sec">Aplicativo do cidadão: conta e camadas</h3><div id="bc-app"><div class="cdt-nota">Carregando…</div></div>' : '');
+             '<h3 class="bc-sec">Aplicativo do cidadão: conta e camadas</h3><div id="bc-app"><div class="cdt-nota">Carregando…</div></div>' +
+             '<h3 class="bc-sec">Recadastramento: campos do BIC que o aplicativo preenche</h3><div id="bc-recapp"><div class="cdt-nota">Carregando…</div></div>' : '');
     const selEnt = folha.querySelector('#bc-ent'); if (selEnt) selEnt.onchange = () => this.abrirGestao(null, selEnt.value);
     const gmsg = (t, erro) => { const m = folha.querySelector('#bc-gmsg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); if (erro) m.scrollIntoView({ block: 'nearest' }); };
     if (!cfg) return;
     this._publico(folha.querySelector('#bc-pub'));
     if (window.TermosCadastro) TermosCadastro.montar(folha.querySelector('#bc-termos'));
     if (window.AppCidadaoConfig) AppCidadaoConfig.montar(folha.querySelector('#bc-app'));
+    if (window.BicAppConfig) BicAppConfig.montar(folha.querySelector('#bc-recapp'));
     if (eu.admin && window.PerfisCadastro) PerfisCadastro.montar(folha.querySelector('#bc-perfis'));
     const corpo = folha.querySelector('#bc-campos tbody');
     // F008: a lista de campos grava sozinha a cada mudança; linha nova sem nome fica de fora até ter nome
@@ -270,6 +272,7 @@ const BicCadastro = {
           if (c) { tr.dataset.chave = c.chave; usadas.add(c.chave); }
         });
         corpo.querySelectorAll('tr').forEach(tr => tr.classList.toggle('inativo', !tr.querySelector('.bcc-ativo').checked));
+        if (window.BicAppConfig && !BicAppConfig.pendente()) BicAppConfig.montar(folha.querySelector('#bc-recapp'));     // F143: a lista do aplicativo acompanha os campos
       },
     });
     corpo.onclick = ev => { const b = ev.target.closest('[data-mv]'); if (!b) return; const tr = b.closest('tr');
