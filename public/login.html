@@ -224,6 +224,19 @@
     <a href="selecionar.html" id="voltar-sistema" class="link-esqueci" style="display:inline-block;text-decoration:none">← Voltar ao sistema</a>
   </div>
 
+  <!-- Alterar meu e-mail (usuário logado: login.html?email=1) -->
+  <div id="bloco-email" style="display:none">
+    <label for="email-novo">E-mail novo</label>
+    <input type="email" id="email-novo" maxlength="254" autocomplete="email" placeholder="novo@email.com">
+    <label for="email-senha">Sua senha (para confirmar)</label>
+    <div class="campo-senha">
+      <input type="password" id="email-senha" placeholder="••••••••" autocomplete="current-password">
+      <button type="button" class="ver-senha" onclick="verSenha('email-senha', this)" title="Mostrar senha" aria-label="Mostrar senha">👁</button>
+    </div>
+    <p style="font-size:11px;color:#6b7c74;margin:6px 0 0">Você recebe um link de confirmação por e-mail. O e-mail só muda depois da confirmação.</p>
+    <a href="selecionar.html" id="voltar-email" class="link-esqueci" style="display:inline-block;text-decoration:none">← Voltar</a>
+  </div>
+
   <!-- Nova senha (aberto pelo link de recuperação enviado por e-mail) -->
   <div id="bloco-nova" style="display:none">
     <label for="nova1">Nova senha</label>
@@ -311,7 +324,11 @@
   // ?volta=app: veio da área do servidor do aplicativo (só esse destino fixo, para não virar redirecionamento aberto);
   // ?projeto=<apelido>: o painel do município do projeto (index.html?municipio=<apelido>)
   function destinoDepoisDoLogin() {
-    if (new URLSearchParams(window.location.search).get('volta') === 'app') return '/app/#servidor';
+    const volta = new URLSearchParams(window.location.search).get('volta');
+    if (volta === 'app') return '/app/#servidor';
+    // ?volta=conta: veio da conta de cidadão do aplicativo (F147); a conta de cidadão não entra no painel, então volta sempre para lá
+    let cidadao = false; try { cidadao = !!(JSON.parse(localStorage.getItem('sga_session') || 'null') || {}).cidadao; } catch (e) {}
+    if (volta === 'conta' || cidadao) return '/app/#conta';
     const apelido = PROJETO && chaveProjeto(PROJETO.apelido) && !/^\d{7}$/.test(PROJETO.apelido) ? PROJETO.apelido
       : PROJETO_CHAVE && !/^\d{7}$/.test(PROJETO_CHAVE) ? PROJETO_CHAVE : null;
     return apelido ? 'index.html?municipio=' + encodeURIComponent(apelido) : 'selecionar.html';
@@ -323,6 +340,7 @@
     mostrarRegra();
     if (abrirRecuperacao()) return;
     if (abrirTroca()) return;
+    if (abrirEmail()) return;
     carregarAbertos();
     const session = localStorage.getItem('sga_session');
     if (session) {
@@ -368,11 +386,13 @@
 
       if (data.access_token) {
         // Salvar sessão
-        localStorage.setItem('sga_session', JSON.stringify({
+        const cidadao = !!(data.user && data.user.app_metadata && data.user.app_metadata.origem === 'cidadao');   // conta de cidadão do aplicativo (F147)
+        localStorage.setItem('sga_session', JSON.stringify(Object.assign({
           access_token: data.access_token,
           expires_at:   data.expires_at,
           email:        data.user.email
-        }));
+        }, cidadao ? { cidadao: true } : {})));
+        if (cidadao) { window.location.href = destinoDepoisDoLogin(); return; }
         // Registro do login para o relatório de acessos (o perfil admin é decidido no servidor).
         // keepalive: o envio termina mesmo com a troca de página; falha não impede a entrada.
         try {
@@ -525,21 +545,70 @@
     }
   }
 
+  // ── Alterar meu e-mail (F147; login.html?email=1): confere a senha atual e pede a troca direto ao Supabase Auth, que manda o
+  //    link de confirmação (por padrão, para o e-mail atual e para o novo). O e-mail só muda depois da confirmação. ──
+  function abrirEmail() {
+    if (new URLSearchParams(window.location.search).get('email') !== '1') return false;
+    const s = sessaoValida();
+    if (!s) { mensagem('erro', 'Entre no sistema para alterar o seu e-mail.'); return true; }
+    emailTroca = s.email;
+    document.getElementById('voltar-email').href = destinoDepoisDoLogin();
+    const em = document.getElementById('email'); em.value = s.email; em.readOnly = true;
+    document.getElementById('bloco-login').style.display = 'none';
+    document.getElementById('bloco-email').style.display = 'block';
+    const h2 = document.querySelector('h2'); if (h2) h2.textContent = 'Alterar meu e-mail';
+    const btn = document.getElementById('btn-login'); btn.innerHTML = 'Pedir a troca do e-mail'; btn.onclick = trocarEmail;
+    return true;
+  }
+  async function trocarEmail() {
+    const atual = document.getElementById('email-senha').value, novo = document.getElementById('email-novo').value.trim().toLowerCase();
+    if (!/^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$/.test(novo) || novo.length > 254) return mensagem('erro', 'Digite o e-mail novo.');
+    if (novo === String(emailTroca || '').toLowerCase()) return mensagem('erro', 'O e-mail novo é igual ao atual.');
+    if (!atual) return mensagem('erro', 'Digite a sua senha para confirmar.');
+    const btn = document.getElementById('btn-login'); btn.disabled = true; btn.innerHTML = 'Enviando…'; mensagem('', '');
+    try {
+      const r1 = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=password', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY }, body: JSON.stringify({ email: emailTroca, password: atual }) });
+      if (r1.status === 429) throw new Error('Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.');
+      const d1 = await r1.json().catch(() => ({}));
+      if (!d1.access_token) throw new Error('A senha não confere.');
+      const r2 = await fetch(SUPABASE_URL + '/auth/v1/user?redirect_to=' + encodeURIComponent(window.location.origin + '/login.html' + (new URLSearchParams(window.location.search).get('volta') === 'conta' ? '?volta=conta' : '')), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + d1.access_token }, body: JSON.stringify({ email: novo }) });
+      const d2 = await r2.json().catch(() => ({}));
+      if (r2.status === 429) throw new Error('O limite de e-mails por hora do sistema foi atingido: tente de novo mais tarde.');
+      if (!r2.ok) throw new Error('Não foi possível pedir a troca (' + (d2.msg || d2.error_description || d2.message || ('HTTP ' + r2.status)) + ').');
+      document.getElementById('email-senha').value = '';
+      mensagem('aviso', 'Pedido enviado. Abra o link de confirmação enviado por e-mail (pode chegar no e-mail novo e também no atual). O e-mail só muda depois da confirmação; até lá, entre com o atual.');
+    } catch (e) {
+      mensagem('erro', e.message);
+    } finally {
+      btn.disabled = false; btn.innerHTML = 'Pedir a troca do e-mail';
+    }
+  }
+
   // ── Link de recuperação (#access_token=…&type=recovery) ou de convite (type=invite, F023): a pessoa cria a própria senha ──
   let modoNovaSenha = false, tokenRecuperacao = null, viaConvite = false;
   window.addEventListener('hashchange', function() { abrirRecuperacao(); });
   function abrirRecuperacao() {
     const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     if (h.get('error_code') || h.get('error')) {
-      history.replaceState(null, '', window.location.pathname);
+      history.replaceState(null, '', window.location.pathname + window.location.search);
       mensagem('erro', h.get('error_code') === 'otp_expired'
         ? 'O link expirou ou já foi usado. Peça um novo em "Esqueci minha senha" (ou, se era um convite, peça ao administrador que convide de novo).'
         : 'Link inválido: ' + (h.get('error_description') || h.get('error')).replace(/\+/g, ' '));
       return false;
     }
+    if (h.get('type') === 'email_change' || (h.get('message') && !h.get('access_token'))) {
+      // troca de e-mail (F147): o Supabase Auth confirma pelo link; com a confirmação nos dois endereços, o primeiro link só avisa que falta o outro
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+      localStorage.removeItem('sga_session');
+      mensagem('aviso', h.get('type') === 'email_change' ? 'E-mail confirmado. Entre agora com o e-mail novo e a sua senha.'
+        : 'Confirmação recebida. Se o serviço pediu a confirmação nos dois endereços, abra também o link enviado ao outro e-mail.');
+      return false;
+    }
     if (!['recovery', 'invite'].includes(h.get('type')) || !h.get('access_token')) return false;
     tokenRecuperacao = h.get('access_token'); viaConvite = h.get('type') === 'invite';
-    history.replaceState(null, '', window.location.pathname);   // tira o token da barra de endereço
+    history.replaceState(null, '', window.location.pathname + window.location.search);   // tira o token da barra de endereço (o ?volta=… fica)
     modoNovaSenha = true;
     document.getElementById('bloco-login').style.display = 'none';
     document.getElementById('bloco-nova').style.display = 'block';

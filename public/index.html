@@ -17,6 +17,7 @@
     if(!d.access_token||(d.expires_at&&new Date(d.expires_at*1000)<new Date())){
       localStorage.removeItem("sga_session");window.location.href=login;return;
     }
+    if(d.cidadao){window.location.replace("/app/#conta");return;}   // conta de cidadão do aplicativo (F147): não entra no painel (o servidor também recusa)
   }catch(e){window.location.href=login;return;}
   // Se não tem município selecionado E não tem parâmetro na URL, ir para seletor
   var bacId=params.get('bacia');
@@ -161,6 +162,7 @@
   <script src="/src/services/nuvemPontos.js"></script>
   <script src="/src/services/locacionalCadastro.js"></script>
   <script src="/src/services/sinterCadastro.js"></script>
+  <script src="/src/services/appCidadaoConfig.js"></script>
   <script src="/src/services/verificadorIfc.js"></script>
   <script src="/src/services/bimIfc.js"></script>
   <script src="/src/services/processoSolicitacoes.js"></script>

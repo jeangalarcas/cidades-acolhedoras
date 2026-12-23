@@ -14,7 +14,7 @@ const router = express.Router();
 const db = require('../db');
 const push = require('../push');
 const { avaliar } = require('../pushAvaliar');
-const { exigirLogin, usuarioDaRequisicao } = require('../auth');
+const { exigirLogin, usuarioDaRequisicao, ehServidor } = require('../auth');
 
 const LIMITE_POR_HORA = 10;
 const _porIp = new Map();                    // ip -> [timestamps]
@@ -49,7 +49,7 @@ router.post('/inscrever', async (req, res) => {
     if (!m.rows.length) return res.status(400).json({ erro: 'município desconhecido' });
 
     const usuario = await usuarioDaRequisicao(req);          // gestor = quem está logado no painel
-    const publico = usuario && !usuario.autocadastro ? 'gestor' : 'cidadao';   // autocadastro (F017) não recebe avisos de gestor
+    const publico = ehServidor(usuario) ? 'gestor' : 'cidadao';   // autocadastro (F017) e conta de cidadão do aplicativo (F147) não recebem avisos de gestor
     await db.query(
       `INSERT INTO sga_privado.push_inscricoes (endpoint, p256dh, auth, cod_ibge, municipio_nome, publico)
        VALUES ($1,$2,$3,$4,$5,$6)

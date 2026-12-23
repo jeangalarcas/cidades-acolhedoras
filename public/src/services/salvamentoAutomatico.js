@@ -174,16 +174,19 @@ const SalvamentoAutomatico = {
     const el0 = typeof o.estado === 'function' ? null : o.estado;          // a linha do estado ganha altura fixa (ver estilo())
     if (el0 && el0.classList) { this.estilo(); el0.classList.add('sa-estado'); }
     let salvo = null, enviado = null, ultimo = null;      // o que já está no servidor (chave), o último enviado e o último estado mostrado
+    let frase = '';                                       // a frase do que falta, enquanto ela está na tela
     const chave = d => (o.comparar ? o.comparar(d) : JSON.stringify(d));
     if (o.inicial !== undefined) salvo = chave(o.inicial);
     else { try { const l0 = o.ler(); if (l0 && l0.dados !== undefined) salvo = chave(l0.dados); } catch (_) {} }
     const sv = this.criar({ espera: o.espera, salvar: o.salvar, aoEstado: (e, info) => {
-      ultimo = e; pintar(e, info);
+      // a pessoa mexeu no formulário depois do envio e agora falta algo: a frase do que falta continua na tela (o resultado do
+      // envio anterior não a troca por "Salvo"); quando o formulário voltar a poder ser gravado, o estado volta a aparecer
+      if (!(ultimo === 'falta' && frase)) { ultimo = e; pintar(e, info); }
       if (e === 'salvo') { if (!sv.pendente()) salvo = enviado; if (o.aoSalvo) o.aoSalvo(info.resposta); }
     } });
     const mudou = () => {
       let l; try { l = o.ler(); } catch (err) { l = { falta: err.message }; }
-      if (!l || l.falta != null) { ultimo = 'falta'; pintar('falta', { mensagem: (l && l.falta) || '' }); return false; }   // falta '' = nada a gravar, sem frase
+      if (!l || l.falta != null) { ultimo = 'falta'; frase = (l && l.falta) || ''; pintar('falta', { mensagem: frase }); return false; }   // falta '' = nada a gravar, sem frase
       const js = chave(l.dados);
       if (js === salvo && !sv.pendente()) { if (ultimo === 'falta' || ultimo === 'salvando') { ultimo = null; pintar('', {}); } return true; }   // voltou ao que já está gravado: nada a enviar
       if (js === enviado && sv.pendente() && ultimo !== 'falta') return true;      // essa versão já está na fila ou sendo gravada: não envia duas vezes

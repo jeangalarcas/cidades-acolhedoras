@@ -248,9 +248,12 @@
   window.svcCarregarLeaflet = carregarLeaflet;   // também usado pela área do servidor (servidor.js)
 
   /* ── Minhas solicitações: abertas e encerradas, com a cor da etapa (Planalto nº 149, 150, 153 e 156) ── */
-  let filtro = 'abertas';
+  let filtro = 'abertas', sincronizando = false;
   async function estadoDe(x) {
-    const r = await fetch(API + '/api/processo/' + x.ibge + '/publico/solicitacao/' + encodeURIComponent(x.codigo), { headers: { 'X-Chave-Acesso': x.chave } });
+    // pedido deste aparelho: a chave; pedido que veio da conta (F147): o login da conta de cidadão
+    const tk = !x.chave && window.ctaToken ? ctaToken() : null;
+    if (!x.chave && !tk) throw Object.assign(new Error('sem login'), { semLogin: true });
+    const r = await fetch(API + '/api/processo/' + x.ibge + '/publico/solicitacao/' + encodeURIComponent(x.codigo), { headers: x.chave ? { 'X-Chave-Acesso': x.chave } : { Authorization: 'Bearer ' + tk } });
     if (!r.ok) throw new Error('erro ' + r.status);
     return r.json();
   }
@@ -271,9 +274,11 @@
         c.querySelector('[data-sest]').innerHTML = '<span class="status-pill" style="background:' + sit[1] + '">' + sit[0] + (d.resultado ? ' — ' + svcE(d.resultado) : '') + '</span>' +
           (d.situacao === 'andamento' ? ' <span data-setapa>Etapa: <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:' + svcE(d.etapa.cor || '#ccc') + '"></span> <b>' + svcE(d.etapa.nome) + '</b></span>' : '') +
           (d.ultima_da_prefeitura && d.ultima_da_prefeitura !== x.visto ? ' <b data-snova style="color:var(--verde2)">💬 nova mensagem</b>' : '');
-      }).catch(() => { c.querySelector('[data-sest]').textContent = 'não foi possível consultar agora'; });
+      }).catch(e => { c.querySelector('[data-sest]').textContent = e && e.semLogin ? 'entre na sua conta para ver este pedido' : 'não foi possível consultar agora'; });
     });
     svcMunOpcoes(document.getElementById('s-q-mun'), localStorage.getItem('sga_svc_mun') || ''); svcErro('s-q-erro');
     mostrar('t-svc-minhas');
+    // conta de cidadão (F147): liga à conta os pedidos deste aparelho e traz os da conta; se a lista mudou, mostra de novo
+    if (!sincronizando && window.ctaSincronizar) { sincronizando = true; ctaSincronizar().then(mudou => { sincronizando = false; if (mudou && document.getElementById('t-svc-minhas').classList.contains('on')) { PILHA.pop(); window.svcMinhas(); } }).catch(() => { sincronizando = false; }); }
   };
 })();
