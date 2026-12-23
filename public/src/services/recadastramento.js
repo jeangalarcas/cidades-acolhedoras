@@ -9,9 +9,12 @@
  * • Camada no mapa com a etapa de cada lote (do plano ou de todos os planos abertos na tela), com legenda; resumo por etapa
  *   e gráfico do andamento por dia (lotes iniciados e recadastrados).
  * • Dados do plano já criado gravam sozinhos (F008); concluir e reabrir o plano são botões, porque liberam ou prendem os lotes.
+ * • Trajeto do aparelho nas visitas (F144: Planalto nº 75; Nova Prata NP44): as posições que o aplicativo registra enquanto o BIC
+ *   de um lote é preenchido, em visitas (lista com início, duração, pontos e comprimento) e no mapa, com as gravações do BIC
+ *   marcadas. O administrador vê os de todos e pode apagá-los com motivo; o recadastrador vê só os dele.
  */
 window.Recadastramento = {
-  _cfg: null, _s: { aba: 'lista' }, _camada: null, _legenda: null, _fonte: null, _onMove: null, _onClique: null,
+  _cfg: null, _s: { aba: 'lista' }, _camada: null, _legenda: null, _fonte: null, _onMove: null, _onClique: null, _trj: null, _tj: null, _tf: null,
   _C() { return window.CadastroMapa; },
   _m() { const C = this._C(); return C && C._map; },
   esc(x) { return this._C().esc(x); },
@@ -132,6 +135,7 @@ window.Recadastramento = {
         '<input type="text" id="rec-pbusca" placeholder="inscrição ou código" style="width:170px"><span style="flex:1"></span>' +
         (adm && ab ? '<button class="cdt-b" id="rec-pclique">＋ Incluir lotes pelo clique no mapa</button>' + (n ? '<button class="cdt-b" id="rec-pcons">＋ Incluir os ' + n + ' lotes da última consulta</button>' : '') : '') + '</div>' +
         '<div id="rec-plotes"></div></div>' +
+      '<details class="rec-cx" id="rec-ptraj"><summary><b>Trajeto do aparelho nas visitas</b> <span class="cdt-cinza">(posições registradas pelo aplicativo enquanto o BIC é preenchido)</span></summary><div id="rec-ptraj-c"></div></details>' +
       '<details class="rec-cx"><summary><b>Histórico do plano</b> <span class="cdt-cinza">(últimos ' + d.eventos.length + ')</span></summary><table class="rec-t"><thead><tr><th>Quando</th><th>Quem</th><th>Lote</th><th>O quê</th></tr></thead><tbody>' +
         d.eventos.map(ev => '<tr><td>' + new Date(ev.em).toLocaleString('pt-BR') + '</td><td>' + E(ev.por_email || '') + '</td><td>' + (ev.lote_id || '') + '</td><td>' + E(this._evento(ev)) + '</td></tr>').join('') + '</tbody></table></details>';
     if (aviso) this._msg(aviso); else this._msg('');
@@ -140,6 +144,8 @@ window.Recadastramento = {
     q('#rec-pmapa').onclick = () => { this.mostrar(d.id); this._ocultar(true); this._voltarBotao('Voltar ao plano'); };
     this._lotes();
     q('#rec-pfil').onchange = () => this._lotes(); q('#rec-pbusca').oninput = () => this._lotes();
+    this._tf = { lote: '', de: '', ate: '' }; this._tj = null;
+    q('#rec-ptraj').addEventListener('toggle', ev => { if (ev.target.open) this._trajetos(); });
     if (!adm) return;
     // dados do plano: gravam sozinhos (F008)
     SalvamentoAutomatico.formulario({ raiz: q('#rec-pdados'), estado: q('#rec-pest'),
@@ -230,6 +236,76 @@ window.Recadastramento = {
   },
 
   /* ── camada no mapa (Planalto nº 46): etapa de cada lote, com legenda ─── */
+  /* ── trajeto do aparelho nas visitas (F144) ───────────────────────────────────────────────────────────────────── */
+  _duracao(s) { return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' s' : ''); },
+  async _trajetos(aviso, erro) {
+    const cx = document.getElementById('rec-ptraj-c'), d = this._d, E = x => this.esc(x), f = this._tf; if (!cx || !d) return;
+    const qs = ['lote', 'de', 'ate'].filter(k => f[k]).map(k => k + '=' + encodeURIComponent(f[k])).join('&');
+    let j;
+    try { j = await this._req('GET', '/plano/' + d.id + '/trajetos' + (qs ? '?' + qs : '')); }
+    catch (e) {
+      if (e.status === 400 && this._tj) { this._tf = this._tj.filtro; const m = cx.querySelector('#rec-tj-msg'); if (m) { m.textContent = e.message; m.style.color = '#b23b00'; } return; }          // filtro recusado: vale o da lista que está na tela
+      cx.innerHTML = '<div class="cdt-nota" id="rec-tj-fora">' + E(e.status === 503 ? 'O registro do trajeto ainda não está habilitado neste ambiente.' : e.message) + '</div>'; return;
+    }
+    this._tj = j; j.filtro = f;
+    const quando = t => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' }), comp = m => m.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' m';
+    cx.innerHTML = '<div class="cdt-nota">O aplicativo registra a posição do aparelho enquanto o BIC de um lote do plano está aberto para preencher e “Minha posição” está ligada, e avisa disso na tela. ' +
+        (j.so_os_meus ? 'Você vê só os seus trajetos.' : 'O administrador vê os trajetos de todos; o recadastrador vê só os dele.') + ' Mais de ' + j.pausa_min + ' minutos sem ponto começam outra visita. ' +
+        'O comprimento é aproximado: depende da precisão do aparelho.</div>' +
+      '<div class="rec-lin" id="rec-tj-filtro"><label>Lote nº <input type="text" id="rec-tj-lote" inputmode="numeric" maxlength="15" style="width:90px" value="' + E(f.lote) + '"></label>' +
+        '<label>De <input type="date" id="rec-tj-de" value="' + E(f.de) + '"></label><label>Até <input type="date" id="rec-tj-ate" value="' + E(f.ate) + '"></label>' +
+        '<button class="cdt-b" id="rec-tj-filtrar">Filtrar</button><span style="flex:1"></span>' +
+        (j.visitas.length || j.envios.length ? '<button class="cdt-b" id="rec-tj-todos">Mostrar todos no mapa</button>' : '') + (j.pode_apagar && j.pontos ? '<button class="cdt-b" id="rec-tj-apagar">Apagar os trajetos…</button>' : '') + '</div>' +
+      '<div id="rec-tj-msg" role="status" style="font-size:12px;min-height:16px;color:' + (erro ? '#b23b00' : '#1f6f43') + '">' + E(aviso || '') + '</div><div id="rec-tj-conf"></div>' +
+      '<div class="cdt-nota" id="rec-tj-resumo">' + j.visitas.length + (j.visitas.length === 1 ? ' visita' : ' visitas') + ', ' + j.pontos + (j.pontos === 1 ? ' ponto' : ' pontos') + ' e ' + j.envios.length +
+        (j.envios.length === 1 ? ' gravação' : ' gravações') + ' do BIC com posição.' + (j.truncado ? ' Só os pontos mais recentes foram trazidos: filtre por lote ou por período.' : '') + '</div>' +
+      (j.visitas.length ? '<div style="max-height:260px;overflow:auto"><table class="rec-t" id="rec-tj-tab"><thead><tr><th>Início</th><th>Lote</th><th>Quem</th><th>Duração</th><th>Pontos</th><th>Comprimento</th><th></th></tr></thead><tbody>' +
+        j.visitas.map((v, i) => '<tr><td>' + quando(v.inicio) + '</td><td>' + v.lote_id + '</td><td>' + E(v.por_email) + '</td><td>' + this._duracao(v.duracao_s) + '</td><td>' + v.pontos + '</td><td>' + comp(v.comprimento_m) + '</td>' +
+          '<td><button class="cdt-b" data-tj-ver="' + i + '">Ver no mapa</button></td></tr>').join('') + '</tbody></table></div>' : '');
+    const q = x => cx.querySelector(x);
+    q('#rec-tj-filtrar').onclick = () => { this._tf = { lote: q('#rec-tj-lote').value.trim(), de: q('#rec-tj-de').value, ate: q('#rec-tj-ate').value }; this._trajetos(); };
+    if (q('#rec-tj-todos')) q('#rec-tj-todos').onclick = () => this._trjNoMapa(null);
+    cx.querySelectorAll('[data-tj-ver]').forEach(b => { b.onclick = () => this._trjNoMapa(Number(b.dataset.tjVer)); });
+    if (q('#rec-tj-apagar')) q('#rec-tj-apagar').onclick = () => {
+      const c = q('#rec-tj-conf'), so = this._tf.lote;
+      c.innerHTML = '<div class="rec-lin"><span>' + (so ? 'Apagar os pontos do trajeto do lote ' + E(so) + ' neste plano' : 'Apagar todos os pontos de trajeto deste plano') + ' (não dá para desfazer).</span>' +
+        '<label>Motivo <input type="text" id="rec-tj-mot" maxlength="300" style="width:260px"></label><button class="cdt-b cdt-pri" id="rec-tj-apok">Apagar</button><button class="cdt-b" id="rec-tj-apno">Cancelar</button></div>';
+      c.querySelector('#rec-tj-apno').onclick = () => { c.innerHTML = ''; };
+      c.querySelector('#rec-tj-apok').onclick = async () => {
+        try { const r = await this._req('DELETE', '/plano/' + d.id + '/trajetos', so ? { motivo: c.querySelector('#rec-tj-mot').value, lote: so } : { motivo: c.querySelector('#rec-tj-mot').value });
+          this._tirarTrajeto(); this._trajetos(r.apagados + (r.apagados === 1 ? ' ponto apagado.' : ' pontos apagados.')); }
+        catch (e) { const m = q('#rec-tj-msg'); m.textContent = e.message; m.style.color = '#b23b00'; }
+      };
+    };
+  },
+  _tirarTrajeto() { const m = this._m(); if (this._trj && m) m.removeLayer(this._trj); this._trj = null; const l = document.getElementById('rec-leg-trj'); if (l) l.remove(); },
+  /** desenha no mapa uma visita (pelo índice na lista) ou todas, sobre os lotes do plano, com as gravações do BIC que têm posição */
+  async _trjNoMapa(qual) {
+    const m = this._m(), L = window.L, j = this._tj, d = this._d; if (!m || !L || !j || !d) return;
+    if (this._fonte !== d.id) await this.mostrar(d.id);
+    this._tirarTrajeto();
+    const g = this._trj = L.featureGroup().addTo(m), vs = qual == null ? j.visitas : [j.visitas[qual]];
+    const hora = t => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
+    vs.forEach(v => {
+      const n = v.linha.length, passo = Math.ceil(n / 400);          // em visita muito longa, desenha um ponto a cada tantos (a linha passa por todos)
+      if (n > 1) L.polyline(v.linha.map(p => [p[1], p[0]]), { color: '#d6336c', weight: 3, opacity: 0.9, className: 'rec-trj-linha', interactive: false }).addTo(g);
+      v.linha.forEach((p, i) => {
+        const pri = i === 0, ult = i === n - 1; if (!pri && !ult && i % passo) return;
+        L.circleMarker([p[1], p[0]], { radius: pri || ult ? 6 : 3, color: '#fff', weight: pri || ult ? 2 : 1, fillColor: pri ? '#2b8a3e' : ult ? '#c92a2a' : '#d6336c', fillOpacity: 1, className: 'rec-trj-ponto' })
+          .bindTooltip((pri ? 'Início · ' : ult ? 'Fim · ' : '') + 'Lote ' + v.lote_id + ' · ' + hora(p[2]) + (p[3] != null ? ' · precisão ' + Math.round(p[3]) + ' m' : '') + ' · ' + v.por_email).addTo(g);
+      });
+    });
+    const envios = qual == null ? j.envios : j.envios.filter(e => e.lote_id === vs[0].lote_id && String(e.por_email || '').toLowerCase() === vs[0].por_email);
+    envios.forEach(e => L.circleMarker([e.lat, e.lon], { radius: 7, color: '#000', weight: 2, fillColor: '#ffd43b', fillOpacity: 1, className: 'rec-trj-bic' })
+      .bindTooltip('BIC gravado · Lote ' + e.lote_id + (e.entidade === 'edificacao' ? ' · edificação ' + e.feicao_id : '') + ' · ' + hora(e.em) + ' · ' + e.campos + (e.campos === 1 ? ' campo' : ' campos') + ' · ' + (e.por_email || '')).addTo(g));
+    const leg = document.querySelector('.rec-legenda #rec-ocultar');
+    if (leg) leg.insertAdjacentHTML('beforebegin', '<span id="rec-leg-trj"><i class="rec-cor" style="background:#d6336c"></i>Trajeto do aparelho<br><i class="rec-cor" style="background:#2b8a3e"></i>Início da visita<br>' +
+      '<i class="rec-cor" style="background:#c92a2a"></i>Fim da visita<br><i class="rec-cor" style="background:#ffd43b"></i>BIC gravado<br></span>');
+    if (g.getLayers().length) m.fitBounds(g.getBounds().pad(0.3), { maxZoom: 20 });
+    this._ocultar(true); this._voltarBotao('Voltar ao plano');
+    this._C()._status(vs.length + (vs.length === 1 ? ' visita' : ' visitas') + ' e ' + envios.length + (envios.length === 1 ? ' gravação' : ' gravações') + ' do BIC no mapa.');
+  },
+
   _estilo(etapa) { const c = this._etapa(etapa).cor; return { color: c, weight: 2, fillColor: c, fillOpacity: 0.55 }; },
   async mostrar(fonte, destaque) {
     const m = this._m(); if (!m || !window.L) return;
@@ -262,6 +338,7 @@ window.Recadastramento = {
   _pintarLote(lid, etapa) { if (!this._camada) return; this._camada.getLayers().forEach(l => { if (l.feature.properties.lote_id === lid) { l.feature.properties.etapa = etapa; l.setStyle(this._estilo(etapa)); } }); },
   _esconder() {
     const m = this._m(); if (this._onMove && m) m.off('moveend', this._onMove); this._onMove = null;
+    this._tirarTrajeto();
     if (this._camada && m) m.removeLayer(this._camada); if (this._legenda && m) m.removeControl(this._legenda); this._camada = null; this._legenda = null; this._fonte = null;
   },
   /** popup do lote na camada: a etapa grava ao mudar (recadastrador ou administrador, plano aberto) */

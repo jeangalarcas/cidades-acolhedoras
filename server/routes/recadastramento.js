@@ -23,6 +23,13 @@
  * O recadastrador só preenche os campos marcados, nos lotes do plano aberto dele; campo sensível, só quem vê dados pessoais
  * (administrador e técnico responsável). Cada gravação vai a cad_bic, a cad_bic_historico (com o motivo) e a rec_bic_envios.
  *
+ * Etapa 3 — trajeto do aparelho durante o preenchimento do BIC (F144: Planalto nº 75; Nova Prata NP44) · regras em
+ * server/recadastramentoTrajeto.js · tabela da migração 2026-12-23_recadastramento_trajeto.sql (sem ela, só estas rotas respondem 503):
+ *   POST   /api/recadastramento/:ibge/plano/:id/lote/:lid/trajeto admin ou o recadastrador · { pontos: [{ lon, lat, precisao_m, em }] } (plano aberto)
+ *   GET    /api/recadastramento/:ibge/plano/:id/trajetos[?lote=&de=&ate=] admin: de todos; o recadastrador: só os dele · visitas e gravações do BIC com posição
+ *   DELETE /api/recadastramento/:ibge/plano/:id/trajetos         admin · { motivo, lote } — apaga os pontos do plano (ou de um lote dele)
+ * O trajeto é dado de localização de uma pessoa: fora o administrador, cada um só lê o próprio.
+ *
  * Regras: um lote fica em um só plano aberto por vez (o banco garante); plano concluído ou excluído não aceita mudança de etapa
  * nem de lotes; o recadastrador é conferido pelo e-mail de login a cada requisição (trocar o recadastrador vale na hora).
  * Lote retirado do cadastro continua no plano e vem marcado. Tudo o que muda entra em rec_eventos, com quem e quando.
@@ -33,6 +40,7 @@ const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 const R = require('../recadastramento');
 const B = require('../recadastramentoBic');
+const T = require('../recadastramentoTrajeto');
 const PERM = require('../permissoes');
 const { vePessoais, anotar } = require('./bic');     // a mesma regra de dados pessoais do BIC: administrador e técnico responsável
 
@@ -349,6 +357,53 @@ router.put('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, 
     return { valores: B.valoresVistos(B.camposDoApp(campos, marcadas, tec).campos, depois), alteradas };
   });
   res.json(Object.assign({ ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, com_posicao: pos.lat != null }, r));
+}));
+
+/* ── etapa 3: trajeto do aparelho durante o preenchimento do BIC (F144) ──────────────────────────────────────────── */
+router.post('/:ibge/plano/:id/lote/:lid/trajeto', exigirLogin, rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
+  const email = String(quem(req) || '').trim().toLowerCase(); if (!email) throw erroHttp(403, 'usuário sem e-mail de login');
+  const p = await planoDe(req, ibge, id); aberto(p);
+  if (!(await db.query(`SELECT 1 FROM rec_plano_lotes WHERE plano_id = $1 AND lote_id = $2`, [id, lid])).rows[0]) throw erroHttp(404, 'o lote não está neste plano');
+  const u = await db.query(`SELECT max(em) AS ultimo, (count(*) FILTER (WHERE em > now() - interval '24 hours'))::int AS dia
+                              FROM rec_trajeto_pontos WHERE plano_id = $1 AND lote_id = $2 AND lower(por_email) = $3`, [id, lid, email]);
+  const enviados = (req.body || {}).pontos, { pontos } = T.conferirPontos(enviados, new Date(), u.rows[0].ultimo ? new Date(u.rows[0].ultimo).getTime() : null);
+  const gravar = pontos.slice(0, Math.max(0, T.MAX_DIA - u.rows[0].dia));
+  if (gravar.length) await db.query(`INSERT INTO rec_trajeto_pontos (cod_ibge, plano_id, lote_id, por_email, lon, lat, precisao_m, em)
+                                     SELECT $1, $2, $3, $4, x.lon, x.lat, x.precisao_m, x.em FROM jsonb_to_recordset($5::jsonb) AS x(lon float8, lat float8, precisao_m float8, em timestamptz)`,
+    [ibge, id, lid, email, JSON.stringify(gravar)]);
+  res.json({ gravados: gravar.length, ignorados: enviados.length - gravar.length, limite: gravar.length < pontos.length });
+}));
+
+router.get('/:ibge/plano/:id/trajetos', exigirLogin, rota(async (req, res, ibge, id) => {
+  const p = await planoDe(req, ibge, id), f = T.filtros(req.query), so = !req.usuario.admin;
+  // as mesmas condições valem para os pontos do trajeto e para as gravações do BIC com posição
+  const par = [id], cond = ['plano_id = $1'];
+  const mais = (sql, v) => { par.push(v); cond.push(sql.replace('?', '$' + par.length)); };
+  if (f.lote != null) mais('lote_id = ?', f.lote);
+  if (f.de) mais('em >= ?', f.de);
+  if (f.ate) mais('em < ?', f.ate);
+  if (so) mais('lower(por_email) = ?', String(quem(req) || '').trim().toLowerCase());
+  const onde = cond.join(' AND ');
+  const t = await db.query(`SELECT lote_id, por_email, lon, lat, precisao_m, em FROM rec_trajeto_pontos WHERE ${onde} ORDER BY em DESC, id DESC LIMIT ${T.MAX_LEITURA + 1}`, par);
+  const e = await db.query(`SELECT lote_id, entidade, feicao_id, cardinality(campos) AS campos, lon, lat, precisao_m, por_email, em FROM rec_bic_envios
+                             WHERE ${onde} AND lat IS NOT NULL ORDER BY em DESC, id DESC LIMIT 2000`, par);
+  const linhas = t.rows.slice(0, T.MAX_LEITURA);
+  res.set('Cache-Control', 'no-store').json({ plano: { id: p.id, nome: p.nome, situacao: p.situacao }, visitas: T.visitas(linhas), pontos: linhas.length, truncado: t.rows.length > T.MAX_LEITURA,
+    envios: e.rows.map(x => ({ lote_id: Number(x.lote_id), entidade: x.entidade, feicao_id: Number(x.feicao_id), campos: x.campos, lon: x.lon, lat: x.lat, precisao_m: x.precisao_m, por_email: x.por_email, em: x.em })),
+    so_os_meus: so, pode_apagar: !!req.usuario.admin, pausa_min: T.PAUSA_VISITA_MS / 60000 });
+}));
+
+router.delete('/:ibge/plano/:id/trajetos', exigirAdmin, rota(async (req, res, ibge, id) => {
+  const c = req.body || {}, m = String(c.motivo || '').replace(/\s+/g, ' ').trim().slice(0, 300); if (m.length < 5) throw erroHttp(400, 'informe o motivo (pelo menos 5 caracteres)');
+  let lote = null; if (c.lote != null) { lote = idDe(c.lote); if (lote == null) throw erroHttp(400, 'lote inválido'); }
+  const n = await transacao(async q => {
+    await planoDe(req, ibge, id, q);
+    const d = await q(`DELETE FROM rec_trajeto_pontos WHERE plano_id = $1 AND ($2::bigint IS NULL OR lote_id = $2::bigint)`, [id, lote]);
+    if (d.rowCount) await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, por_email) VALUES ($1, $2, 'plano', $3, $4)`, [id, lote, 'trajeto do aparelho apagado (' + d.rowCount + ' ponto(s)): ' + m, quem(req)]);
+    return d.rowCount;
+  });
+  res.json({ ok: true, apagados: n });
 }));
 
 module.exports = router;
