@@ -279,6 +279,7 @@ window.addEventListener('load', async function() {
     if (s.expires_at && new Date(s.expires_at*1000) < new Date()) {
       localStorage.removeItem('sga_session'); window.location.href = 'login.html'; return;
     }
+    if (s.cidadao) { window.location.replace('/app/#conta'); return; }   // conta de cidadão do aplicativo (F147): não entra no painel (o servidor também recusa)
     document.getElementById('top-user').textContent = s.email || 'Usuario';
   } catch(e) { window.location.href = 'login.html'; return; }
 

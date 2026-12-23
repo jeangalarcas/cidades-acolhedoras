@@ -65,6 +65,11 @@ async function usuarioDoToken(token) {
     usuario.autocadastro = true;
     const m = parseInt(u.app_metadata.municipio, 10); usuario.municipio = m > 0 ? m : null;
   }
+  // conta de cidadão do aplicativo (F147): também marcada só pelo servidor; não é usuário do painel e só entra nas rotas /api/app
+  if (!usuario.admin && u.app_metadata && u.app_metadata.origem === 'cidadao') {
+    usuario.cidadao = true;
+    const m = parseInt(u.app_metadata.municipio, 10); usuario.municipio = m > 0 ? m : null;
+  }
   if (_cache.size >= MAX_CACHE) _cache.delete(_cache.keys().next().value);
   _cache.set(token, { usuario, ate: agora + TTL_MS });
   return usuario;
@@ -76,12 +81,21 @@ async function usuarioDaRequisicao(req) {
 }
 
 /** Usuário do autocadastro: só rotas do município em que se cadastrou (parâmetro :ibge) e o registro de acessos do painel. */
-const ROTAS_SEM_MUNICIPIO_AUTOCADASTRO = ['/api/acessos', '/api/aparencia', '/api/estilos'];   // aparência e estilos do mapa são só do próprio usuário (F007, F008)
+const ROTAS_SEM_MUNICIPIO_AUTOCADASTRO = ['/api/acessos', '/api/aparencia', '/api/estilos', '/api/app'];   // aparência e estilos do mapa são só do próprio usuário (F007, F008); /api/app/conta diz ao aplicativo que a sessão não é de conta de cidadão (F147)
 function autocadastroPode(req, u) {
   const ibge = req.params && req.params.ibge;
   if (ibge !== undefined) return /^\d{7}$/.test(String(ibge)) && u.municipio != null && parseInt(ibge, 10) === u.municipio;
   return ROTAS_SEM_MUNICIPIO_AUTOCADASTRO.includes(req.baseUrl);
 }
+
+/** Conta de cidadão do aplicativo (F147): só as rotas /api/app e, nas que têm município, só o da conta. */
+function cidadaoPode(req, u) {
+  if (req.baseUrl !== '/api/app') return false;
+  const ibge = req.params && req.params.ibge;
+  return ibge === undefined || (/^\d{7}$/.test(String(ibge)) && u.municipio != null && parseInt(ibge, 10) === u.municipio);
+}
+/** usuário do painel (servidor da prefeitura): nem autocadastro, nem conta de cidadão */
+const ehServidor = u => !!u && !u.autocadastro && !u.cidadao;
 
 /** Projeto do município da rota (F006, server/projeto.js): inativo → só o administrador; restrito → só quem tem perfil no município. */
 async function recusaDoProjeto(req, u) {
@@ -97,6 +111,7 @@ function entrar(projeto) {
       const u = await usuarioDoToken(tokenDe(req));
       if (!u) return res.status(401).json({ erro: 'login necessário' });
       if (u.autocadastro && !autocadastroPode(req, u)) return res.status(403).json({ erro: 'o seu cadastro vale só no município em que foi feito' });
+      if (u.cidadao && !cidadaoPode(req, u)) return res.status(403).json({ erro: 'esta é uma conta de cidadão do aplicativo: ela não dá acesso ao painel nem a outro município', cidadao: true });
       const recusa = projeto ? await recusaDoProjeto(req, u) : null;
       if (recusa) return res.status(403).json({ erro: recusa, projeto: true });
       req.usuario = u;
@@ -108,6 +123,8 @@ function entrar(projeto) {
 }
 const exigirLogin = entrar(true);
 const _loginSemProjeto = entrar(false);
+/** rotas da conta do aplicativo (/api/app): login sem a regra de projeto restrito, que é dos usuários do painel (o projeto inativo fecha o aplicativo em server/projeto.js) */
+const exigirConta = _loginSemProjeto;
 
 /** administrador: conferido antes de qualquer leitura do banco (o projeto não restringe o administrador) */
 function exigirAdmin(req, res, next) {
@@ -120,4 +137,4 @@ function exigirAdmin(req, res, next) {
 /** esquece as validações em cache de um usuário (inativado, perfil mudado): a próxima requisição dele confere de novo */
 function limparCacheDoUsuario(id) { for (const [t, c] of _cache) if (c.usuario && c.usuario.id === id) _cache.delete(t); }
 
-module.exports = { exigirLogin, exigirAdmin, usuarioDaRequisicao, usuarioDoToken, tokenDe, limparCacheDoUsuario, _cache, _autocadastroPode: autocadastroPode };
+module.exports = { exigirLogin, exigirAdmin, exigirConta, ehServidor, usuarioDaRequisicao, usuarioDoToken, tokenDe, limparCacheDoUsuario, _cache, _autocadastroPode: autocadastroPode, _cidadaoPode: cidadaoPode };

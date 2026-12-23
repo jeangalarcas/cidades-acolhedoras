@@ -141,9 +141,11 @@ async function recusaDoProjeto(usuario, ibge) {
   return null;
 }
 
-/** canais públicos do município (sem login): consulta pública, ficha pública, autocadastro e aplicativo do cidadão */
+/** canais públicos do município (sem login): consulta pública, ficha pública, autocadastro e aplicativo do cidadão.
+ *  A configuração (…/publico/campos, …/autocadastro/config, /api/app/…/config) segue com o administrador. */
 const PUBLICO = [/^\/api\/publico\/(\d{7})(?:\/|$)/, /^\/api\/processo\/(\d{7})\/publico\//,
-                 /^\/api\/cadastro\/(\d{7})\/(?:publico\/(?:lote|edificacao)\/|autocadastro\/?$)/];   // a configuração (…/publico/campos, …/autocadastro/config) segue com o administrador
+                 /^\/api\/cadastro\/(\d{7})\/(?:publico\/(?:lote|edificacao)\/|autocadastro\/?$)/,
+                 /^\/api\/app\/(\d{7})\/(?:situacao|conta|camadas?|solicitacao)(?:\/|$)/];   // conta e camadas do aplicativo (F147)
 function bloqueioPublico() {
   return async (req, res, next) => {
     let m = null;

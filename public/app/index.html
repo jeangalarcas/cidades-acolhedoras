@@ -78,6 +78,8 @@ h2{font-size:17px;margin-bottom:8px}
   <button class="btn btn-s" onclick="mostrar('t-consulta')">🔎 Acompanhar protocolo</button>
   <button class="btn btn-s" id="btn-svc" onclick="svcInicio()">📝 Solicitar serviço da prefeitura</button>
   <button class="btn btn-s" id="btn-svc-minhas" onclick="svcMinhas()">📂 Minhas solicitações</button>
+  <button class="btn btn-s" id="btn-conta" onclick="ctaInicio()">👤 Minha conta</button>
+  <button class="btn btn-s" id="btn-mapa" onclick="ctaMapa()">🗺️ Mapa do município</button>
   <button class="btn btn-s" id="btn-srv" onclick="srvInicio()">🏛️ Área do servidor (prefeitura)</button>
   <div class="card" id="card-avisos" style="display:none;margin-top:12px">
     <h2>🔔 Avisos oficiais no celular</h2>
@@ -201,6 +203,9 @@ h2{font-size:17px;margin-bottom:8px}
 <!-- área do servidor (login do SGA): solicitações no mapa, detalhe, tramitar, mensagens internas, novo pedido e impressão (servidor.js) -->
 <div class="tela" id="t-srv"><div id="v-topo"></div><div id="v-corpo"></div><div class="erro" id="v-erro"></div></div>
 <div class="tela" id="t-srv-sol"><div id="v-det"></div><div class="erro" id="v-det-erro"></div></div>
+<!-- conta do cidadão, perfil e mapa com as camadas do município (conta.js; F147) -->
+<div class="tela" id="t-conta"><div id="k-corpo"></div><div class="erro" id="k-erro"></div></div>
+<div class="tela" id="t-mapa"><div id="m-corpo"></div><div class="erro" id="m-erro"></div></div>
 <div id="v-impressao"></div>
 
 <script>
@@ -525,6 +530,9 @@ async function svcApi(caminho, op) {
   op = op || {}; const h = {};
   if (op.json !== undefined) h['Content-Type'] = 'application/json';
   if (op.chave !== false && SVC.sol && SVC.sol.chave) h['X-Chave-Acesso'] = SVC.sol.chave;
+  // conta de cidadão (F147): abre o pedido ligado à conta e, no pedido que veio da conta (sem a chave neste aparelho), entra com o login
+  const tk = window.ctaToken ? ctaToken() : null;
+  if (tk && (op.conta === true || (op.chave !== false && SVC.sol && !SVC.sol.chave))) h.Authorization = 'Bearer ' + tk;
   const r = await fetch(API + '/api/processo/' + (op.ibge || SVC.ibge) + caminho, { method: op.method || 'GET', headers: h, body: op.json !== undefined ? JSON.stringify(op.json) : op.body });
   let j = {}; try { j = await r.json(); } catch (_) {}
   if (!r.ok) throw Object.assign(new Error(j.erro || ('erro ' + r.status)), { dados: j, status: r.status });
@@ -575,9 +583,9 @@ async function svcFluxo(id) {
 async function svcAbrir() {
   const v = id => document.getElementById(id).value;
   try {
-    const r = await svcApi('/publico/solicitacoes', { method: 'POST', chave: false, json: { fluxo_id: SVC.fluxo.id, consentimento: true, observacoes: v('s-obs'),
+    const r = await svcApi('/publico/solicitacoes', { method: 'POST', chave: false, conta: true, json: { fluxo_id: SVC.fluxo.id, consentimento: true, observacoes: v('s-obs'),
       requerente: { nome: v('c-nome'), telefone: v('c-tel'), email: v('c-email'), cpf: v('s-cpf') } } });
-    const x = { ibge: SVC.ibge, codigo: r.codigo, chave: r.chave, servico: SVC.fluxo.nome }; svcGuardar(x);
+    const x = { ibge: SVC.ibge, codigo: r.codigo, chave: r.chave, servico: SVC.fluxo.nome }; if (r.ligado_a_conta) x.ligado = true; svcGuardar(x);
     await svcAbrirSol(x, true);
   } catch (e) { svcErro('s-ab-erro', e.message); }
 }
@@ -591,7 +599,8 @@ async function svcAbrirSol(x, novo) {
   const sit = SVC_SIT[d.situacao] || [d.situacao, '#5c6f66'], f = d.formulario, ed = f && f.editavel;
   let h = '';
   if (novo) h += '<div class="card" id="s-chave"><h2>Guarde estes dados</h2><div class="aviso">Com o código e a chave você acompanha e completa o pedido. A chave não é mostrada de novo.</div>' +
-    '<label>Código</label><div class="proto" id="s-cod-novo">' + svcE(d.codigo) + '</div><label>Chave de acesso</label><div class="proto" id="s-chave-nova">' + svcE(x.chave) + '</div></div>';
+    '<label>Código</label><div class="proto" id="s-cod-novo">' + svcE(d.codigo) + '</div><label>Chave de acesso</label><div class="proto" id="s-chave-nova">' + svcE(x.chave) + '</div>' +
+    (x.ligado ? '<div class="aviso" id="s-ligado">Este pedido também ficou ligado à sua conta: ele aparece em "Minhas solicitações" em qualquer aparelho em que você entrar.</div>' : '') + '</div>';
   h += '<div class="card"><h2>' + svcE(d.servico) + '</h2><div class="aviso">' + svcE(d.codigo) + (d.categoria ? ' · ' + svcE(d.categoria) : '') + '</div>' +
     '<div style="margin-top:8px"><span class="status-pill" id="s-sit" style="background:' + sit[1] + '">' + sit[0] + (d.resultado ? ' — ' + svcE(d.resultado) : '') + '</span></div>' +
     (d.situacao !== 'rascunho' ? '<div style="margin-top:8px" id="s-etapa">Etapa: <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:' + svcE(d.etapa.cor || '#ccc') + '"></span> <b>' + svcE(d.etapa.nome) + '</b></div>' : '') + '</div>';
@@ -689,5 +698,6 @@ if(/iphone|ipad/i.test(navigator.userAgent) && !window.navigator.standalone)
 </script>
 <script src="/app/servicos.js"></script>
 <script src="/app/servidor.js"></script>
+<script src="/app/conta.js"></script>
 </body>
 </html>

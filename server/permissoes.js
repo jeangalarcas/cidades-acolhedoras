@@ -38,6 +38,7 @@ const ibgeDe = req => { const s = String(req.params.ibge || ''); if (!/^\d{7}$/.
 async function acessoDe(usuario, ibge) {
   if (!usuario) return { admin: false, perfil: null, recursos: [] };
   if (usuario.admin) return { admin: true, perfil: null, recursos: TODOS.slice() };
+  if (usuario.cidadao) return { admin: false, perfil: null, recursos: [] };                                       // conta de cidadão do aplicativo (F147): nada do painel
   if (usuario.autocadastro && usuario.municipio !== ibge) return { admin: false, perfil: null, recursos: [] };   // autocadastro: só no município do cadastro
   const pj = await require('./projeto').estado(ibge);                // projeto do município (F006): inativo fecha tudo; restrito exige perfil
   if (pj && pj.status === 'inativo') return { admin: false, perfil: null, recursos: [] };

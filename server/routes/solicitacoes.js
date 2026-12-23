@@ -615,12 +615,30 @@ async function fluxoCidadao(ibge, fid) {
 }
 const PUB = require('../publicoCadastro');
 const naoAchou = () => erroHttp(404, 'solicitação não encontrada ou chave de acesso incorreta');
-/** a solicitação do código, se a chave (cabeçalho X-Chave-Acesso) confere */
-async function acessoPublico(req, ibge) {
+/** conta de cidadão do aplicativo (F147) da requisição, ou null; usuário do painel não conta aqui */
+async function contaCidadao(req) {
+  const auth = require('../auth');
+  if (!auth.tokenDe(req)) return null;
+  const u = await auth.usuarioDaRequisicao(req);
+  return u && u.cidadao ? u : null;
+}
+/** o pedido está ligado à conta? (sem a tabela da conta, não) */
+async function ligadoAConta(u, id, ibge) {
+  try { return (await db.query(`SELECT 1 FROM cid_solicitacoes WHERE usuario_id = $1 AND solicitacao_id = $2 AND cod_ibge = $3`, [String(u.id), id, ibge])).rows.length > 0; }
+  catch (e) { if (e.code === '42P01') return false; throw e; }
+}
+/** a solicitação do código, se a chave (cabeçalho X-Chave-Acesso) confere ou, sem chave, se o pedido está ligado à conta de
+ *  cidadão que fez a requisição (F147: "Minhas solicitações" em outro aparelho). `soChave`: só a chave serve (para ligar o pedido à conta). */
+async function acessoPublico(req, ibge, op) {
   const id = S.idDoCodigo(req.params.codigo), chave = req.get('X-Chave-Acesso');
-  if (!id || !chave) throw naoAchou();
-  const a = await db.query(`SELECT a.chave_hash FROM proc_solic_acessos a JOIN proc_solicitacoes s ON s.id = a.solicitacao_id WHERE a.solicitacao_id = $1 AND s.cod_ibge = $2`, [id, ibge]);
-  if (!a.rows[0] || !S.chaveConfere(chave, a.rows[0].chave_hash)) { limite(req, 'chave', 30); throw naoAchou(); }
+  if (!id) throw naoAchou();
+  if (!chave) {
+    const u = op && op.soChave ? null : await contaCidadao(req);
+    if (!u || !(await ligadoAConta(u, id, ibge))) throw naoAchou();
+  } else {
+    const a = await db.query(`SELECT a.chave_hash FROM proc_solic_acessos a JOIN proc_solicitacoes s ON s.id = a.solicitacao_id WHERE a.solicitacao_id = $1 AND s.cod_ibge = $2`, [id, ibge]);
+    if (!a.rows[0] || !S.chaveConfere(chave, a.rows[0].chave_hash)) { limite(req, 'chave', 30); throw naoAchou(); }
+  }
   const sol = await solDe(ibge, id), ver = await versaoDe(sol.fluxo_id, sol.versao);
   if (S.codigo(sol.aberta_em, sol.id) !== String(req.params.codigo).trim() && !/^\d+$/.test(String(req.params.codigo).trim())) throw naoAchou();
   return { sol, ver };
@@ -649,7 +667,13 @@ router.post('/:ibge/publico/solicitacoes', rotaPub(async (req, res, ibge) => {
   const sid = Number(rows[0].id);
   await db.query(`INSERT INTO proc_solic_acessos (solicitacao_id, chave_hash, consentimento_em) VALUES ($1, $2, now())`, [sid, S.resumoChave(chave)]);
   await evento(sid, 'abertura', { para_etapa: ini, texto: 'rascunho aberto pelo aplicativo no serviço ' + ver.nome, por: POR_APP });
-  res.status(201).json({ codigo: S.codigo(rows[0].aberta_em, sid), chave });
+  // aberto com a conta de cidadão deste município (F147): o pedido já fica ligado à conta, para aparecer em outro aparelho
+  const conta = await contaCidadao(req); let ligado = false;
+  if (conta && conta.municipio === ibge) {
+    try { await db.query(`INSERT INTO cid_solicitacoes (usuario_id, solicitacao_id, cod_ibge) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [String(conta.id), sid, ibge]); ligado = true; }
+    catch (e) { if (e.code !== '42P01') throw e; }
+  }
+  res.status(201).json({ codigo: S.codigo(rows[0].aberta_em, sid), chave, ligado_a_conta: ligado });
 }));
 /** o que o requerente vê: etapa, situação, histórico sem dados de outras pessoas, o formulário dele, o parecer e o imóvel */
 router.get('/:ibge/publico/solicitacao/:codigo', rotaPub(async (req, res, ibge) => {

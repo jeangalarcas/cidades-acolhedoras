@@ -97,12 +97,12 @@ const chaveOk = (req) =>
 
 /* Acesso do gestor aos dados pessoais: login do operador (preferido — fica registrado
    quem consultou) ou, na transição, a chave de operação antiga. */
-const { usuarioDaRequisicao } = require('../auth');
+const { usuarioDaRequisicao, ehServidor } = require('../auth');
 const acessos = require('./acessos');
 const { assinarFotos } = require('../fotosAssinadas');
 async function gestorOk(req) {
   const u = await usuarioDaRequisicao(req);
-  if (u && !u.autocadastro) { req.usuario = u; return true; }   // quem se autocadastrou não é gestor dos relatos (F017)
+  if (ehServidor(u)) { req.usuario = u; return true; }   // quem se autocadastrou (F017) e a conta de cidadão do aplicativo (F147) não são gestores dos relatos
   return !!chaveOk(req);
 }
 
