@@ -1,6 +1,7 @@
 /* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162), plano de trabalho do
    recadastrador (F142; Planalto nº 45 e 46), BIC preenchido pelo aplicativo (F143; Planalto nº 47), trajeto do aparelho
-   durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44) e fotos do imóvel ligadas ao cadastro (F146; Planalto nº 55).
+   durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44), fotos do imóvel ligadas ao cadastro (F146; Planalto nº 55)
+   e mapa do plano que gira e inclina (F146; Planalto nº 52).
    Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
    Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
    fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
@@ -311,7 +312,7 @@
   /* ── recadastramento: os planos de trabalho do usuário (F142: Planalto nº 45 e 46) ───────────────────────────────
      O plano é criado no SIGWEB pelo administrador e ligado ao e-mail de login do recadastrador; aqui ele vê os lotes no mapa,
      com a etapa de cada um e a própria posição, e marca a etapa (a posição do aparelho vai junto, se o aparelho permitir). */
-  const R = { cfg: null, plano: null, geo: null, mapa: null, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null };
+  const R = { cfg: null, plano: null, geo: null, mapa: null, gl: null, glOk: false, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null, girar: false, vista: null, seq: 0 };
   async function apiRec(metodo, caminho, corpo) {
     const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
     const fd = corpo instanceof FormData, h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined && !fd) h['Content-Type'] = 'application/json';          // no envio de arquivo o navegador põe o tipo
@@ -322,7 +323,7 @@
     return j;
   }
   const etapa = id => (R.cfg.etapas.find(e => e.id === id) || { nome: id, cor: '#999' });
-  function recParar() { trjParar(); if (R.vigia != null && navigator.geolocation) navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.mapa) { R.mapa.remove(); R.mapa = null; } }
+  function recParar() { trjParar(); if (R.vigia != null && navigator.geolocation) navigator.geolocation.clearWatch(R.vigia); R.vigia = null; mapaTirar(); }
   function barra(r) {
     return '<div style="display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden;background:#eef1ef;margin-top:6px">' + R.cfg.etapas.filter(e => r.por_etapa[e.id]).map(e => '<span style="flex:' + r.por_etapa[e.id] + ';background:' + e.cor + '"></span>').join('') + '</div>' +
       '<div class="aviso" style="margin-top:4px">' + R.cfg.etapas.map(e => '<span style="white-space:nowrap;margin-right:8px">' + chip(e.cor, e.nome) + ' <b>' + (r.por_etapa[e.id] || 0) + '</b></span>').join('') + '</div>';
@@ -345,14 +346,23 @@
     const p = R.plano;
     corpo.innerHTML = '<div class="card"><button class="btn btn-s" id="v-rvolta" style="padding:6px;width:auto">← Planos</button><h2 style="margin-top:8px">' + E(p.nome) + '</h2>' +
         '<div class="aviso">' + (p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
-        '<div id="v-rmapa" style="height:300px;border-radius:10px;margin-top:10px;background:#e7efeb"></div>' +
-        '<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><button class="btn btn-s" id="v-rpos" style="padding:7px;width:auto">📍 Minha posição</button><span class="aviso" id="v-rposmsg"></span></div></div>' +
+        '<div id="v-rmapa" style="' + MAPA_CSS + '"></div>' +
+        '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="btn btn-s" id="v-rpos" style="padding:7px;width:auto">📍 Minha posição</button>' +
+          '<button class="btn btn-s" id="v-rgira" style="padding:7px;width:auto"></button><span class="aviso" id="v-rposmsg"></span></div>' +
+        '<div id="v-rgctl" style="display:none;margin-top:6px"><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          [['esq', '⟲', 'Girar o mapa para a esquerda'], ['dir', '⟳', 'Girar o mapa para a direita'], ['mais', 'Inclinar +', 'Inclinar mais o mapa'], ['menos', 'Inclinar −', 'Inclinar menos o mapa'], ['norte', '⬆ Norte', 'Voltar o norte para cima, sem inclinação']]
+            .map(b => '<button class="btn btn-s" data-vrg="' + b[0] + '" aria-label="' + b[2] + '" title="' + b[2] + '" style="padding:7px 10px;width:auto">' + b[1] + '</button>').join('') +
+          '<span class="aviso" id="v-rgest"></span></div>' +
+          '<div class="aviso" style="margin-top:4px">Com dois dedos: torça para girar o mapa e arraste os dois para cima ou para baixo para inclinar.</div></div>' +
+        '<div class="aviso" id="v-rgmsg" style="color:#b23b00"></div></div>' +
       '<div class="card" id="v-rlote" style="display:none"></div><div class="card" id="v-rbic" style="display:none"></div><div class="card" id="v-rfot" style="display:none"></div>' +
       '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select><div id="v-rlista"></div></div>';
     document.getElementById('v-rvolta').onclick = () => abrirAba('rec');
     document.getElementById('v-rfil').onchange = recLista;
     document.getElementById('v-rpos').onclick = recPosicao;
-    R.bicLid = null;
+    document.getElementById('v-rgira').onclick = recGirar;
+    corpo.querySelectorAll('[data-vrg]').forEach(b => { b.onclick = () => girarPasso(b.dataset.vrg); });
+    R.bicLid = null; R.lid = null; R.vista = null;
     recLista(); await recMapa();
   }
   function recLista() {
@@ -362,28 +372,140 @@
       ' · ' + E(etapa(x.etapa).nome) + (x.observacao ? ' <span class="aviso">· ' + E(x.observacao) + '</span>' : '') + '</div>').join('') || '<div class="aviso">Nenhum lote com este filtro.</div>';
     el.querySelectorAll('[data-vrlote]').forEach(d => { d.onclick = () => recLote(+d.dataset.vrlote, true); });
   }
-  async function recMapa() {
-    let L; try { L = await svcCarregarLeaflet(); } catch (e) { const m = document.getElementById('v-rmapa'); if (m) m.textContent = e.message; return; }
-    if (!document.getElementById('v-rmapa')) return;
-    R.mapa = L.map('v-rmapa').setView([-29.2, -51.3], 15);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(R.mapa);
-    R.camada = L.geoJSON(R.geo, { style: f => ({ color: etapa(f.properties.etapa).cor, weight: 2, fillColor: etapa(f.properties.etapa).cor, fillOpacity: 0.55 }),
-      onEachFeature: (f, l) => { l.on('click', () => recLote(f.properties.lote_id, false)); l.bindTooltip('Lote ' + f.properties.lote_id + ' · ' + etapa(f.properties.etapa).nome); } }).addTo(R.mapa);
-    if (R.camada.getLayers().length) R.mapa.fitBounds(R.camada.getBounds().pad(0.1), { maxZoom: 18 });
+  /* ── o mapa do plano: simples (Leaflet) ou o que gira e inclina (MapLibre GL JS; F146: Planalto nº 52) ───────────
+     O mapa simples é o padrão e funciona em qualquer aparelho. "Girar e inclinar" troca para o MapLibre GL JS (a mesma versão do
+     mapa 3D do painel, carregada do unpkg só quando é pedida), no mesmo lugar e na mesma escala: gira e inclina com dois dedos,
+     com o botão direito do mouse ou pelos botões. A escolha fica guardada no aparelho. Sem WebGL ou sem a biblioteca, fica o simples. */
+  const MAPA_CSS = 'height:300px;border-radius:10px;margin-top:10px;background:#e7efeb', K_GIRAR = 'sga_rec_girar', PASSO = 15;
+  const ML = 'https://unpkg.com/maplibre-gl@5.24.2/dist/';
+  let mlLib = null;
+  try { R.girar = localStorage.getItem(K_GIRAR) === '1'; } catch (_) {}
+  function carregarML() {
+    if (window.maplibregl) return Promise.resolve();
+    if (!mlLib) mlLib = new Promise((ok, falhou) => {
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = ML + 'maplibre-gl.css'; document.head.appendChild(css);
+      const sc = document.createElement('script'); sc.src = ML + 'maplibre-gl.js';
+      sc.onload = () => ok(); sc.onerror = () => { mlLib = null; falhou(new Error('Não foi possível carregar o mapa que gira e inclina (sem internet?). Fica o mapa simples.')); };
+      document.head.appendChild(sc);
+    });
+    return mlLib;
+  }
+  const temWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (_) { return false; } };
+  const emZoom = new WeakSet();          // mapas simples no meio de uma animação de zoom
+  function mapaTirar() {
+    const m = R.mapa;
+    // o Leaflet retirado no meio de uma animação de zoom dá erro quando a animação termina: nesse caso, sai quando ela acabar
+    if (m) { if (emZoom.has(m)) m.once('zoomend', () => m.remove()); else m.remove(); }
+    if (R.gl) R.gl.remove();
+    R.mapa = R.gl = R.camada = R.eu = null; R.glOk = false;
+  }
+  /** quadro novo para o mapa: cada motor deixa classes e estilos no quadro que usou */
+  function mapaQuadro() { const v = document.getElementById('v-rmapa'); if (!v) return null; const n = document.createElement('div'); n.id = 'v-rmapa'; n.style.cssText = MAPA_CSS; v.replaceWith(n); return n; }
+  /** centro e zoom na escala do mapa simples (o MapLibre conta o zoom com blocos de 512 px: um a menos) */
+  function vistaAtual() {
+    const m = R.mapa || R.gl; if (!m) return null;
+    const c = m.getCenter(); return { lat: c.lat, lon: c.lng, zoom: m.getZoom() + (R.gl ? 1 : 0) };
+  }
+  function caixaDe(geometrias) {
+    let w = 180, s = 90, e = -180, n = -90;
+    const anda = c => { if (typeof c[0] === 'number') { w = Math.min(w, c[0]); e = Math.max(e, c[0]); s = Math.min(s, c[1]); n = Math.max(n, c[1]); } else c.forEach(anda); };
+    geometrias.forEach(g => g && anda(g.coordinates));
+    return w <= e ? [[w, s], [e, n]] : null;
+  }
+  const feicaoDe = lid => ((R.geo && R.geo.features) || []).find(f => f.properties.lote_id === lid);
+  /** no MapLibre, o estilo só aceita mudança depois de carregado */
+  function glPronto(fn) { if (R.glOk) fn(R.gl); else if (R.gl) R.gl.once('load', () => fn(R.gl)); }
+  async function recMapa(vista) {
+    const seq = ++R.seq, msg = document.getElementById('v-rgmsg');
+    if (R.girar) {
+      let falta = temWebGL() ? '' : 'Este aparelho não desenha o mapa que gira e inclina (WebGL indisponível). Fica o mapa simples.';
+      if (!falta) try { await carregarML(); } catch (e) { falta = e.message; }
+      if (seq !== R.seq) return;
+      if (!falta) try { mapaGl(vista); } catch (e) { falta = 'Este aparelho não conseguiu abrir o mapa que gira e inclina. Fica o mapa simples.'; }
+      if (falta) { R.girar = false; try { localStorage.setItem(K_GIRAR, '0'); } catch (_) {} }
+      if (msg) msg.textContent = falta;
+    }
+    if (!R.girar) {
+      let L; try { L = await svcCarregarLeaflet(); } catch (e) { const m = document.getElementById('v-rmapa'); if (m) m.textContent = e.message; return; }
+      if (seq !== R.seq) return;
+      const el = mapaQuadro(); if (!el) return;
+      R.mapa = L.map(el).setView(vista ? [vista.lat, vista.lon] : [-29.2, -51.3], vista ? Math.round(vista.zoom) : 15);          // acima do 19 o Leaflet fica no 19, o máximo dos blocos do fundo
+      const m = R.mapa; m.on('zoomanim', () => emZoom.add(m)); m.on('zoomend', () => emZoom.delete(m));
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(R.mapa);
+      R.camada = L.geoJSON(R.geo, { style: f => ({ color: etapa(f.properties.etapa).cor, weight: 2, fillColor: etapa(f.properties.etapa).cor, fillOpacity: 0.55 }),
+        onEachFeature: (f, l) => { l.on('click', () => recLote(f.properties.lote_id, false)); l.bindTooltip('Lote ' + f.properties.lote_id + ' · ' + etapa(f.properties.etapa).nome); } }).addTo(R.mapa);
+      if (!vista && R.camada.getLayers().length) R.mapa.fitBounds(R.camada.getBounds().pad(0.1), { maxZoom: 18 });
+    }
+    girarTela(); if (R.lid != null) recDestacar(R.lid, false); if (R.vigia != null) euMostrar();
+  }
+  function mapaGl(vista) {
+    const el = mapaQuadro(); if (!el) return;
+    const cores = ['match', ['get', 'etapa']]; R.cfg.etapas.forEach(e => cores.push(e.id, e.cor)); cores.push('#999');
+    const cx = caixaDe(R.geo.features.map(f => f.geometry));
+    const onde = vista ? { center: [vista.lon, vista.lat], zoom: vista.zoom - 1 } : cx ? { bounds: cx, fitBoundsOptions: { padding: 24, maxZoom: 17 } } : { center: [-51.3, -29.2], zoom: 14 };
+    const gl = new maplibregl.Map(Object.assign({ container: el, maxZoom: 20, attributionControl: { compact: true }, style: { version: 8,
+      sources: { osm: { type: 'raster', tiles: ['a', 'b', 'c'].map(x => 'https://' + x + '.tile.openstreetmap.org/{z}/{x}/{y}.png'), tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' }, lotes: { type: 'geojson', data: R.geo } },
+      layers: [{ id: 'osm', type: 'raster', source: 'osm' },
+        { id: 'lotes-f', type: 'fill', source: 'lotes', paint: { 'fill-color': cores, 'fill-opacity': 0.55 } },
+        { id: 'lotes-l', type: 'line', source: 'lotes', paint: { 'line-color': cores, 'line-width': 2 } },
+        { id: 'lotes-sel', type: 'line', source: 'lotes', filter: ['==', ['get', 'lote_id'], -1], paint: { 'line-color': '#000', 'line-width': 4 } }] } }, onde));
+    gl.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    gl.once('load', () => { if (R.gl === gl) R.glOk = true; });
+    gl.on('click', 'lotes-f', e => { if (e.features && e.features[0]) recLote(e.features[0].properties.lote_id, false); });
+    gl.on('rotate', girarTela); gl.on('pitch', girarTela);
+    R.gl = gl;
+  }
+  /** o botão, os controles e o rumo (para onde aponta o alto da tela, em graus a partir do norte) e a inclinação do mapa */
+  function girarTela() {
+    const b = document.getElementById('v-rgira'), c = document.getElementById('v-rgctl'), e = document.getElementById('v-rgest'); if (!b) return;
+    b.textContent = R.gl ? '🗺 Mapa simples' : '🧭 Girar e inclinar'; c.style.display = R.gl ? '' : 'none';
+    if (R.gl) e.textContent = 'Rumo ' + (Math.round(((R.gl.getBearing() % 360) + 360) % 360) % 360) + '° · inclinação ' + Math.round(R.gl.getPitch()) + '°';
+  }
+  function girarPasso(o) {
+    const gl = R.gl; if (!gl) return;
+    if (o === 'norte') gl.jumpTo({ bearing: 0, pitch: 0 });
+    else if (o === 'esq' || o === 'dir') gl.jumpTo({ bearing: gl.getBearing() + (o === 'esq' ? PASSO : -PASSO) });
+    else gl.jumpTo({ pitch: gl.getPitch() + (o === 'mais' ? PASSO : -PASSO) });          // o MapLibre segura a inclinação entre 0° e o máximo dele (60°)
+  }
+  /** troca de mapa no mesmo lugar e na mesma escala; tocar de novo enquanto o mapa que gira ainda está vindo desiste da troca */
+  async function recGirar() {
+    R.vista = vistaAtual() || R.vista; R.girar = !R.girar; try { localStorage.setItem(K_GIRAR, R.girar ? '1' : '0'); } catch (_) {}
+    mapaTirar(); await recMapa(R.vista);
+  }
+  /** o lote escolhido com o contorno preto; enquadrar leva o mapa até ele (no que gira, sem mudar o rumo nem a inclinação) */
+  function recDestacar(lid, enquadrar) {
+    if (R.gl) {
+      const f = feicaoDe(lid), cx = f && enquadrar && caixaDe([f.geometry]);
+      glPronto(gl => gl.setFilter('lotes-sel', ['==', ['get', 'lote_id'], lid]));
+      if (cx) R.gl.fitBounds(cx, { padding: 30, maxZoom: 18, bearing: R.gl.getBearing(), duration: 0 });
+      return;
+    }
+    const l = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid);
+    if (l && R.mapa) { R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor })); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
+  }
+  /** a posição do aparelho no mapa que estiver aberto */
+  function euMostrar() {
+    if (!R.pos) return;
+    if (R.gl) {
+      if (!R.eu) { const d = document.createElement('div'); d.className = 'v-reu'; d.title = 'Você está aqui'; d.style.cssText = 'width:16px;height:16px;border-radius:50%;background:#d6336c;border:3px solid #fff;box-shadow:0 0 3px rgba(0,0,0,.5)';
+        R.eu = new maplibregl.Marker({ element: d }).setLngLat([R.pos.lon, R.pos.lat]).addTo(R.gl); }
+      else R.eu.setLngLat([R.pos.lon, R.pos.lat]);
+    } else if (R.mapa) {
+      if (!R.eu) R.eu = window.L.circleMarker([R.pos.lat, R.pos.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#d6336c', fillOpacity: 1 }).addTo(R.mapa).bindTooltip('Você está aqui');
+      else R.eu.setLatLng([R.pos.lat, R.pos.lon]);
+    }
   }
   /** acompanha a posição do aparelho (Planalto nº 51) e a guarda para ir junto com a marcação da etapa */
   function recPosicao() {
     const msg = document.getElementById('v-rposmsg');
     if (!navigator.geolocation) { if (msg) msg.textContent = 'O aparelho não informa a posição.'; return; }
-    if (R.vigia != null) { navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.eu && R.mapa) R.mapa.removeLayer(R.eu); R.eu = null; if (msg) msg.textContent = ''; trjEnviar(); trjAviso(); return; }
+    if (R.vigia != null) { navigator.geolocation.clearWatch(R.vigia); R.vigia = null; if (R.eu) R.eu.remove(); R.eu = null; if (msg) msg.textContent = ''; trjEnviar(); trjAviso(); return; }
     if (msg) msg.textContent = 'Procurando a posição…';
     R.vigia = navigator.geolocation.watchPosition(p => {
       R.pos = { lon: p.coords.longitude, lat: p.coords.latitude, precisao_m: p.coords.accuracy };
       trjPonto(R.pos);
       if (msg) msg.textContent = 'Precisão de ' + Math.round(p.coords.accuracy) + ' m.';
-      if (!R.mapa) return;
-      if (!R.eu) R.eu = window.L.circleMarker([R.pos.lat, R.pos.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#d6336c', fillOpacity: 1 }).addTo(R.mapa).bindTooltip('Você está aqui');
-      else R.eu.setLatLng([R.pos.lat, R.pos.lon]);
+      euMostrar();
     }, e => { if (msg) msg.textContent = 'Sem a posição: ' + (e.code === 1 ? 'permissão negada no aparelho.' : 'sinal indisponível.'); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
     trjAviso();
   }
@@ -402,8 +524,7 @@
     document.getElementById('v-rfotab').onclick = () => recFotos(lid);
     if (R.fotLid !== lid) { const ff = document.getElementById('v-rfot'); R.fotLid = null; if (ff) { ff.style.display = 'none'; ff.innerHTML = ''; } }     // as fotos abertas eram de outro lote
     if (R.bicLid !== lid) { const bb = document.getElementById('v-rbic'); R.bicLid = null; trjParar(); if (bb) { bb.style.display = 'none'; bb.innerHTML = ''; } }     // o BIC aberto era de outro lote
-    const l = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid);
-    if (l && R.mapa) { R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor })); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
+    recDestacar(lid, enquadrar);
     box.scrollIntoView({ block: 'nearest' });
   }
   async function recMarcar(lid, et) {
@@ -413,7 +534,8 @@
       const r = await apiRec('PUT', '/plano/' + R.plano.id + '/lote/' + lid, c), x = R.plano.lotes.find(y => y.lote_id === lid);
       const antes = x.etapa; x.etapa = et; x.observacao = c.observacao.trim() || null;
       if (antes !== et) { R.plano.resumo.por_etapa[antes]--; R.plano.resumo.por_etapa[et]++; document.getElementById('v-rbarra').innerHTML = barra(R.plano.resumo); }
-      const f = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid); if (f) f.feature.properties.etapa = et;
+      const f = feicaoDe(lid); if (f) f.properties.etapa = et;          // a mesma feição que o mapa simples desenha
+      glPronto(gl => gl.getSource('lotes').setData(R.geo));
       recLista(); recLote(lid, false);
       document.getElementById('v-rest').textContent = r.nada ? 'Nada mudou.' : 'Salvo às ' + new Date().toLocaleTimeString('pt-BR') + (c.lat != null ? ' (com a posição do aparelho).' : '.');
       document.getElementById('v-rest').style.color = '#1f6f43';
