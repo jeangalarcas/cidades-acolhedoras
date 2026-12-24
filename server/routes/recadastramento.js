@@ -53,6 +53,7 @@ const F = require('../recadastramentoFotos');
 const A = require('../armazenamento');
 const multer = require('multer');
 const PERM = require('../permissoes');
+const OFF = require('../recadastramentoOffline');
 const { vePessoais, anotar } = require('./bic');     // a mesma regra de dados pessoais do BIC: administrador e técnico responsável
 
 const erroHttp = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});
@@ -148,13 +149,18 @@ router.get('/:ibge/plano/:id', exigirLogin, rota(async (req, res, ibge, id) => {
                               FROM rec_eventos e JOIN rec_plano_lotes pl ON pl.plano_id = e.plano_id AND pl.lote_id = e.lote_id
                              WHERE e.plano_id = $1 AND e.tipo = 'etapa' GROUP BY e.lote_id`, [id]);
   const ev = await db.query(`SELECT id, lote_id, tipo, etapa_anterior, etapa_nova, observacao, lon, lat, precisao_m, por_email, em FROM rec_eventos WHERE plano_id = $1 ORDER BY em DESC, id DESC LIMIT 100`, [id]);
+  // envios adiados (F145): quando o servidor recebeu o que foi marcado sem sinal (a tabela pode ainda não existir neste ambiente)
+  const adiado = {};
+  try {
+    (await db.query(`SELECT evento_id, recebido_em FROM rec_offline_envios WHERE plano_id = $1 AND evento_id = ANY($2::bigint[])`, [id, ev.rows.map(e => e.id)])).rows.forEach(x => { adiado[x.evento_id] = x.recebido_em; });
+  } catch (e) { if (e.code !== '42P01') throw e; }
   const lotes = l.rows.map(r => ({ lote_id: Number(r.lote_id), etapa: r.etapa, observacao: r.observacao, atualizado_em: r.atualizado_em, atualizado_por_email: r.atualizado_por_email,
     inscricao: r.inscricao, cod_lote: r.cod_lote, retirado: r.retirado, lon: r.lon == null ? null : Number(r.lon), lat: r.lat == null ? null : Number(r.lat) }));
   const cont = {}; lotes.forEach(x => { cont[x.etapa] = (cont[x.etapa] || 0) + 1; });
   res.set('Cache-Control', 'no-store').json(Object.assign(p, {
     resumo: R.resumo(Object.keys(cont).map(k => ({ etapa: k, n: cont[k] }))), lotes,
     serie: R.serie(s.rows, p.criado_em, new Date()),
-    eventos: ev.rows.map(e => Object.assign({}, e, { id: Number(e.id), lote_id: e.lote_id == null ? null : Number(e.lote_id) })),
+    eventos: ev.rows.map(e => Object.assign({}, e, { id: Number(e.id), lote_id: e.lote_id == null ? null : Number(e.lote_id), recebido_em: adiado[e.id] || null })),
     pode_editar: !!req.usuario.admin, pode_marcar: p.situacao === 'aberto' }));
 }));
 
@@ -225,16 +231,39 @@ router.delete('/:ibge/plano/:id/lote/:lid', exigirAdmin, rota(async (req, res, i
 
 router.put('/:ibge/plano/:id/lote/:lid', exigirLogin, rota(async (req, res, ibge, id) => {
   const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
-  const o = R.conferirEtapa(req.body), email = quem(req);
+  // envio adiado (F145): o que foi marcado sem sinal chega depois, com a chave e a hora do aparelho
+  const o = R.conferirEtapa(req.body), off = OFF.conferirOffline(req.body && req.body.offline, Date.now()), email = quem(req);
   const r = await transacao(async q => {
     const p = await planoDe(req, ibge, id, q); aberto(p);
-    const a = await q(`SELECT etapa, observacao FROM rec_plano_lotes WHERE plano_id = $1 AND lote_id = $2 FOR UPDATE`, [id, lid]);
+    const a = await q(`SELECT etapa, observacao, atualizado_em, atualizado_por_email FROM rec_plano_lotes WHERE plano_id = $1 AND lote_id = $2 FOR UPDATE`, [id, lid]);
     if (!a.rows[0]) throw erroHttp(404, 'o lote não está neste plano');
-    if (a.rows[0].etapa === o.etapa && (a.rows[0].observacao || null) === o.observacao) return { nada: true, etapa: o.etapa };
-    await q(`UPDATE rec_plano_lotes SET etapa = $3, observacao = $4, atualizado_por_email = $5, atualizado_em = now() WHERE plano_id = $1 AND lote_id = $2`, [id, lid, o.etapa, o.observacao, email]);
-    await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, etapa_anterior, etapa_nova, observacao, lon, lat, precisao_m, por_email) VALUES ($1, $2, 'etapa', $3, $4, $5, $6, $7, $8, $9)`,
-      [id, lid, a.rows[0].etapa, o.etapa, o.observacao, o.lon, o.lat, o.precisao_m, email]);
-    return { etapa: o.etapa, anterior: a.rows[0].etapa };
+    let conflito = false;
+    if (off) {
+      const ja = await q(`SELECT plano_id, lote_id, resultado FROM rec_offline_envios WHERE chave = $1`, [off.chave]);
+      if (ja.rows[0]) {
+        if (Number(ja.rows[0].plano_id) !== id || Number(ja.rows[0].lote_id) !== lid) throw erroHttp(409, 'a chave deste envio já foi usada em outro lote');
+        return Object.assign({}, ja.rows[0].resultado, { repetido: true });
+      }
+      conflito = OFF.conflito(a.rows[0].atualizado_em, off.feito_em);
+      if (conflito && !off.forcar) {
+        throw erroHttp(409, 'o lote foi alterado depois desta marcação' + (a.rows[0].atualizado_por_email ? ', por ' + a.rows[0].atualizado_por_email : ''),
+          { dados: { conflito: true, etapa_atual: a.rows[0].etapa, atualizado_em: a.rows[0].atualizado_em, atualizado_por_email: a.rows[0].atualizado_por_email } });
+      }
+    }
+    const nada = a.rows[0].etapa === o.etapa && (a.rows[0].observacao || null) === o.observacao;
+    // a hora do fato é a do aparelho; gravado por cima de uma alteração mais nova ("enviar mesmo assim"), vale a hora em que chegou
+    const em = off && !conflito ? off.feito_em : null;
+    let evento = null;
+    if (!nada) {
+      await q(`UPDATE rec_plano_lotes SET etapa = $3, observacao = $4, atualizado_por_email = $5, atualizado_em = COALESCE($6::timestamptz, now()) WHERE plano_id = $1 AND lote_id = $2`, [id, lid, o.etapa, o.observacao, email, em]);
+      evento = (await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, etapa_anterior, etapa_nova, observacao, lon, lat, precisao_m, por_email, em)
+                         VALUES ($1, $2, 'etapa', $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, now())) RETURNING id`,
+        [id, lid, a.rows[0].etapa, o.etapa, o.observacao, o.lon, o.lat, o.precisao_m, email, em])).rows[0].id;
+    }
+    const resp = nada ? { nada: true, etapa: o.etapa } : { etapa: o.etapa, anterior: a.rows[0].etapa };
+    if (off) await q(`INSERT INTO rec_offline_envios (cod_ibge, plano_id, lote_id, tipo, chave, feito_em, por_email, evento_id, resultado) VALUES ($1, $2, $3, 'etapa', $4, $5, $6, $7, $8)`,
+      [ibge, id, lid, off.chave, off.feito_em, email, evento, JSON.stringify(resp)]);
+    return resp;
   });
   res.json(r);
 }));
