@@ -170,7 +170,7 @@ window.Recadastramento = {
       (ev.recebido_em ? ' · marcado sem sinal no aparelho; recebido em ' + new Date(ev.recebido_em).toLocaleString('pt-BR') : '');
     if (ev.tipo === 'inclusao') return 'incluído no plano';
     if (ev.tipo === 'retirada') return 'tirado do plano (estava ' + n(ev.etapa_anterior) + ')';
-    return ev.observacao || ev.tipo;
+    return (ev.observacao || ev.tipo) + (ev.recebido_em ? ' · feito sem sinal no aparelho; recebido em ' + new Date(ev.recebido_em).toLocaleString('pt-BR') : '');          // foto tirada sem rede (F145)
   },
   async _incluir(id, corpo, pular) {
     try {

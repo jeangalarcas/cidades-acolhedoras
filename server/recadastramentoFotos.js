@@ -25,6 +25,12 @@ function posicaoDoEnvio(c) {
   return { lon: v('lon'), lat: v('lat'), precisao_m: v('precisao_m') };
 }
 
+/** foto tirada sem sinal e enviada depois (F145): a chave e a hora do aparelho, em campos soltos do multipart; sem nenhum dos dois, nulo */
+function offlineDoEnvio(c) {
+  const v = k => (c && c[k] != null && String(c[k]).trim() !== '' ? String(c[k]).trim() : null), chave = v('offline_chave'), feito = v('offline_feito_em');
+  return chave == null && feito == null ? null : { chave, feito_em: feito };
+}
+
 /** nome do arquivo no cadastro: diz de onde veio, o alvo e a hora (de Brasília) */
 function nomeDaFoto(alvo, agora, tipo) {
   const p = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'medium' }).format(agora).replace(/[-:]/g, '').replace(' ', '-');
@@ -38,4 +44,4 @@ function podeExcluir(foto, usuario, plano) {
   return !!eu && String(foto.por_email || '').toLowerCase() === eu && Number(foto.plano_id) === Number(plano.id) && plano.situacao === 'aberto';
 }
 
-module.exports = { TIPOS, MAX_POR_ALVO, MAX_LISTA, conferirTipo, descricaoDe, posicaoDoEnvio, nomeDaFoto, podeExcluir };
+module.exports = { TIPOS, MAX_POR_ALVO, MAX_LISTA, conferirTipo, descricaoDe, posicaoDoEnvio, offlineDoEnvio, nomeDaFoto, podeExcluir };

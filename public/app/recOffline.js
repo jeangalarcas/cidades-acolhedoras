@@ -3,11 +3,12 @@
      • planos — a cópia de um plano de trabalho (etapas, lotes e contornos), para abrir o plano sem rede;
      • fila   — o que foi feito sem rede (a etapa de um lote ou o preenchimento do BIC), com a hora do aparelho e uma chave
                 própria, à espera do envio;
-     • blocos — as imagens do fundo do mapa (camadas base do próprio município) guardadas para um plano (recFundo.js).
+     • blocos — as imagens do fundo do mapa (camadas base do próprio município) guardadas para um plano (recFundo.js);
+     • fotos — as fotos tiradas sem rede, cada uma ligada pela chave a um item da fila; sai junto com o item (enviado ou descartado).
    Tudo é guardado por e-mail de login: outro usuário no mesmo aparelho não vê nem envia o que não é dele.
    Nada daqui vai ao servidor por conta própria: quem envia é a área do servidor (servidor.js), com o login da pessoa. */
 (function () {
-  const BANCO = 'sga_rec_offline', VERSAO = 2;          // v2: gaveta dos blocos do fundo do mapa
+  const BANCO = 'sga_rec_offline', VERSAO = 3;          // v2: gaveta dos blocos do fundo do mapa; v3: gaveta das fotos que esperam o envio
   let banco = null;
   const TRAVA = 'feche as outras abas do aplicativo, para atualizar os dados guardados no aparelho';
   const disponivel = () => { try { return !!window.indexedDB; } catch (_) { return false; } };
@@ -21,6 +22,7 @@
         if (!tem('planos')) b.createObjectStore('planos', { keyPath: 'k' }).createIndex('email', 'email');
         if (!tem('fila')) b.createObjectStore('fila', { keyPath: 'id', autoIncrement: true }).createIndex('email', 'email');
         if (!tem('blocos')) b.createObjectStore('blocos', { keyPath: 'k' }).createIndex('dono', 'dono');
+        if (!tem('fotos')) b.createObjectStore('fotos', { keyPath: 'chave' });
       };
       /* Outra aba do aplicativo, ainda na versão anterior, segura o banco: quem pediu recebe o aviso e os próximos pedidos também (a promessa
          recusada fica em `banco`); este pedido de abertura segue à espera de a outra aba fechar. Abrir de novo não adianta: o novo pedido
@@ -100,7 +102,30 @@
     const out = {}; (await pedido((await gaveta('fila')).getAll())).forEach(x => { out[x.email] = (out[x.email] || 0) + 1; });
     return out;
   }
-  const filaTirar = async id => { await pedido((await gaveta('fila', 'readwrite')).delete(id)); };
+  /** tira o item da fila; se é uma foto, a imagem guardada sai junto, na mesma transação */
+  async function filaTirar(id) {
+    const t = (await abrir()).transaction(['fila', 'fotos'], 'readwrite'), g = t.objectStore('fila');
+    const it = await pedido(g.get(id));
+    if (it && it.tipo === 'foto') t.objectStore('fotos').delete(it.chave);
+    g.delete(id);
+    await new Promise((ok, falhou) => { t.oncomplete = () => ok(); t.onerror = t.onabort = () => falhou(t.error || new Error('falha ao guardar no aparelho')); });
+  }
+
+  /* ── fotos tiradas sem rede (ou com a sessão vencida): a imagem e o item da fila entram juntos, ou nenhum dos dois ── */
+  const MAX_FOTOS = 300;          // fotos à espera do envio, por e-mail, neste aparelho: escolha técnica, para caber no aparelho
+  async function fotoPor(email, ibge, plano, lote, corpo, tipo, dados) {
+    const pend = (await filaDe(email)).filter(x => x.tipo === 'foto').length;
+    if (pend >= MAX_FOTOS) throw new Error('já há ' + MAX_FOTOS + ' fotos guardadas neste aparelho à espera do envio: envie-as antes de tirar outras');
+    const it = { tipo: 'foto', email: dono(email), ibge: String(ibge), plano_id: plano.id, plano_nome: plano.nome, lote_id: lote, corpo, chave: uuid(), feito_em: new Date().toISOString(), estado: 'pendente', erro: null, conflito: false, bytes: dados.byteLength };
+    const t = (await abrir()).transaction(['fila', 'fotos'], 'readwrite');
+    t.objectStore('fotos').put({ chave: it.chave, tipo, dados });
+    const r = t.objectStore('fila').add(it);
+    await new Promise((ok, falhou) => { t.oncomplete = () => ok(); t.onerror = t.onabort = () => falhou(t.error || new Error('falha ao guardar no aparelho')); });
+    it.id = r.result;
+    return it;
+  }
+  /** a imagem de uma foto da fila: { chave, tipo, dados } ou nulo */
+  const fotoLer = async chave => (await pedido((await gaveta('fotos')).get(chave))) || null;
   async function filaMudar(id, campos) {
     const g = await gaveta('fila', 'readwrite'), it = await pedido(g.get(id)); if (!it) return null;
     Object.assign(it, campos); await pedido(g.put(it)); return it;
@@ -128,5 +153,5 @@
     return enviando;
   }
 
-  window.recOffline = { disponivel, uuid, planoGuardar, planoLer, planosDe, planoApagar, blocoGuardar, blocoLer, blocosContagem, blocosApagar, filaPor, filaDe, filaPorDono, filaTirar, filaMudar, filaEnviar };
+  window.recOffline = { disponivel, uuid, planoGuardar, planoLer, planosDe, planoApagar, blocoGuardar, blocoLer, blocosContagem, blocosApagar, MAX_FOTOS, fotoPor, fotoLer, filaPor, filaDe, filaPorDono, filaTirar, filaMudar, filaEnviar };
 })();

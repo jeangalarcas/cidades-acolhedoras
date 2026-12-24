@@ -49,3 +49,12 @@ test('podeExcluir: o administrador; ou quem enviou, pelo mesmo plano, aberto', (
   assert.strictEqual(F.podeExcluir({ por_email: null, plano_id: 7 }, { email: '' }, aberto), false);
   assert.strictEqual(F.podeExcluir({ por_email: '', plano_id: 7 }, {}, aberto), false); assert.strictEqual(F.podeExcluir(foto, null, aberto), false);
 });
+
+test('offlineDoEnvio: a chave e a hora do aparelho vêm em campos soltos; sem nenhum dos dois é um envio comum', () => {
+  assert.strictEqual(F.offlineDoEnvio({}), null); assert.strictEqual(F.offlineDoEnvio(null), null);
+  assert.strictEqual(F.offlineDoEnvio({ offline_chave: '  ', offline_feito_em: '' }), null);          // campo vazio conta como não informado
+  assert.deepStrictEqual(F.offlineDoEnvio({ offline_chave: ' abc ', offline_feito_em: ' 2026-12-24T10:00:00Z ' }), { chave: 'abc', feito_em: '2026-12-24T10:00:00Z' });
+  // só um dos dois: segue para a conferência do envio adiado, que recusa (não vira envio comum)
+  assert.deepStrictEqual(F.offlineDoEnvio({ offline_chave: 'abc' }), { chave: 'abc', feito_em: null });
+  assert.deepStrictEqual(F.offlineDoEnvio({ offline_feito_em: '2026-12-24T10:00:00Z' }), { chave: null, feito_em: '2026-12-24T10:00:00Z' });
+});
