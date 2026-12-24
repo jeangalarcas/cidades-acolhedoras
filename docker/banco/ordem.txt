@@ -49,3 +49,4 @@
 2026-12-23_recadastramento_bic_app.sql
 2026-12-23_recadastramento_trajeto.sql
 2026-12-23_recadastramento_fotos.sql
+2026-12-24_recadastramento_offline.sql

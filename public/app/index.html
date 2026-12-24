@@ -256,13 +256,18 @@ function distKm(a,b){
   return 2*R*Math.asin(Math.sqrt(s));
 }
 function carregarMunicipios(){
-  fetch(API+'/api/cidadao/municipios').then(r=>r.json()).then(d=>{
-    MUNICIPIOS=(d.municipios||[]).filter(m=>m.nome&&m.cod_ibge);
+  /* a última lista recebida fica guardada no aparelho: sem rede, os campos de município continuam funcionando (F145) */
+  const usar=l=>{
+    MUNICIPIOS=l;
     if(MUNICIPIOS.length){ renderMun(); if(window.avisosMun) avisosMun(); if(window.avEstado) avEstado(); if(window.srvMunicipios) srvMunicipios(); }
-    else document.getElementById('card-mun').style.display='none';
-  }).catch(()=>{ /* sem lista: campo some e o relato segue sem município (como antes) */
-    document.getElementById('card-mun').style.display='none';
-  });
+    else document.getElementById('card-mun').style.display='none';   /* sem lista: campo some e o relato segue sem município (como antes) */
+  };
+  const guardada=()=>{ try{ const l=JSON.parse(localStorage.getItem('sga_municipios')||'[]'); return Array.isArray(l)?l.filter(m=>m&&m.nome&&m.cod_ibge):[]; }catch(_){ return []; } };
+  fetch(API+'/api/cidadao/municipios').then(r=>r.json()).then(d=>{
+    const l=(d.municipios||[]).filter(m=>m.nome&&m.cod_ibge);
+    if(l.length){ try{ localStorage.setItem('sga_municipios', JSON.stringify(l)); }catch(_){} }
+    usar(l);
+  }).catch(()=>usar(guardada()));
 }
 function renderMun(){
   const sel=document.getElementById('f-mun');
@@ -697,6 +702,7 @@ if(/iphone|ipad/i.test(navigator.userAgent) && !window.navigator.standalone)
   document.getElementById('dica-ios').style.display='block';
 </script>
 <script src="/app/servicos.js"></script>
+<script src="/app/recOffline.js"></script>
 <script src="/app/servidor.js"></script>
 <script src="/app/conta.js"></script>
 </body>

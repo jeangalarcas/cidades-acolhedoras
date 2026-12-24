@@ -1,8 +1,11 @@
 /* SGA Cidadão — service worker: casca offline; API sempre pela rede */
-const CACHE = 'sga-cidadao-v15'; /* v15: camadas do município no mapa do recadastramento (23/12/2026) */
-const SHELL = ['/app/', '/app/servicos.js', '/app/servidor.js', '/app/conta.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
+const CACHE = 'sga-cidadao-v16'; /* v16: recadastramento sem sinal — plano guardado no aparelho e a biblioteca do mapa em cache (24/12/2026) */
+const SHELL = ['/app/', '/app/servicos.js', '/app/recOffline.js', '/app/servidor.js', '/app/conta.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
+/* A biblioteca do mapa (Leaflet, do unpkg) também fica guardada, para o mapa do plano de recadastramento abrir sem rede (F145).
+   Se o unpkg não responder na instalação, o aplicativo instala assim mesmo e guarda a biblioteca no primeiro uso. */
+const MAPA = ['https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'];
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL).then(() => Promise.all(MAPA.map(u => c.add(u).catch(() => {}))))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks =>
@@ -11,6 +14,12 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (u.pathname.startsWith('/api/')) return;               // dados: sempre rede
+  if (MAPA.includes(e.request.url)) {
+    return e.respondWith(caches.match(e.request.url, { ignoreVary: true }).then(r => r || fetch(e.request.url).then(resp => {
+      if (resp.ok) { const copia = resp.clone(); caches.open(CACHE).then(c => c.put(e.request.url, copia)); }
+      return resp;
+    })));
+  }
   e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
 });
 

@@ -37,7 +37,7 @@
     if (!s) {
       topo.innerHTML = '<div class="card"><h2>🏛️ Área do servidor</h2><div class="aviso">Para os servidores da prefeitura com usuário do SGA. O login é feito na página do SGA e volta para cá.</div>' +
         '<button class="btn btn-p" id="v-entrar" style="margin-top:10px">Entrar com o login do SGA</button></div>';
-      corpo.innerHTML = '';
+      corpo.innerHTML = '<div id="v-semsessao"></div>'; semSessao();
       document.getElementById('v-entrar').onclick = () => { location.href = '/login.html?volta=app'; };
       return mostrar('t-srv');
     }
@@ -312,14 +312,15 @@
   /* ── recadastramento: os planos de trabalho do usuário (F142: Planalto nº 45 e 46) ───────────────────────────────
      O plano é criado no SIGWEB pelo administrador e ligado ao e-mail de login do recadastrador; aqui ele vê os lotes no mapa,
      com a etapa de cada um e a própria posição, e marca a etapa (a posição do aparelho vai junto, se o aparelho permitir). */
-  const R = { cfg: null, plano: null, geo: null, mapa: null, gl: null, glOk: false, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null, girar: false, vista: null, seq: 0, cams: [], camOn: {}, camObj: {}, camSeq: 0, camPed: {}, camArea: {} };
-  async function apiRec(metodo, caminho, corpo) {
+  const R = { cfg: null, plano: null, geo: null, mapa: null, gl: null, glOk: false, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null, girar: false, vista: null, seq: 0, cams: [], camOn: {}, camObj: {}, camSeq: 0, camPed: {}, camArea: {}, fonte: 'rede', copia: null };
+  const apiRec = (metodo, caminho, corpo) => recReq(V.ibge, metodo, caminho, corpo);
+  async function recReq(ibge, metodo, caminho, corpo) {
     const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
     const fd = corpo instanceof FormData, h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined && !fd) h['Content-Type'] = 'application/json';          // no envio de arquivo o navegador põe o tipo
-    let r; try { r = await fetch(API + '/api/recadastramento/' + V.ibge + caminho, { method: metodo, headers: h, body: fd ? corpo : corpo !== undefined ? JSON.stringify(corpo) : undefined }); }
+    let r; try { r = await fetch(API + '/api/recadastramento/' + ibge + caminho, { method: metodo, headers: h, body: fd ? corpo : corpo !== undefined ? JSON.stringify(corpo) : undefined }); }
     catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }
     let j = {}; try { j = await r.json(); } catch (_) {}
-    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : r.status === 503 ? 'o recadastramento ainda não foi habilitado neste ambiente' : j.erro || 'erro ' + r.status), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'sessão encerrada: entre de novo' : r.status === 503 ? 'o recadastramento ainda não foi habilitado neste ambiente' : j.erro || 'erro ' + r.status), { status: r.status, dados: j });
     return j;
   }
   const etapa = id => (R.cfg.etapas.find(e => e.id === id) || { nome: id, cor: '#999' });
@@ -330,22 +331,49 @@
   }
   async function recPlanos(corpo) {
     recParar(); corpo.innerHTML = '<div class="aviso">Carregando…</div>';
+    const env = await filaEnviarAgora();          // o que ficou guardado no aparelho vai antes: a lista já vem com ele
+    const guard = (await guardados()).filter(g => g.ibge === String(V.ibge));
     try {
       if (!R.cfg) R.cfg = await apiRec('GET', '/config');
       const j = await apiRec('GET', '/planos?meus=1');
-      corpo.innerHTML = j.itens.length ? j.itens.map(p => '<div class="card" data-vrec="' + p.id + '" style="cursor:pointer"><b>' + E(p.nome) + '</b>' + (p.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') +
+      // plano que deixou de ser deste usuário (passou a outra pessoa ou foi excluído): a cópia sai do aparelho
+      const fora = guard.filter(g => !j.itens.some(p => p.id === g.plano_id));
+      for (const g of fora) try { await OFF().planoApagar(quemSou(), g.plano_id); } catch (_) {}
+      corpo.innerHTML = '<div id="v-rfila"></div>' + (j.itens.length ? j.itens.map(p => '<div class="card" data-vrec="' + p.id + '" style="cursor:pointer"><b>' + E(p.nome) + '</b>' + (p.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') +
+          (guard.some(g => g.plano_id === p.id) ? ' <span class="aviso" data-vrguard="' + p.id + '">📥 no aparelho</span>' : '') +
           '<div class="aviso">' + p.resumo.total + ' lote(s)' + (p.prazo ? ' · prazo ' + E(p.prazo.split('-').reverse().join('/')) : '') + (p.descricao ? ' · ' + E(p.descricao) : '') + '</div>' + barra(p.resumo) + '</div>').join('')
-        : '<div class="card aviso" id="v-rec-vazio">Nenhum plano de trabalho para o seu usuário neste município. O plano é criado no SIGWEB pelo administrador, com o seu e-mail de login.</div>';
+        : '<div class="card aviso" id="v-rec-vazio">Nenhum plano de trabalho para o seu usuário neste município. O plano é criado no SIGWEB pelo administrador, com o seu e-mail de login.</div>');
       corpo.querySelectorAll('[data-vrec]').forEach(c => { c.onclick = () => recPlano(+c.dataset.vrec); });
-    } catch (e) { corpo.innerHTML = ''; erro('v-erro', e); }
+    } catch (e) {
+      if (e.status === 0 && guard.length) { corpo.innerHTML = '<div id="v-rfila"></div>' + guardadosHtml(guard, '📴 Sem conexão: estes são os planos guardados neste aparelho.'); guardadosLigar(corpo, guard); }
+      else { corpo.innerHTML = '<div id="v-rfila"></div>'; erro('v-erro', e); }
+    }
+    filaTela(env ? env.msg : '');
   }
   async function recPlano(id) {
     const corpo = document.getElementById('v-corpo'); recParar(); corpo.innerHTML = '<div class="aviso">Carregando…</div>';
+    const off = OFF(), eu = quemSou(); let reg = null;
+    if (off && eu) try { reg = await off.planoLer(eu, id); } catch (_) {}
     try { [R.plano, R.geo, R.cams] = await Promise.all([apiRec('GET', '/plano/' + id), apiRec('GET', '/plano/' + id + '/geojson'), camLista()]); }
-    catch (e) { corpo.innerHTML = ''; return erro('v-erro', e); }
+    catch (e) {
+      if (reg && (e.status === 0 || (e.status === 401 && !sessao()))) return recGuardado(reg);          // sem rede (ou com a sessão vencida): a cópia do aparelho
+      corpo.innerHTML = ''; return erro('v-erro', e);
+    }
+    R.fonte = 'rede'; R.copia = reg ? { municipio: reg.municipio } : null;
+    await filaSobrepor();
+    if (reg) try { await copiaGravar(true); } catch (_) {}          // plano guardado: a cópia do aparelho acompanha o que veio do servidor
+    await recPlanoTela();
+  }
+  /** abre o plano como está guardado no aparelho */
+  async function recGuardado(reg) {
+    recParar(); V.ibge = reg.ibge; R.cfg = reg.cfg; R.plano = reg.plano; R.geo = reg.geo; R.cams = []; R.fonte = 'aparelho'; R.copia = { municipio: reg.municipio, guardado_em: reg.guardado_em };
+    await recPlanoTela();
+  }
+  async function recPlanoTela() {
+    const corpo = document.getElementById('v-corpo');
     const p = R.plano;
     corpo.innerHTML = '<div class="card"><button class="btn btn-s" id="v-rvolta" style="padding:6px;width:auto">← Planos</button><h2 style="margin-top:8px">' + E(p.nome) + '</h2>' +
-        '<div class="aviso">' + (p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
+        '<div class="aviso">' + (p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-roff"></div><div id="v-rfila"></div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
         '<div id="v-rmapa" style="' + MAPA_CSS + '"></div>' +
         '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="btn btn-s" id="v-rpos" style="padding:7px;width:auto">📍 Minha posição</button>' +
           '<button class="btn btn-s" id="v-rgira" style="padding:7px;width:auto"></button><span class="aviso" id="v-rposmsg"></span></div>' +
@@ -357,14 +385,14 @@
         '<div class="aviso" id="v-rgmsg" style="color:#b23b00"></div>' + camQuadro() + '</div>' +
       '<div class="card" id="v-rlote" style="display:none"></div><div class="card" id="v-rbic" style="display:none"></div><div class="card" id="v-rfot" style="display:none"></div>' +
       '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select><div id="v-rlista"></div></div>';
-    document.getElementById('v-rvolta').onclick = () => abrirAba('rec');
+    document.getElementById('v-rvolta').onclick = () => (sessao() ? abrirAba('rec') : srvInicio());
     document.getElementById('v-rfil').onchange = recLista;
     document.getElementById('v-rpos').onclick = recPosicao;
     document.getElementById('v-rgira').onclick = recGirar;
     corpo.querySelectorAll('[data-vrg]').forEach(b => { b.onclick = () => girarPasso(b.dataset.vrg); });
     corpo.querySelectorAll('[data-vrcam]').forEach(k => { k.onchange = () => camTroca(+k.dataset.vrcam, k.checked); });
     R.bicLid = null; R.lid = null; R.vista = null;
-    recLista(); await recMapa();
+    recLista(); offTela(); filaTela(); await recMapa();
   }
   function recLista() {
     const el = document.getElementById('v-rlista'); if (!el) return;
@@ -485,7 +513,12 @@
       return;
     }
     const l = R.camada && R.camada.getLayers().find(y => y.feature.properties.lote_id === lid);
-    if (l && R.mapa) { R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor })); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
+    if (l && R.mapa) { recPintar(lid); if (enquadrar) R.mapa.fitBounds(l.getBounds(), { maxZoom: 19 }); }
+  }
+  /** no mapa simples, pinta os lotes pela etapa, com o contorno preto no escolhido */
+  function recPintar(lid) {
+    if (lid === undefined) lid = R.lid;
+    if (R.camada) R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor }));
   }
   /** a posição do aparelho no mapa que estiver aberto */
   function euMostrar() {
@@ -634,20 +667,139 @@
     recDestacar(lid, enquadrar);
     box.scrollIntoView({ block: 'nearest' });
   }
-  async function recMarcar(lid, et) {
-    const est = document.getElementById('v-rest'), c = Object.assign({ etapa: et, observacao: document.getElementById('v-robs').value }, R.pos || {});
-    est.textContent = 'Salvando…'; est.style.color = '';
-    try {
-      const r = await apiRec('PUT', '/plano/' + R.plano.id + '/lote/' + lid, c), x = R.plano.lotes.find(y => y.lote_id === lid);
-      const antes = x.etapa; x.etapa = et; x.observacao = c.observacao.trim() || null;
-      if (antes !== et) { R.plano.resumo.por_etapa[antes]--; R.plano.resumo.por_etapa[et]++; document.getElementById('v-rbarra').innerHTML = barra(R.plano.resumo); }
-      const f = feicaoDe(lid); if (f) f.properties.etapa = et;          // a mesma feição que o mapa simples desenha
-      glPronto(gl => gl.getSource('lotes').setData(R.geo));
-      recLista(); recLote(lid, false);
-      document.getElementById('v-rest').textContent = r.nada ? 'Nada mudou.' : 'Salvo às ' + new Date().toLocaleTimeString('pt-BR') + (c.lat != null ? ' (com a posição do aparelho).' : '.');
-      document.getElementById('v-rest').style.color = '#1f6f43';
-    } catch (e) { est.textContent = 'Não foi salvo: ' + e.message; est.style.color = '#b23b00'; if (e.status === 401) setTimeout(srvInicio, 1500); }
+  /** põe a etapa nos dados do plano em memória (lista, resumo e contorno) e redesenha */
+  function recAplicar(lid, et, obs) {
+    const x = R.plano.lotes.find(y => y.lote_id === lid); if (!x) return;
+    const antes = x.etapa; x.etapa = et; x.observacao = obs;
+    if (antes !== et) { R.plano.resumo.por_etapa[antes]--; R.plano.resumo.por_etapa[et] = (R.plano.resumo.por_etapa[et] || 0) + 1; }
+    const f = feicaoDe(lid); if (f) f.properties.etapa = et;          // a mesma feição que o mapa simples desenha
   }
+  async function recMarcar(lid, et) {
+    const est = document.getElementById('v-rest'), c = Object.assign({ etapa: et, observacao: document.getElementById('v-robs').value }, R.pos || {}), off = OFF(), eu = quemSou();
+    est.textContent = 'Salvando…'; est.style.color = '';
+    const agora = () => new Date().toLocaleTimeString('pt-BR'), comPos = c.lat != null ? ' (com a posição do aparelho)' : '';
+    const fim = (texto, cor) => {
+      recAplicar(lid, et, c.observacao.trim() || null);
+      document.getElementById('v-rbarra').innerHTML = barra(R.plano.resumo); glPronto(gl => gl.getSource('lotes').setData(R.geo)); recLista(); recLote(lid, false);
+      const e2 = document.getElementById('v-rest'); e2.textContent = texto; e2.style.color = cor;
+      copiaGravar(false).catch(() => {});
+    };
+    const guardar = async porque => { await off.filaPor(eu, V.ibge, R.plano, lid, c); fim('Guardado no aparelho às ' + agora() + comPos + ': ' + porque, '#8a5a00'); await filaTela(); };
+    try {
+      // sem rede, ou com envios à espera: esta marcação entra na fila, para chegar ao servidor na ordem em que foi feita
+      if (off && eu && (R.fonte === 'aparelho' || (await off.filaDe(eu)).some(x => x.estado === 'pendente'))) {
+        await guardar('será enviado quando a rede voltar.');
+        const r = await filaEnviarAgora(), e2 = document.getElementById('v-rest');
+        if (r && r.enviados && !r.parou && !r.recusados && e2 && R.lid === lid) { e2.textContent = 'Enviado às ' + agora() + comPos + '.'; e2.style.color = '#1f6f43'; }
+        return;
+      }
+      const r = await apiRec('PUT', '/plano/' + R.plano.id + '/lote/' + lid, c);
+      fim(r.nada ? 'Nada mudou.' : 'Salvo às ' + agora() + comPos + '.', '#1f6f43');
+    } catch (e) {
+      let dito = false;
+      if (off && eu && (e.status === 0 || e.status === 401)) try { await guardar(e.status === 0 ? 'sem conexão; será enviado quando a rede voltar.' : 'a sessão encerrou; entre de novo para enviar.'); dito = true; } catch (_) {}
+      if (!dito) { est.textContent = 'Não foi salvo: ' + e.message; est.style.color = '#b23b00'; }
+      if (e.status === 401) setTimeout(srvInicio, 1500);
+    }
+  }
+
+  /* ── Sem sinal (F145: Planalto nº 49; Nova Prata NP43) ─────────────────────────────────────────────────────────
+     O plano pode ficar guardado no aparelho (recOffline.js) e abre sem rede e até com a sessão vencida, só para o
+     e-mail do último login deste navegador. O que for marcado sem rede fica numa fila no aparelho, com a hora do
+     aparelho e uma chave própria, e é enviado em ordem quando a rede e o login voltam; o servidor não grava duas
+     vezes a mesma chave e avisa quando o lote foi alterado depois da marcação. O BIC, as fotos e as camadas do
+     município ainda precisam de rede. "Sair" tira o acesso sem login; a fila continua guardada para o mesmo e-mail. */
+  const OFF = () => (window.recOffline && recOffline.disponivel() ? recOffline : null);
+  /** de quem são os dados guardados: o e-mail do último login deste navegador, mesmo com a sessão vencida */
+  function quemSou() { try { const s = JSON.parse(localStorage.getItem('sga_session') || 'null'); return s && s.email ? String(s.email) : null; } catch (_) { return null; } }
+  const nomeEtapa = id => (R.cfg ? etapa(id).nome : id);
+  async function guardados() { const off = OFF(), eu = quemSou(); if (!off || !eu) return []; try { return await off.planosDe(eu); } catch (_) { return []; } }
+  function guardadosHtml(lista, titulo) {
+    R.cfg = R.cfg || lista[0].cfg;
+    return '<div class="card aviso" id="v-offtit" style="color:#8a5a00">' + titulo + '</div>' + lista.map((g, i) => '<div class="card" data-voff="' + i + '" style="cursor:pointer"><b>' + E(g.plano.nome) + '</b>' + (g.plano.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') +
+      '<div class="aviso">' + (g.municipio ? E(g.municipio) + ' · ' : '') + g.plano.resumo.total + ' lote(s) · guardado em ' + quando(g.guardado_em) + '</div>' + barra(g.plano.resumo) + '</div>').join('');
+  }
+  function guardadosLigar(raiz, lista) { raiz.querySelectorAll('[data-voff]').forEach(c => { c.onclick = () => recGuardado(lista[+c.dataset.voff]); }); }
+  /** sem sessão: o que este aparelho guarda — envios à espera (de quem) e os planos do último login, que abrem sem rede */
+  async function semSessao() {
+    const off = OFF(), eu = quemSou(); if (!off) return;
+    let lista = [], donos = {}; try { donos = await off.filaPorDono(); if (eu) lista = await off.planosDe(eu); } catch (_) { return; }
+    const el = document.getElementById('v-semsessao'), n = Object.keys(donos).sort(); if (!el) return;
+    el.innerHTML = (n.length ? '<div class="card aviso" id="v-offpend" style="color:#8a5a00">⏳ Há marcações guardadas neste aparelho aguardando envio: ' + n.map(e => '<b>' + donos[e] + '</b> de ' + E(e)).join('; ') + '. Entre com o mesmo usuário para enviar.</div>' : '') +
+      (lista.length ? guardadosHtml(lista, '📴 Sem sinal? Estes planos de <b>' + E(eu) + '</b> estão guardados neste aparelho e abrem sem login. O que você marcar fica guardado e só é enviado depois que você entrar.') : '');
+    guardadosLigar(el, lista);
+  }
+  /** grava a cópia do plano aberto no aparelho; sinc = acabou de vir do servidor (marca a hora da cópia) */
+  async function copiaGravar(sinc) {
+    const off = OFF(), eu = quemSou(); if (!off || !eu || !R.copia || !R.plano) return;
+    if (sinc) R.copia.guardado_em = new Date().toISOString();
+    const p = Object.assign({}, R.plano); delete p.eventos; delete p.serie;          // o histórico e o gráfico são do painel
+    await off.planoGuardar(eu, V.ibge, R.copia.municipio, R.cfg, p, R.geo, R.copia.guardado_em);
+  }
+  /** no plano que veio do servidor, mostra por cima o que ainda espera o envio (o servidor ainda não sabe) */
+  async function filaSobrepor() {
+    const off = OFF(), eu = quemSou(); if (!off || !eu) return;
+    let f = []; try { f = await off.filaDe(eu); } catch (_) {}
+    f.filter(x => x.estado === 'pendente' && x.plano_id === R.plano.id).forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
+  }
+  /** o plano e o aparelho: guardar, apagar e o aviso de que a tela é a cópia guardada */
+  async function offTela(msg) {
+    const el = document.getElementById('v-roff'), off = OFF(), eu = quemSou(); if (!el) return;
+    if (!off || !eu) { el.innerHTML = ''; return; }
+    const c = R.copia;
+    el.innerHTML = (R.fonte === 'aparelho' ? '<div class="aviso" id="v-rsem" style="color:#8a5a00">📴 Sem conexão: este é o plano como foi guardado no aparelho' + (c && c.guardado_em ? ' em ' + quando(c.guardado_em) : '') +
+        '. O que você marcar fica guardado e é enviado quando a rede voltar. O BIC, as fotos e as camadas do município precisam de rede.</div>' : '') +
+      '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">' +
+        (c ? '<span class="aviso" id="v-rguard">📥 Guardado no aparelho' + (c.guardado_em ? ' em ' + quando(c.guardado_em) : '') + '.</span><button class="btn btn-s" id="v-rapaga" style="padding:6px 10px;width:auto;margin:0">Apagar do aparelho</button>'
+           : '<button class="btn btn-s" id="v-rguarda" style="padding:7px 10px;width:auto;margin:0">📥 Guardar no aparelho (para usar sem sinal)</button>') +
+        '<span class="aviso" id="v-roffmsg">' + E(msg || '') + '</span></div>';
+    const g = document.getElementById('v-rguarda'), a = document.getElementById('v-rapaga');
+    if (g) g.onclick = async () => {
+      const m = (typeof MUNICIPIOS !== 'undefined' ? MUNICIPIOS : []).find(x => String(x.cod_ibge) === String(V.ibge));
+      R.copia = { municipio: m ? m.nome : '' };
+      try { await copiaGravar(true); offTela('Abre sem rede a partir de agora.'); } catch (e) { R.copia = null; offTela('Não foi possível guardar: ' + (e.message || 'sem espaço no aparelho') + '.'); }
+    };
+    if (a) a.onclick = async () => { try { await off.planoApagar(eu, R.plano.id); R.copia = null; offTela('Cópia apagada do aparelho.'); } catch (e) { offTela('Não foi possível apagar: ' + e.message + '.'); } };
+  }
+  /** a fila na tela: quantos esperam o envio e os que o servidor recusou */
+  async function filaTela(msg) {
+    const el = document.getElementById('v-rfila'), off = OFF(), eu = quemSou(); if (!el) return;
+    let f = []; if (off && eu) try { f = await off.filaDe(eu); } catch (_) {}
+    const pend = f.filter(x => x.estado === 'pendente'), rec = f.filter(x => x.estado === 'recusado');
+    el.innerHTML = (pend.length ? '<div class="aviso" id="v-rfpend" style="color:#8a5a00;margin-top:6px">⏳ <b>' + pend.length + '</b> ' + (pend.length === 1 ? 'marcação guardada' : 'marcações guardadas') + ' no aparelho, aguardando envio. <button class="btn btn-s" id="v-rfenv" style="padding:5px 10px;width:auto;display:inline-block;margin:0 0 0 4px">Enviar agora</button></div>' : '') +
+      rec.map(x => '<div class="hist" data-vrfrec="' + x.id + '" style="border-left-color:#b23b00;margin-top:6px">Lote <b>' + x.lote_id + '</b> · ' + E(x.plano_nome || '') + ': a etapa <b>' + E(nomeEtapa(x.corpo.etapa)) + '</b>, marcada em ' + quando(x.feito_em) + ', não foi aceita — ' + E(x.erro || '') + '.' +
+        '<div style="display:flex;gap:6px;margin-top:4px">' + (x.conflito ? '<button class="btn btn-s" data-vrfforca="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Enviar mesmo assim</button>' : '') + '<button class="btn btn-s" data-vrfdesc="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Descartar</button></div></div>').join('') +
+      (msg ? '<div class="aviso" id="v-rfmsg" style="margin-top:4px">' + E(msg) + '</div>' : '');
+    const b = document.getElementById('v-rfenv'); if (b) b.onclick = () => filaEnviarAgora();
+    el.querySelectorAll('[data-vrfforca]').forEach(bt => { bt.onclick = async () => { await off.filaMudar(+bt.dataset.vrfforca, { estado: 'pendente', forcar: true }); filaEnviarAgora(); }; });
+    el.querySelectorAll('[data-vrfdesc]').forEach(bt => { bt.onclick = async () => {
+      const it = rec.find(x => x.id === +bt.dataset.vrfdesc); await off.filaTirar(it.id);
+      // a tela do plano ainda mostra a marcação descartada: o plano é aberto de novo (do servidor; sem rede, da cópia do aparelho)
+      if (document.getElementById('v-rmapa') && it.plano_id === R.plano.id) return recPlano(R.plano.id);
+      filaTela('Marcação descartada.');
+    }; });
+  }
+  /** envia o que espera o envio (do e-mail deste login); sem sessão válida, avisa que é preciso entrar de novo */
+  async function filaEnviarAgora() {
+    const off = OFF(), eu = quemSou(); if (!off || !eu) return null;
+    let pend = 0; try { pend = (await off.filaDe(eu)).filter(x => x.estado === 'pendente').length; } catch (_) { return null; }
+    if (!pend) return null;
+    if (!sessao()) { filaTela('Entre de novo para enviar o que está guardado.'); return null; }
+    const r = await off.filaEnviar(eu, it => recReq(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id, Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } })));
+    const p = r.parou;
+    r.msg = ((r.enviados ? 'Enviado: ' + r.enviados + (r.enviados === 1 ? ' marcação. ' : ' marcações. ') : '') + (r.recusados ? r.recusados + (r.recusados === 1 ? ' não foi aceita' : ' não foram aceitas') + ': veja acima. ' : '') +
+      (!p ? '' : p.status === 401 ? 'Sessão encerrada: entre de novo para enviar o restante.' : !p.status ? 'Sem conexão: o restante fica para depois.' : 'O servidor não respondeu (' + p.message + '): o restante fica para depois.')).trim();
+    const meus = document.getElementById('v-rmapa') ? r.itens.filter(x => x.plano_id === R.plano.id) : [];
+    if (meus.length) {          // o que acabou de chegar ao servidor aparece no plano aberto (o "enviar mesmo assim" muda a tela)
+      meus.forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
+      await filaSobrepor();          // e, por cima, o que ainda espera o envio (o envio pode ter parado no meio)
+      document.getElementById('v-rbarra').innerHTML = barra(R.plano.resumo); glPronto(gl => gl.getSource('lotes').setData(R.geo)); recLista(); recPintar();
+      copiaGravar(false).catch(() => {});
+    }
+    await filaTela(r.msg);
+    return r;
+  }
+  window.addEventListener('online', () => { filaEnviarAgora(); });
 
   /* ── BIC pelo aplicativo (F143: Planalto nº 47) ────────────────────────────────────────────────────────────────
      O administrador marca no SIGWEB (BIC e acesso) quais campos do BIC vão ao aplicativo; aqui o recadastrador preenche esses
@@ -680,6 +832,7 @@
   async function recBic(lid) {
     const box = document.getElementById('v-rbic'); if (!box) return;
     R.bicLid = lid; box.style.display = ''; box.innerHTML = '<div class="aviso">Carregando o BIC…</div>'; trjParar();
+    if (R.fonte === 'aparelho') { box.innerHTML = '<div class="aviso" id="v-rbicsem" style="color:#8a5a00">📴 O BIC precisa de rede: este plano está aberto pela cópia guardada no aparelho.</div>'; return; }
     let d;
     try { d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/bic'); }
     catch (e) { if (R.bicLid === lid && document.getElementById('v-rbic') === box) box.innerHTML = '<div id="v-rbic-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return; }
@@ -750,6 +903,7 @@
   async function recFotos(lid, aviso, erro) {
     const box = document.getElementById('v-rfot'); if (!box) return;
     R.fotLid = lid; box.style.display = ''; if (!box.firstChild) box.innerHTML = '<div class="aviso">Carregando as fotos…</div>';
+    if (R.fonte === 'aparelho') { box.innerHTML = '<div class="aviso" id="v-rfotsem" style="color:#8a5a00">📴 As fotos precisam de rede: este plano está aberto pela cópia guardada no aparelho.</div>'; return; }
     let d;
     try { d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/fotos'); }
     catch (e) { if (R.fotLid === lid && document.getElementById('v-rfot') === box) box.innerHTML = '<div id="v-rfot-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return; }

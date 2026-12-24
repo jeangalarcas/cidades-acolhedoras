@@ -166,7 +166,8 @@ window.Recadastramento = {
   },
   _evento(ev) {
     const n = k => (k ? this._etapa(k).nome : '');
-    if (ev.tipo === 'etapa') return n(ev.etapa_anterior) + ' → ' + n(ev.etapa_nova) + (ev.observacao ? ' (' + ev.observacao + ')' : '') + (ev.lat != null ? ' · posição registrada' : '');
+    if (ev.tipo === 'etapa') return n(ev.etapa_anterior) + ' → ' + n(ev.etapa_nova) + (ev.observacao ? ' (' + ev.observacao + ')' : '') + (ev.lat != null ? ' · posição registrada' : '') +
+      (ev.recebido_em ? ' · marcado sem sinal no aparelho; recebido em ' + new Date(ev.recebido_em).toLocaleString('pt-BR') : '');
     if (ev.tipo === 'inclusao') return 'incluído no plano';
     if (ev.tipo === 'retirada') return 'tirado do plano (estava ' + n(ev.etapa_anterior) + ')';
     return ev.observacao || ev.tipo;
