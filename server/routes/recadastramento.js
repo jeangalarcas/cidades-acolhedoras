@@ -38,6 +38,14 @@
  *   DELETE /api/recadastramento/:ibge/plano/:id/lote/:lid/foto/:fid      admin, ou quem enviou (pelo mesmo plano, aberto) · { motivo }
  * A foto é um anexo do cadastro (cad_anexos, bucket privado): aparece também na ficha do lote ou da edificação, no painel.
  *
+ * Sem sinal (F145: Planalto nº 49; Nova Prata NP43) · regras em server/recadastramentoOffline.js · tabela da migração
+ * 2026-12-24_recadastramento_offline.sql:
+ *   PUT    …/plano/:id/lote/:lid e …/plano/:id/lote/:lid/bic aceitam { offline: { chave, feito_em, forcar } }: o que foi feito sem rede
+ *          chega depois, com a hora do aparelho; a mesma chave não grava duas vezes; se o lote (ou o BIC) foi alterado depois
+ *          dessa hora, a resposta é 409 com { conflito: true } e só `forcar` grava por cima
+ *   GET    /api/recadastramento/:ibge/plano/:id/bic-pacote   admin ou o recadastrador · o BIC do plano inteiro para guardar no aparelho,
+ *          SEM os campos sensíveis (dado pessoal não fica guardado no aparelho)
+ *
  * Regras: um lote fica em um só plano aberto por vez (o banco garante); plano concluído ou excluído não aceita mudança de etapa
  * nem de lotes; o recadastrador é conferido pelo e-mail de login a cada requisição (trocar o recadastrador vale na hora).
  * Lote retirado do cadastro continua no plano e vem marcado. Tudo o que muda entra em rec_eventos, com quem e quando.
@@ -239,9 +247,9 @@ router.put('/:ibge/plano/:id/lote/:lid', exigirLogin, rota(async (req, res, ibge
     if (!a.rows[0]) throw erroHttp(404, 'o lote não está neste plano');
     let conflito = false;
     if (off) {
-      const ja = await q(`SELECT plano_id, lote_id, resultado FROM rec_offline_envios WHERE chave = $1`, [off.chave]);
+      const ja = await q(`SELECT plano_id, lote_id, tipo, resultado FROM rec_offline_envios WHERE chave = $1`, [off.chave]);
       if (ja.rows[0]) {
-        if (Number(ja.rows[0].plano_id) !== id || Number(ja.rows[0].lote_id) !== lid) throw erroHttp(409, 'a chave deste envio já foi usada em outro lote');
+        if (Number(ja.rows[0].plano_id) !== id || Number(ja.rows[0].lote_id) !== lid || ja.rows[0].tipo !== 'etapa') throw erroHttp(409, 'a chave deste envio já foi usada em outro lote');
         return Object.assign({}, ja.rows[0].resultado, { repetido: true });
       }
       conflito = OFF.conflito(a.rows[0].atualizado_em, off.feito_em);
@@ -373,26 +381,81 @@ router.get('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, 
     envios: ev.rows.map(e => ({ em: e.em, por_email: e.por_email, entidade: e.entidade, feicao_id: Number(e.feicao_id), campos: e.campos })) });
 }));
 
+/* O BIC do plano inteiro, para o aplicativo guardar no aparelho e preencher sem sinal (F145): os campos liberados para o
+   aplicativo e os valores atuais de cada lote do plano e das edificações de cada um. Os campos sensíveis NÃO entram,
+   seja quem for que peça: dado pessoal não fica guardado no aparelho (com rede, quem pode continua vendo pela rota do lote). */
+router.get('/:ibge/plano/:id/bic-pacote', exigirLogin, rota(async (req, res, ibge, id) => {
+  const p = await planoDe(req, ibge, id);
+  const campos = await camposBic(ibge), marcadas = await marcadasDe(ibge);
+  const vl = B.camposDoApp(campos.lote, marcadas.lote, false), ve = B.camposDoApp(campos.edificacao, marcadas.edificacao, false);
+  const lt = await db.query(`SELECT pl.lote_id FROM rec_plano_lotes pl JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 ORDER BY pl.lote_id`, [id]);
+  const ed = ve.campos.length ? (await db.query(`SELECT l.id AS lote_id, e.id, e.inscricao, e.unidade, e.numero_predial
+       FROM rec_plano_lotes pl JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge
+       JOIN cad_edificacoes e ON e.cod_ibge = l.cod_ibge AND l.geom OPERATOR(extensions.&&) e.geom AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom))
+      WHERE pl.plano_id = $1 ORDER BY l.id, e.id`, [id])).rows : [];
+  const ids = lt.rows.map(r => Number(r.lote_id));
+  const v = await db.query(`SELECT entidade, feicao_id, valores, atualizado_em FROM cad_bic
+                             WHERE cod_ibge = $1 AND ((entidade = 'lote' AND feicao_id = ANY($2::bigint[])) OR (entidade = 'edificacao' AND feicao_id = ANY($3::bigint[])))`, [ibge, ids, ed.map(e => e.id)]);
+  const bic = {}; v.rows.forEach(r => { bic[r.entidade + ':' + r.feicao_id] = r; });
+  const de = (ent, fid, vistos) => { const b = bic[ent + ':' + fid]; return { valores: B.valoresVistos(vistos, b ? b.valores : {}), atualizado_em: b ? b.atualizado_em : null }; };
+  const lotes = {};
+  ids.forEach(l => { lotes[l] = Object.assign(de('lote', l, vl.campos), { edificacoes: [], truncado: false }); });
+  ed.forEach(e => {
+    const x = lotes[Number(e.lote_id)];
+    if (x.edificacoes.length >= MAX_EDIF) { x.truncado = true; return; }
+    x.edificacoes.push(Object.assign({ id: Number(e.id), inscricao: e.inscricao, unidade: e.unidade, numero_predial: e.numero_predial }, de('edificacao', e.id, ve.campos)));
+  });
+  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, gerado_em: new Date().toISOString(),
+    lote: { campos: vl.campos, restritos: vl.restritos }, edificacao: { campos: ve.campos, restritos: ve.restritos }, lotes });
+}));
+
 router.put('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, ibge, id) => {
   const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
   const c = req.body || {}, alvo = B.alvoDe(c, lid), pos = R.conferirPosicao(c), email = quem(req);
+  const off = OFF.conferirOffline(c.offline, Date.now());          // preenchido sem sinal e enviado depois (F145): chave e hora do aparelho
   const tec = await vePessoais(req.usuario, ibge);
   const r = await transacao(async q => {
     const p = await planoDe(req, ibge, id, q); aberto(p);
-    const pl = await q(`SELECT (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 AND pl.lote_id = $2`, [id, lid]);
+    const pl = await q(`SELECT (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 AND pl.lote_id = $2 FOR UPDATE OF pl`, [id, lid]);
     if (!pl.rows[0]) throw erroHttp(404, 'o lote não está neste plano');
+    if (off) {
+      const ja = await q(`SELECT plano_id, lote_id, tipo, resultado FROM rec_offline_envios WHERE chave = $1`, [off.chave]);
+      if (ja.rows[0]) {
+        if (Number(ja.rows[0].plano_id) !== id || Number(ja.rows[0].lote_id) !== lid || ja.rows[0].tipo !== 'bic') throw erroHttp(409, 'a chave deste envio já foi usada em outro lote');
+        return Object.assign({}, ja.rows[0].resultado, { repetido: true });
+      }
+    }
     if (pl.rows[0].retirado) throw erroHttp(409, 'o lote foi retirado do cadastro: o BIC dele não pode mais ser preenchido');
     if (alvo.entidade === 'edificacao' && !(await q(`SELECT 1 ${SQL_EDIF_DO_LOTE} AND e.id = $3`, [ibge, lid, alvo.feicao_id])).rows[0]) throw erroHttp(404, 'a edificação não é deste lote');
     const campos = (await camposBic(ibge, q))[alvo.entidade], marcadas = (await marcadasDe(ibge, q))[alvo.entidade];
-    const at = await q(`SELECT valores FROM cad_bic WHERE cod_ibge = $1 AND entidade = $2 AND feicao_id = $3 FOR UPDATE`, [ibge, alvo.entidade, alvo.feicao_id]);
-    const antes = at.rows[0] ? at.rows[0].valores : null, { depois, alteradas } = B.valoresDoApp(campos, marcadas, c.valores, antes, tec);
-    await q(`INSERT INTO cad_bic (cod_ibge, entidade, feicao_id, valores, atualizado_por_email) VALUES ($1, $2, $3, $4::jsonb, $5)
-             ON CONFLICT (cod_ibge, entidade, feicao_id) DO UPDATE SET valores = excluded.valores, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`,
-      [ibge, alvo.entidade, alvo.feicao_id, JSON.stringify(depois), email]);
+    const at = await q(`SELECT valores, atualizado_em, atualizado_por_email FROM cad_bic WHERE cod_ibge = $1 AND entidade = $2 AND feicao_id = $3 FOR UPDATE`, [ibge, alvo.entidade, alvo.feicao_id]);
+    const conflito = !!off && !!at.rows[0] && OFF.conflito(at.rows[0].atualizado_em, off.feito_em);
+    if (conflito && !off.forcar) {
+      throw erroHttp(409, 'o BIC foi alterado depois deste preenchimento' + (at.rows[0].atualizado_por_email ? ', por ' + at.rows[0].atualizado_por_email : ''),
+        { dados: { conflito: true, atualizado_em: at.rows[0].atualizado_em, atualizado_por_email: at.rows[0].atualizado_por_email } });
+    }
+    const em = off && !conflito ? off.feito_em : null;          // a hora do fato é a do aparelho; gravado por cima de uma alteração mais nova, vale a do recebimento
+    const antes = at.rows[0] ? at.rows[0].valores : null;
+    let v;
+    try { v = B.valoresDoApp(campos, marcadas, c.valores, antes, tec); }
+    catch (e) {
+      // envio adiado que não muda nada (o BIC já está com esses valores): fica registrado e sai da fila do aparelho, sem gravar no BIC
+      if (!off || !e.nada) throw e;
+      const nada = { ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, com_posicao: false, nada: true, alteradas: [] };
+      await q(`INSERT INTO rec_offline_envios (cod_ibge, plano_id, lote_id, tipo, chave, feito_em, por_email, resultado) VALUES ($1, $2, $3, 'bic', $4, $5, $6, $7)`, [ibge, id, lid, off.chave, off.feito_em, email, JSON.stringify(nada)]);
+      return nada;
+    }
+    const { depois, alteradas } = v;
+    await q(`INSERT INTO cad_bic (cod_ibge, entidade, feicao_id, valores, atualizado_por_email, atualizado_em) VALUES ($1, $2, $3, $4::jsonb, $5, COALESCE($6::timestamptz, now()))
+             ON CONFLICT (cod_ibge, entidade, feicao_id) DO UPDATE SET valores = excluded.valores, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = excluded.atualizado_em`,
+      [ibge, alvo.entidade, alvo.feicao_id, JSON.stringify(depois), email, em]);
     await q(`INSERT INTO cad_bic_historico (cod_ibge, entidade, feicao_id, motivo, usuario_id, usuario_email, antes, depois) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)`,
-      [ibge, alvo.entidade, alvo.feicao_id, B.motivoDe(p.nome, c.observacao), String(req.usuario.id), email, antes == null ? null : JSON.stringify(antes), JSON.stringify(depois)]);
-    await q(`INSERT INTO rec_bic_envios (cod_ibge, plano_id, lote_id, entidade, feicao_id, campos, lon, lat, precisao_m, por_email) VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10)`,
-      [ibge, id, lid, alvo.entidade, alvo.feicao_id, alteradas, pos.lon, pos.lat, pos.precisao_m, email]);
+      [ibge, alvo.entidade, alvo.feicao_id, B.motivoDe(p.nome, c.observacao, off ? off.feito_em : null), String(req.usuario.id), email, antes == null ? null : JSON.stringify(antes), JSON.stringify(depois)]);
+    await q(`INSERT INTO rec_bic_envios (cod_ibge, plano_id, lote_id, entidade, feicao_id, campos, lon, lat, precisao_m, por_email, em) VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10, COALESCE($11::timestamptz, now()))`,
+      [ibge, id, lid, alvo.entidade, alvo.feicao_id, alteradas, pos.lon, pos.lat, pos.precisao_m, email, em]);
+    // o registro do envio adiado guarda só o que mudou (as chaves), nunca os valores
+    if (off) await q(`INSERT INTO rec_offline_envios (cod_ibge, plano_id, lote_id, tipo, chave, feito_em, por_email, resultado) VALUES ($1, $2, $3, 'bic', $4, $5, $6, $7)`,
+      [ibge, id, lid, off.chave, off.feito_em, email, JSON.stringify({ ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, com_posicao: pos.lat != null, alteradas })]);
     if (campos.some(x => x.sensivel && alteradas.includes(x.chave))) await anotar(q, ibge, req.usuario, 'alterou campos sensíveis do BIC', (alvo.entidade === 'lote' ? 'lote ' : 'edificação ') + alvo.feicao_id + ' (aplicativo)');
     return { valores: B.valoresVistos(B.camposDoApp(campos, marcadas, tec).campos, depois), alteradas };
   });

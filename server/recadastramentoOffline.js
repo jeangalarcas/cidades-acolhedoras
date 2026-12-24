@@ -22,9 +22,9 @@ function conferirOffline(o, agora) {
   const chave = typeof o.chave === 'string' ? o.chave.toLowerCase() : '';
   if (!UUID.test(chave)) throw erro('chave do envio adiado inválida');
   const t = typeof o.feito_em === 'string' && ISO.test(o.feito_em) ? Date.parse(o.feito_em) : NaN;
-  if (!Number.isFinite(t)) throw erro('hora da marcação inválida');
+  if (!Number.isFinite(t)) throw erro('hora do registro inválida');
   if (t > agora + ADIANTO_MAX_MS) throw erro('a hora do aparelho está adiantada: acerte o relógio do aparelho e envie de novo');
-  if (t < agora - ATRASO_MAX_DIAS * 86400000) throw erro('marcação feita há mais de ' + ATRASO_MAX_DIAS + ' dias: não é mais aceita');
+  if (t < agora - ATRASO_MAX_DIAS * 86400000) throw erro('registro feito há mais de ' + ATRASO_MAX_DIAS + ' dias: não é mais aceito');
   return { chave, feito_em: new Date(Math.min(t, agora)).toISOString(), forcar: o.forcar === true };
 }
 
