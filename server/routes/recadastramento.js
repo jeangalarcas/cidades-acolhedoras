@@ -34,6 +34,7 @@
  * tabela da migração 2026-12-23_recadastramento_fotos.sql (sem ela, só estas rotas respondem 503):
  *   GET    /api/recadastramento/:ibge/plano/:id/lote/:lid/fotos          admin ou o recadastrador · fotos do lote e das edificações dele
  *   POST   /api/recadastramento/:ibge/plano/:id/lote/:lid/fotos          idem, plano aberto · multipart: arquivo, entidade, feicao_id, descricao, lon, lat, precisao_m
+ *                                                                         (e offline_chave, offline_feito_em quando a foto foi tirada sem sinal — F145)
  *   GET    /api/recadastramento/:ibge/plano/:id/lote/:lid/foto/:fid/link idem · endereço assinado de 10 minutos para abrir a foto
  *   DELETE /api/recadastramento/:ibge/plano/:id/lote/:lid/foto/:fid      admin, ou quem enviou (pelo mesmo plano, aberto) · { motivo }
  * A foto é um anexo do cadastro (cad_anexos, bucket privado): aparece também na ficha do lote ou da edificação, no painel.
@@ -43,8 +44,10 @@
  *   PUT    …/plano/:id/lote/:lid e …/plano/:id/lote/:lid/bic aceitam { offline: { chave, feito_em, forcar } }: o que foi feito sem rede
  *          chega depois, com a hora do aparelho; a mesma chave não grava duas vezes; se o lote (ou o BIC) foi alterado depois
  *          dessa hora, a resposta é 409 com { conflito: true } e só `forcar` grava por cima
+ *   POST   …/plano/:id/lote/:lid/fotos aceita offline_chave e offline_feito_em (foto tirada sem rede): a hora da foto é a do aparelho e
+ *          a mesma chave não guarda a foto duas vezes (não há conflito: a foto só acrescenta)
  *   GET    /api/recadastramento/:ibge/plano/:id/bic-pacote   admin ou o recadastrador · o BIC do plano inteiro para guardar no aparelho,
- *          SEM os campos sensíveis (dado pessoal não fica guardado no aparelho)
+ *          SEM os campos sensíveis (dado pessoal não fica guardado no aparelho); traz também as edificações de cada lote
  *
  * Regras: um lote fica em um só plano aberto por vez (o banco garante); plano concluído ou excluído não aceita mudança de etapa
  * nem de lotes; o recadastrador é conferido pelo e-mail de login a cada requisição (trocar o recadastrador vale na hora).
@@ -389,10 +392,13 @@ router.get('/:ibge/plano/:id/bic-pacote', exigirLogin, rota(async (req, res, ibg
   const campos = await camposBic(ibge), marcadas = await marcadasDe(ibge);
   const vl = B.camposDoApp(campos.lote, marcadas.lote, false), ve = B.camposDoApp(campos.edificacao, marcadas.edificacao, false);
   const lt = await db.query(`SELECT pl.lote_id FROM rec_plano_lotes pl JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 ORDER BY pl.lote_id`, [id]);
-  const ed = ve.campos.length ? (await db.query(`SELECT l.id AS lote_id, e.id, e.inscricao, e.unidade, e.numero_predial
+  // as edificações de cada lote vão sempre (sem rede, a foto precisa saber de qual edificação é — F145); o BIC delas, só quando há campos liberados
+  const edTodas = (await db.query(`SELECT l.id AS lote_id, e.id, e.inscricao, e.unidade, e.numero_predial
        FROM rec_plano_lotes pl JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge
        JOIN cad_edificacoes e ON e.cod_ibge = l.cod_ibge AND l.geom OPERATOR(extensions.&&) e.geom AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom))
-      WHERE pl.plano_id = $1 ORDER BY l.id, e.id`, [id])).rows : [];
+      WHERE pl.plano_id = $1 ORDER BY l.id, e.id`, [id])).rows;
+  const ed = ve.campos.length ? edTodas : [], doLote = {};
+  edTodas.forEach(e => { const k = Number(e.lote_id), l = doLote[k] = doLote[k] || []; if (l.length < MAX_EDIF) l.push({ id: Number(e.id), inscricao: e.inscricao, unidade: e.unidade, numero_predial: e.numero_predial }); });
   const ids = lt.rows.map(r => Number(r.lote_id));
   const v = await db.query(`SELECT entidade, feicao_id, valores, atualizado_em FROM cad_bic
                              WHERE cod_ibge = $1 AND ((entidade = 'lote' AND feicao_id = ANY($2::bigint[])) OR (entidade = 'edificacao' AND feicao_id = ANY($3::bigint[])))`, [ibge, ids, ed.map(e => e.id)]);
@@ -406,7 +412,7 @@ router.get('/:ibge/plano/:id/bic-pacote', exigirLogin, rota(async (req, res, ibg
     x.edificacoes.push(Object.assign({ id: Number(e.id), inscricao: e.inscricao, unidade: e.unidade, numero_predial: e.numero_predial }, de('edificacao', e.id, ve.campos)));
   });
   res.set('Cache-Control', 'no-store').json({ plano_id: p.id, gerado_em: new Date().toISOString(),
-    lote: { campos: vl.campos, restritos: vl.restritos }, edificacao: { campos: ve.campos, restritos: ve.restritos }, lotes });
+    lote: { campos: vl.campos, restritos: vl.restritos }, edificacao: { campos: ve.campos, restritos: ve.restritos }, lotes, edificacoes: doLote });
 }));
 
 router.put('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, ibge, id) => {
@@ -510,7 +516,7 @@ router.delete('/:ibge/plano/:id/trajetos', exigirAdmin, rota(async (req, res, ib
 }));
 
 /* ── etapa 4: fotos tiradas pelo aplicativo e ligadas ao cadastro (F146) ─────────────────────────────────────────── */
-const uploadFoto = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 8, fieldSize: 2000 } });
+const uploadFoto = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 10, fieldSize: 2000 } });
 /** o lote do plano (e se foi retirado do cadastro); 404 se não está no plano */
 async function loteDoPlano(id, lid, q = db.query.bind(db)) {
   const { rows } = await q(`SELECT (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 AND pl.lote_id = $2`, [id, lid]);
@@ -542,6 +548,15 @@ router.get('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, rota(async (req, res
 
 router.post('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, (req, res, next) => { req.proxima = next; antesDaFoto(req, res); }, rota(async (req, res, ibge, id) => {
   const lid = idDe(req.params.lid), c = req.body || {}, arq = req.file, email = quem(req);
+  // foto tirada sem sinal e enviada depois (F145): a chave e a hora do aparelho vêm nos campos offline_chave e offline_feito_em
+  const off = OFF.conferirOffline(F.offlineDoEnvio(c), Date.now());
+  const jaFoi = async q => {          // a mesma chave não guarda a foto duas vezes: devolve o que foi respondido da primeira vez
+    const ja = await q(`SELECT plano_id, lote_id, tipo, resultado FROM rec_offline_envios WHERE chave = $1`, [off.chave]);
+    if (!ja.rows[0]) return null;
+    if (Number(ja.rows[0].plano_id) !== id || Number(ja.rows[0].lote_id) !== lid || ja.rows[0].tipo !== 'foto') throw erroHttp(409, 'a chave deste envio já foi usada em outro lote');
+    return Object.assign({}, ja.rows[0].resultado, { repetido: true });
+  };
+  if (off) { const r0 = await jaFoi(db.query.bind(db)); if (r0) return res.json(r0); }
   if (!arq || !arq.buffer || !arq.buffer.length) throw erroHttp(400, 'nenhuma foto recebida');
   const tipo = F.conferirTipo(A.tipoDoConteudo(arq.buffer, 'foto')), alvo = B.alvoDe(c, lid), pos = R.conferirPosicao(F.posicaoDoEnvio(c)), descricao = F.descricaoDe(c.descricao);
   if (alvo.entidade === 'edificacao' && !(await db.query(`SELECT 1 ${SQL_EDIF_DO_LOTE} AND e.id = $3`, [ibge, lid, alvo.feicao_id])).rows[0]) throw erroHttp(404, 'a edificação não é deste lote');
@@ -551,23 +566,30 @@ router.post('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, (req, res, next) =>
   await db.query(`SELECT 1 FROM rec_fotos LIMIT 0`);          // sem a tabela das fotos, nada vai para o armazenamento
   const caminho = A.caminhoNovo(ibge, camada, alvo.feicao_id, tipo);
   await A.enviar(caminho, arq.buffer, tipo);
+  const tirar = async () => { try { await A.remover([caminho]); } catch (_) { console.error('[recadastramento] foto sem registro ficou no armazenamento: ' + caminho); } };
+  const em = off ? off.feito_em : null;          // a hora da foto é a do aparelho; sem envio adiado, a da transação (a mesma do anexo)
   let r;
   try {
     r = await transacao(async q => {
+      if (off) {          // dois envios da mesma chave ao mesmo tempo: o segundo espera o primeiro e recebe a resposta dele
+        await q(`SELECT 1 FROM rec_plano_lotes WHERE plano_id = $1 AND lote_id = $2 FOR UPDATE`, [id, lid]);
+        const r0 = await jaFoi(q); if (r0) return r0;
+      }
       const a = await q(`INSERT INTO cad_anexos (cod_ibge, camada, feicao_id, nome, tipo, tamanho, caminho, descricao, enviado_por_id, enviado_por_email)
                          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, nome, enviado_em`,
-        [ibge, camada, alvo.feicao_id, F.nomeDaFoto(alvo, new Date(), tipo), tipo, arq.buffer.length, caminho, descricao, req.usuario.id, email]);
-      const f = await q(`INSERT INTO rec_fotos (cod_ibge, plano_id, lote_id, entidade, feicao_id, anexo_id, lon, lat, precisao_m, por_email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [ibge, id, lid, alvo.entidade, alvo.feicao_id, a.rows[0].id, pos.lon, pos.lat, pos.precisao_m, email]);          // a hora é a da transação, a mesma do anexo
-      await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, lon, lat, precisao_m, por_email) VALUES ($1, $2, 'plano', $3, $4, $5, $6, $7)`,
-        [id, lid, 'foto pelo aplicativo: ' + (alvo.entidade === 'edificacao' ? 'edificação ' + alvo.feicao_id : 'lote'), pos.lon, pos.lat, pos.precisao_m, email]);
-      return { id: Number(f.rows[0].id), nome: a.rows[0].nome, em: a.rows[0].enviado_em };
+        [ibge, camada, alvo.feicao_id, F.nomeDaFoto(alvo, em ? new Date(em) : new Date(), tipo), tipo, arq.buffer.length, caminho, descricao, req.usuario.id, email]);
+      const f = await q(`INSERT INTO rec_fotos (cod_ibge, plano_id, lote_id, entidade, feicao_id, anexo_id, lon, lat, precisao_m, por_email, em) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now())) RETURNING id, em`,
+        [ibge, id, lid, alvo.entidade, alvo.feicao_id, a.rows[0].id, pos.lon, pos.lat, pos.precisao_m, email, em]);
+      const ev = await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, lon, lat, precisao_m, por_email, em) VALUES ($1, $2, 'plano', $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now())) RETURNING id`,
+        [id, lid, 'foto pelo aplicativo: ' + (alvo.entidade === 'edificacao' ? 'edificação ' + alvo.feicao_id : 'lote'), pos.lon, pos.lat, pos.precisao_m, email, em]);
+      const resp = { ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, tamanho: arq.buffer.length, tipo, com_posicao: pos.lat != null, id: Number(f.rows[0].id), nome: a.rows[0].nome, em: f.rows[0].em };
+      if (off) await q(`INSERT INTO rec_offline_envios (cod_ibge, plano_id, lote_id, tipo, chave, feito_em, por_email, evento_id, resultado) VALUES ($1, $2, $3, 'foto', $4, $5, $6, $7, $8)`,
+        [ibge, id, lid, off.chave, off.feito_em, email, ev.rows[0].id, JSON.stringify(resp)]);
+      return resp;
     });
-  } catch (e) {
-    try { await A.remover([caminho]); } catch (_) { console.error('[recadastramento] foto sem registro ficou no armazenamento: ' + caminho); }
-    throw e;
-  }
-  res.status(201).json(Object.assign({ ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, tamanho: arq.buffer.length, tipo, com_posicao: pos.lat != null }, r));
+  } catch (e) { await tirar(); throw e; }
+  if (r.repetido) { await tirar(); return res.json(r); }          // a foto já tinha sido guardada pelo outro envio: este arquivo sai do armazenamento
+  res.status(201).json(r);
 }));
 
 /** a foto do lote (de qualquer plano), para quem pode ver o plano pedido */

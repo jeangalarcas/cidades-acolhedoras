@@ -760,7 +760,7 @@
   async function filaSobrepor() {
     const off = OFF(), eu = quemSou(); if (!off || !eu) return;
     let f = []; try { f = await off.filaDe(eu); } catch (_) {}
-    f.filter(x => x.estado === 'pendente' && x.tipo !== 'bic' && x.plano_id === R.plano.id).forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
+    f.filter(x => x.estado === 'pendente' && (x.tipo || 'etapa') === 'etapa' && x.plano_id === R.plano.id).forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
   }
   /** o plano e o aparelho: guardar, apagar e o aviso de que a tela é a cópia guardada */
   async function offTela(msg) {
@@ -768,20 +768,47 @@
     if (!off || !eu) { el.innerHTML = ''; return; }
     const c = R.copia;
     el.innerHTML = (R.fonte === 'aparelho' ? '<div class="aviso" id="v-rsem" style="color:#8a5a00">📴 Sem conexão: este é o plano como foi guardado no aparelho' + (c && c.guardado_em ? ' em ' + quando(c.guardado_em) : '') +
-        '. O que você marcar ou preencher fica guardado e é enviado quando a rede voltar. As fotos, as camadas do município que não estão guardadas no aparelho e os campos do BIC com 🔒 precisam de rede.</div>' : '') +
+        '. O que você marcar, preencher ou fotografar fica guardado e é enviado quando a rede voltar. As fotos já enviadas, as camadas do município que não estão guardadas no aparelho e os campos do BIC com 🔒 precisam de rede.</div>' : '') +
       '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">' +
-        (c ? '<span class="aviso" id="v-rguard">📥 Guardado no aparelho' + (c.guardado_em ? ' em ' + quando(c.guardado_em) : '') + (c.bic ? '' : ', sem o BIC') + '.</span><button class="btn btn-s" id="v-rapaga" style="padding:6px 10px;width:auto;margin:0">Apagar do aparelho</button>'
+        (c ? '<span class="aviso" id="v-rguard">📥 Guardado no aparelho' + (c.guardado_em ? ' em ' + quando(c.guardado_em) : '') + (c.bic ? '' : ', sem o BIC') + '.</span><button class="btn btn-s" id="v-rapaga" style="padding:6px 10px;width:auto;margin:0">Apagar do aparelho</button>' +
+             '<button class="btn btn-s" id="v-rbkp" style="padding:6px 10px;width:auto;margin:0">💾 Backup em ZIP</button>'
            : '<button class="btn btn-s" id="v-rguarda" style="padding:7px 10px;width:auto;margin:0">📥 Guardar no aparelho (para usar sem sinal)</button>') +
-        '<span class="aviso" id="v-roffmsg">' + E(msg || '') + '</span></div><div id="v-rfundo"></div>';
+        '<span class="aviso" id="v-roffmsg">' + E(msg || '') + '</span></div><div class="aviso" id="v-rpers" style="color:#8a5a00"></div><div id="v-rfundo"></div>';
     fundoTela();
-    const g = document.getElementById('v-rguarda'), a = document.getElementById('v-rapaga');
+    const g = document.getElementById('v-rguarda'), a = document.getElementById('v-rapaga'), k = document.getElementById('v-rbkp');
+    if (k) k.onclick = () => backupGerar();
+    // o navegador pode apagar os dados de um site quando falta espaço, a não ser que tenha concedido o armazenamento persistente
+    if (c) persistente().then(p => { const q = document.getElementById('v-rpers'); if (q && p === false) q.textContent = 'O navegador pode apagar o que está guardado se faltar espaço no aparelho: gere o backup de vez em quando.'; });
     if (g) g.onclick = async () => {
       const m = (typeof MUNICIPIOS !== 'undefined' ? MUNICIPIOS : []).find(x => String(x.cod_ibge) === String(V.ibge));
       R.copia = { municipio: m ? m.nome : '', fundo: {} };
-      try { await copiaGravar(true); offTela(R.copia && R.copia.bic ? 'Abre sem rede a partir de agora.' : 'Abre sem rede a partir de agora, mas o BIC não veio: abra o plano de novo com rede para guardá-lo.'); } catch (e) { R.copia = null; offTela('Não foi possível guardar: ' + (e.message || 'sem espaço no aparelho') + '.'); }
+      try { await copiaGravar(true); persistir(); offTela(R.copia && R.copia.bic ? 'Abre sem rede a partir de agora.' : 'Abre sem rede a partir de agora, mas o BIC não veio: abra o plano de novo com rede para guardá-lo.'); } catch (e) { R.copia = null; offTela('Não foi possível guardar: ' + (e.message || 'sem espaço no aparelho') + '.'); }
     };
     if (a) a.onclick = async () => { try { const tinha = fundoCamadas().length; await off.planoApagar(eu, R.plano.id); R.copia = null; offTela('Cópia apagada do aparelho.'); if (tinha) { camQuadroRefazer(); await mapaRefazer(); } } catch (e) { offTela('Não foi possível apagar: ' + e.message + '.'); } };
   }
+  /* ── armazenamento persistente e backup em ZIP (F145: Planalto nº 57; Nova Prata NP43) ───────────────────────────
+     persistir(): pede ao navegador que não apague sozinho o que o aplicativo guarda (navigator.storage.persist — o navegador
+     pode ou não atender). O backup junta o plano como está no aparelho, o BIC guardado, o que espera o envio e as fotos
+     tiradas sem rede num .zip salvo no próprio aparelho (recBackup.js); gerar o backup não envia nada ao servidor. */
+  function persistir() { try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (_) {} }
+  async function persistente() { try { return navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null; } catch (_) { return null; } }
+  async function backupGerar() {
+    const off = OFF(), eu = quemSou(), bt = document.getElementById('v-rbkp'); if (!off || !eu || !R.copia || !R.plano || !window.recBackup) return;
+    const diz = t => { const q = document.getElementById('v-roffmsg'); if (q) q.textContent = t; };
+    if (bt) bt.disabled = true; diz('Preparando o backup…');
+    try {
+      const plano = R.plano.id, fila = (await off.filaDe(eu)).filter(x => x.plano_id === plano), fotos = {};
+      for (const it of fila) if (it.tipo === 'foto') { const f = await off.fotoLer(it.chave); if (f) fotos[it.chave] = f.dados; }
+      const agora = new Date(), arqs = recBackup.montar({ agora, email: eu, municipio: R.copia.municipio, ibge: V.ibge, cfg: R.cfg, plano: R.plano, geo: R.geo, bic: R.copia.bic, guardado_em: R.copia.guardado_em, fila, fotos });
+      const blob = recBackup.zip(arqs), url = URL.createObjectURL(blob), a = document.createElement('a'), nome = recBackup.nomeDoArquivo(plano, agora);
+      a.href = url; a.download = nome; a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const nf = Object.keys(fotos).length;
+      diz('Backup gerado: ' + nome + ' (' + kb(blob.size) + '), com ' + R.plano.lotes.length + (R.plano.lotes.length === 1 ? ' lote, ' : ' lotes, ') + fila.length + (fila.length === 1 ? ' registro' : ' registros') + ' à espera do envio e ' +
+        nf + (nf === 1 ? ' foto' : ' fotos') + '. Guarde o arquivo fora do aplicativo.');
+    } catch (e) { diz('Não foi possível gerar o backup: ' + (e.message || 'falha no aparelho') + '.'); }
+    finally { const b2 = document.getElementById('v-rbkp'); if (b2) b2.disabled = false; }
+  }
+
   /* ── Fundo do mapa guardado no aparelho (F145: Planalto nº 53) ───────────────────────────────────────────────────
      R.copia.fundo = { <camada>: { camada, piso, teto, blocos, bytes, vazios, guardado_em } }: as camadas base do município
      cujos blocos (imagens) estão guardados para este plano. As contas e a busca ficam em recFundo.js; os blocos, no
@@ -917,6 +944,7 @@
     const pend = f.filter(x => x.estado === 'pendente'), rec = f.filter(x => x.estado === 'recusado');
     el.innerHTML = (pend.length ? '<div class="aviso" id="v-rfpend" style="color:#8a5a00;margin-top:6px">⏳ <b>' + pend.length + '</b> ' + (pend.length === 1 ? 'registro guardado' : 'registros guardados') + ' no aparelho, aguardando envio. <button class="btn btn-s" id="v-rfenv" style="padding:5px 10px;width:auto;display:inline-block;margin:0 0 0 4px">Enviar agora</button></div>' : '') +
       rec.map(x => '<div class="hist" data-vrfrec="' + x.id + '" style="border-left-color:#b23b00;margin-top:6px">Lote <b>' + x.lote_id + '</b> · ' + E(x.plano_nome || '') + ': ' + (x.tipo === 'bic' ? 'o BIC ' + (x.corpo.entidade === 'edificacao' ? 'da edificação ' + x.corpo.feicao_id : 'do lote') + ', preenchido em ' + quando(x.feito_em) + ', não foi aceito'
+          : x.tipo === 'foto' ? 'a foto ' + (x.corpo.entidade === 'edificacao' ? 'da edificação ' + x.corpo.feicao_id : 'do lote') + ', tirada em ' + quando(x.feito_em) + ', não foi aceita'
           : 'a etapa <b>' + E(nomeEtapa(x.corpo.etapa)) + '</b>, marcada em ' + quando(x.feito_em) + ', não foi aceita') + ' — ' + E(x.erro || '') + '.' +
         '<div style="display:flex;gap:6px;margin-top:4px">' + (x.conflito ? '<button class="btn btn-s" data-vrfforca="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Enviar mesmo assim</button>' : '') + '<button class="btn btn-s" data-vrfdesc="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Descartar</button></div></div>').join('') +
       (msg ? '<div class="aviso" id="v-rfmsg" style="margin-top:4px">' + E(msg) + '</div>' : '');
@@ -935,11 +963,19 @@
     let pend = 0; try { pend = (await off.filaDe(eu)).filter(x => x.estado === 'pendente').length; } catch (_) { return null; }
     if (!pend) return null;
     if (!sessao()) { filaTela('Entre de novo para enviar o que está guardado.'); return null; }
-    const r = await off.filaEnviar(eu, it => recReq(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id + (it.tipo === 'bic' ? '/bic' : ''), Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } })));
+    const r = await off.filaEnviar(eu, async it => {
+      if (it.tipo !== 'foto') return recReq(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id + (it.tipo === 'bic' ? '/bic' : ''), Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } }));
+      const f = await off.fotoLer(it.chave);
+      if (!f) throw Object.assign(new Error('a imagem desta foto não está mais guardada no aparelho'), { status: 410 });
+      const fd = new FormData(); fd.append('arquivo', new Blob([f.dados], { type: f.tipo }), 'foto.jpg');
+      Object.keys(it.corpo).forEach(k => { if (it.corpo[k] != null && it.corpo[k] !== '') fd.append(k, it.corpo[k]); });
+      fd.append('offline_chave', it.chave); fd.append('offline_feito_em', it.feito_em);
+      return recReq(it.ibge, 'POST', '/plano/' + it.plano_id + '/lote/' + it.lote_id + '/fotos', fd);
+    });
     const p = r.parou;
     r.msg = ((r.enviados ? 'Enviado: ' + r.enviados + (r.enviados === 1 ? ' registro. ' : ' registros. ') : '') + (r.recusados ? r.recusados + (r.recusados === 1 ? ' não foi aceito' : ' não foram aceitos') + ': veja acima. ' : '') +
       (!p ? '' : p.status === 401 ? 'Sessão encerrada: entre de novo para enviar o restante.' : !p.status ? 'Sem conexão: o restante fica para depois.' : 'O servidor não respondeu (' + p.message + '): o restante fica para depois.')).trim();
-    const meus = document.getElementById('v-rmapa') ? r.itens.filter(x => x.tipo !== 'bic' && x.plano_id === R.plano.id) : [];
+    const meus = document.getElementById('v-rmapa') ? r.itens.filter(x => (x.tipo || 'etapa') === 'etapa' && x.plano_id === R.plano.id) : [];
     if (meus.length) {          // o que acabou de chegar ao servidor aparece no plano aberto (o "enviar mesmo assim" muda a tela)
       meus.forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
       await filaSobrepor();          // e, por cima, o que ainda espera o envio (o envio pode ter parado no meio)
@@ -950,6 +986,8 @@
     // passam a ser os do servidor e só o que ainda espera o envio fica por cima)
     if (R.copia && R.plano && (r.recusados || r.itens.some(x => x.tipo === 'bic' && x.plano_id === R.plano.id)) && await bicPacoteBuscar()) copiaGravar(false).catch(() => {});
     await filaTela(r.msg);
+    // fotos do lote aberto chegaram ao servidor (ou foram recusadas): a lista de fotos é lida de novo
+    if (R.fotLid != null && R.plano && document.getElementById('v-rfot') && (r.recusados || r.itens.some(x => x.tipo === 'foto' && x.plano_id === R.plano.id && x.lote_id === R.fotLid))) recFotos(R.fotLid);
     return r;
   }
   window.addEventListener('online', () => { filaEnviarAgora(); });
@@ -1113,7 +1151,9 @@
 
   /* ── fotos do imóvel tiradas no aplicativo e ligadas ao cadastro (F146: Planalto nº 55) ─────────────────────────────
      A foto é reduzida no aparelho (lado maior de até 1.600 px, JPEG) e enviada para o lote ou para uma edificação dele;
-     vira anexo do cadastro e aparece na ficha, no painel. Com "Minha posição" ligada, a posição do aparelho vai junto. */
+     vira anexo do cadastro e aparece na ficha, no painel. Com "Minha posição" ligada, a posição do aparelho vai junto.
+     Sem rede (F145): a foto reduzida fica guardada no aparelho (recOffline.js), num item da mesma fila das etapas e do BIC, com
+     a hora do aparelho e uma chave própria; segue quando a rede e o login voltam, e o servidor não a guarda duas vezes. */
   const FOTO_LADO = 1600, FOTO_QUALIDADE = 0.85;
   const kb = n => (n >= 1048576 ? (n / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)).toLocaleString('pt-BR') + ' kB');
   /** lê a imagem escolhida e devolve um JPEG com o lado maior de até FOTO_LADO px */
@@ -1128,16 +1168,36 @@
       return b;
     } finally { URL.revokeObjectURL(url); }
   }
+  /** as fotos deste lote que estão na fila do aparelho (à espera do envio ou recusadas) */
+  async function fotosNaFila(lid) {
+    const off = OFF(), eu = quemSou(); if (!off || !eu) return [];
+    try { return (await off.filaDe(eu)).filter(x => x.tipo === 'foto' && x.plano_id === R.plano.id && x.lote_id === lid); } catch (_) { return []; }
+  }
+  /** sem rede: o que a tela das fotos precisa vem da cópia do plano (as edificações de cada lote vêm no pacote guardado junto com o BIC) */
+  function fotosDoAparelho(lid) {
+    const l = R.plano.lotes.find(x => x.lote_id === lid), pac = R.copia && R.copia.bic, ed = (pac && pac.edificacoes && pac.edificacoes[lid]) || [];
+    return { aparelho: true, pode_enviar: R.plano.situacao === 'aberto' && !(l && l.retirado), retirado: !!(l && l.retirado), edificacoes: ed, fotos: [] };
+  }
   async function recFotos(lid, aviso, erro) {
     const box = document.getElementById('v-rfot'); if (!box) return;
     R.fotLid = lid; box.style.display = ''; if (!box.firstChild) box.innerHTML = '<div class="aviso">Carregando as fotos…</div>';
-    if (R.fonte === 'aparelho') { box.innerHTML = '<div class="aviso" id="v-rfotsem" style="color:#8a5a00">📴 As fotos precisam de rede: este plano está aberto pela cópia guardada no aparelho.</div>'; return; }
-    let d;
+    const off = OFF(), eu = quemSou();
+    let d = null;
+    // as fotos vêm do servidor sempre que ele responde (também com o plano aberto pela cópia, se a rede já voltou)
     try { d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/fotos'); }
-    catch (e) { if (R.fotLid === lid && document.getElementById('v-rfot') === box) box.innerHTML = '<div id="v-rfot-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return; }
+    catch (e) {
+      // sem rede (ou com a sessão vencida): a tela segue pelo aparelho, e a foto tirada fica guardada
+      if (!(off && eu && (e.status === 0 || (e.status === 401 && !sessao())))) {
+        if (R.fotLid === lid && document.getElementById('v-rfot') === box) box.innerHTML = '<div id="v-rfot-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return;
+      }
+    }
     if (R.fotLid !== lid || document.getElementById('v-rfot') !== box) return;       // trocou de lote ou de tela enquanto carregava
-    const ed = id => d.edificacoes.find(x => x.id === id), alvo = f => (f.entidade === 'edificacao' ? (ed(f.feicao_id) ? rotEdif(ed(f.feicao_id)) : 'Edificação ' + f.feicao_id) : 'Lote');
+    if (!d) d = fotosDoAparelho(lid);
+    const fila = await fotosNaFila(lid);
+    if (R.fotLid !== lid || document.getElementById('v-rfot') !== box) return;
+    const ed = id => d.edificacoes.find(x => x.id === id), alvo = f => (f.entidade === 'edificacao' ? (ed(Number(f.feicao_id)) ? rotEdif(ed(Number(f.feicao_id))) : 'Edificação ' + f.feicao_id) : 'Lote');
     box.innerHTML = '<h2 style="font-size:15px">📷 Fotos do lote ' + lid + '</h2>' +
+      (d.aparelho ? '<div class="aviso" id="v-rfotsem" style="color:#8a5a00">📴 Sem conexão: a foto que você tirar fica guardada no aparelho e é enviada quando a rede voltar. As fotos já enviadas aparecem com rede.</div>' : '') +
       (d.pode_enviar ? '<div class="aviso">A foto vai para o cadastro do lote ou da edificação escolhida e aparece na ficha, no painel. Com “Minha posição” ligada, a posição do aparelho vai junto.</div>' +
         (d.edificacoes.length ? '<label>Foto de</label><select id="v-rfalvo"><option value="">Lote</option>' + d.edificacoes.map(e => '<option value="' + e.id + '">' + E(rotEdif(e)) + '</option>').join('') + '</select>' : '') +
         '<label>Descrição</label><input id="v-rfdesc" maxlength="300" placeholder="opcional (ex.: fachada)">' +
@@ -1145,26 +1205,55 @@
         '<label class="btn btn-s" style="text-align:center;padding:9px;margin:0">🖼 Da galeria<input type="file" id="v-rfgal" accept="image/*" style="display:none"></label></div>'
         : '<div class="aviso" id="v-rfot-so">' + (R.plano.situacao === 'aberto' ? 'O lote foi retirado do cadastro: não recebe mais fotos.' : 'Plano concluído: só consulta.') + '</div>') +
       '<div class="aviso" id="v-rfest" role="status" style="min-height:16px;margin-top:6px;color:' + (erro ? '#b23b00' : '#1f6f43') + '">' + E(aviso || '') + '</div>' +
+      // as fotos que ainda estão só no aparelho
+      (fila.length ? '<div id="v-rfotpend">' + fila.map(x => '<div data-vrfp="' + x.id + '" style="border-top:1px solid #dde5e1;padding:8px 0"><b>' + E(alvo(x.corpo)) + '</b>' + (x.corpo.descricao ? ' · ' + E(x.corpo.descricao) : '') +
+          '<div class="aviso" style="color:' + (x.estado === 'recusado' ? '#b23b00' : '#8a5a00') + '">' + (x.estado === 'recusado' ? '⚠ não foi aceita: ' + E(x.erro || '') : '⏳ no aparelho, aguardando envio') + ' · tirada em ' + quando(x.feito_em) + (x.bytes ? ' · ' + kb(x.bytes) : '') + (x.corpo.lat != null ? ' · com posição' : '') + '</div>' +
+          '<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-s" data-vrfpver="' + x.id + '" style="padding:6px;width:auto">Ver</button><button class="btn btn-s" data-vrfpx="' + x.id + '" style="padding:6px;width:auto">Descartar</button></div><div data-vrfimg></div></div>').join('') + '</div>' : '') +
       '<div id="v-rflista">' + (d.fotos.length ? d.fotos.map(f => '<div data-vrfoto="' + f.id + '" style="border-top:1px solid #dde5e1;padding:8px 0"><b>' + E(alvo(f)) + '</b>' + (f.descricao ? ' · ' + E(f.descricao) : '') +
           '<div class="aviso">' + new Date(f.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' + E(f.por_email) + ' · ' + kb(f.tamanho) + (f.lat != null ? ' · com posição' : '') + '</div>' +
           '<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-s" data-vrfver="' + f.id + '" style="padding:6px;width:auto">Ver</button>' +
           (f.pode_excluir ? '<button class="btn btn-s" data-vrfx="' + f.id + '" style="padding:6px;width:auto">Excluir</button>' : '') + '</div><div data-vrfimg></div></div>').join('')
-        : '<div class="aviso" id="v-rfvazio">Nenhuma foto deste lote pelo aplicativo.</div>') + '</div>';
+        : d.aparelho ? '' : '<div class="aviso" id="v-rfvazio">Nenhuma foto deste lote pelo aplicativo.</div>') + '</div>';
     const est = document.getElementById('v-rfest'), diz = (t, ruim) => { est.textContent = t; est.style.color = ruim ? '#b23b00' : ''; };
     const mandar = async ev => {
       const arq = ev.target.files[0]; ev.target.value = ''; if (!arq) return;
       diz('Preparando a foto…');
+      let b, corpo;
       try {
-        const b = await fotoReduzida(arq), fd = new FormData(), sel = document.getElementById('v-rfalvo'), desc = document.getElementById('v-rfdesc').value;
-        fd.append('arquivo', b, 'foto.jpg'); if (sel && sel.value) { fd.append('entidade', 'edificacao'); fd.append('feicao_id', sel.value); }
-        if (desc.trim()) fd.append('descricao', desc);
-        if (R.vigia != null && R.pos) { fd.append('lon', R.pos.lon); fd.append('lat', R.pos.lat); if (R.pos.precisao_m != null) fd.append('precisao_m', R.pos.precisao_m); }
+        b = await fotoReduzida(arq); const sel = document.getElementById('v-rfalvo'), desc = document.getElementById('v-rfdesc').value.trim();
+        corpo = {}; if (sel && sel.value) { corpo.entidade = 'edificacao'; corpo.feicao_id = sel.value; }
+        if (desc) corpo.descricao = desc;
+        if (R.vigia != null && R.pos) { corpo.lon = R.pos.lon; corpo.lat = R.pos.lat; if (R.pos.precisao_m != null) corpo.precisao_m = R.pos.precisao_m; }
+      } catch (e) { diz('A foto não foi enviada: ' + e.message, true); return; }
+      // sem rede (ou com a sessão vencida): a foto fica no aparelho, na fila, e segue quando a rede e o login voltarem
+      const guardar = async porque => {
+        await off.fotoPor(eu, V.ibge, R.plano, lid, corpo, 'image/jpeg', await b.arrayBuffer()); persistir();
+        filaTela(); if (R.fotLid === lid) recFotos(lid, 'Foto guardada no aparelho às ' + new Date().toLocaleTimeString('pt-BR') + ': ' + porque);
+      };
+      if (d.aparelho) { try { await guardar('será enviada quando a rede voltar.'); } catch (e) { diz('A foto não foi guardada: ' + (e.message || 'sem espaço no aparelho'), true); } return; }
+      try {
+        const fd = new FormData(); fd.append('arquivo', b, 'foto.jpg'); Object.keys(corpo).forEach(k => fd.append(k, corpo[k]));
         diz('Enviando a foto (' + kb(b.size) + ')…');
         const r = await apiRec('POST', '/plano/' + R.plano.id + '/lote/' + lid + '/fotos', fd);
         if (R.fotLid === lid) recFotos(lid, 'Foto enviada às ' + new Date().toLocaleTimeString('pt-BR') + (r.com_posicao ? ' (com a posição do aparelho).' : '.'));
-      } catch (e) { diz('A foto não foi enviada: ' + e.message, true); if (e.status === 401) setTimeout(srvInicio, 1500); }
+      } catch (e) {
+        let dito = false;
+        if (off && eu && (e.status === 0 || e.status === 401)) try { await guardar(e.status === 0 ? 'sem conexão; será enviada quando a rede voltar.' : 'a sessão encerrou; entre de novo para enviar.'); dito = true; } catch (_) {}
+        if (!dito) diz('A foto não foi enviada: ' + e.message, true);
+        if (e.status === 401) setTimeout(srvInicio, 1500);
+      }
     };
     ['v-rfcam', 'v-rfgal'].forEach(i => { const x = document.getElementById(i); if (x) x.onchange = mandar; });
+    box.querySelectorAll('[data-vrfpver]').forEach(bt => { bt.onclick = async () => {
+      const q = bt.closest('[data-vrfp]').querySelector('[data-vrfimg]'); if (q.firstChild) { const i = q.querySelector('img'); if (i) URL.revokeObjectURL(i.src); q.innerHTML = ''; return; }
+      const it = fila.find(x => x.id === +bt.dataset.vrfpver); let f = null; try { f = await off.fotoLer(it.chave); } catch (_) {}
+      if (!f) { q.innerHTML = '<div style="color:#b23b00">A imagem desta foto não está mais guardada no aparelho.</div>'; return; }
+      q.innerHTML = '<img alt="foto guardada no aparelho" style="max-width:100%;border-radius:8px;margin-top:6px">'; q.firstChild.src = URL.createObjectURL(new Blob([f.dados], { type: f.tipo }));
+    }; });
+    box.querySelectorAll('[data-vrfpx]').forEach(bt => { bt.onclick = async () => {
+      try { await off.filaTirar(+bt.dataset.vrfpx); } catch (_) {}
+      filaTela(); if (R.fotLid === lid) recFotos(lid, 'Foto descartada: não será enviada.');
+    }; });
     box.querySelectorAll('[data-vrfver]').forEach(bt => { bt.onclick = async () => {
       const q = bt.closest('[data-vrfoto]').querySelector('[data-vrfimg]'); if (q.firstChild) { q.innerHTML = ''; return; }
       try { const r = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/foto/' + bt.dataset.vrfver + '/link'); q.innerHTML = '<img alt="' + E(r.nome) + '" style="max-width:100%;border-radius:8px;margin-top:6px">'; q.firstChild.src = r.url; }
