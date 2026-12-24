@@ -137,7 +137,7 @@
     const el = document.getElementById('mapa-canoas');
     if (!el || typeof L === 'undefined') return;
     this._mapa = L.map('mapa-canoas').setView([-29.9178,-51.1836], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'(c) OSM',maxZoom:18}).addTo(this._mapa);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'(c) OSM',maxZoom:18}).addTo(this._mapa);
     bairros.forEach(b => {
       const cor = b.risco===4?'#7B0000':b.risco===3?'#B83A2E':b.risco===2?'#E8A23A':'#4BAF82';
       L.marker([b.lat,b.lng],{icon:L.divIcon({className:'',html:`<div style="width:12px;height:12px;border-radius:50%;background:${cor};border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div>`,iconSize:[12,12]})})

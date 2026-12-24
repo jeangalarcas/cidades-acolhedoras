@@ -242,7 +242,7 @@ const MunicipioPage = {
     const el=document.getElementById('mun-mapa');
     if(!el||typeof L==='undefined') return;
     this._mapa=L.map('mun-mapa').setView([m.lat,m.lng],11);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'(c) OSM',maxZoom:18}).addTo(this._mapa);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'(c) OSM',maxZoom:18}).addTo(this._mapa);
     const cor=this._dados?.risco?.cor||'#4BAF82';
     const icon=L.divIcon({className:'',html:`<div style="width:18px;height:18px;border-radius:50%;background:${cor};border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4)"></div>`,iconSize:[18,18],iconAnchor:[9,9]});
     L.marker([m.lat,m.lng],{icon})

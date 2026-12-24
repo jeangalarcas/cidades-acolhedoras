@@ -63,7 +63,7 @@
     if (mapa) { mapa.remove(); mapa = null; }
     const c = centroInicial(d);
     mapa = L.map('s-mapa', { zoomControl: true }).setView(c, d.local ? 18 : 15);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
     marcador = L.marker(c, { draggable: edita, title: 'Local do pedido' }).addTo(mapa);
     if (edita) {
       marcador.on('dragend', () => { const p = marcador.getLatLng(); moverPara(p.lat, p.lng, true); });

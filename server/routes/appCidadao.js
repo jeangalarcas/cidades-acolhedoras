@@ -12,7 +12,8 @@
  *   GET  /minhas                               pedidos de serviço ligados à conta
  *   POST /:ibge/solicitacao/:codigo/vincular   liga à conta um pedido deste aparelho (com a chave em X-Chave-Acesso)
  * Camadas (cidadão do município, ou usuário do painel com a permissão de pesquisa):
- *   GET  /:ibge/camadas                        camadas escolhidas pelo administrador
+ *   GET  /:ibge/camadas                        camadas escolhidas pelo administrador (a camada base vai com o seu base_id, que não muda quando a
+ *                                              lista é gravada de novo: o aplicativo conta por ele o fundo do mapa guardado no aparelho — F145)
  *   GET  /:ibge/camada/:id/feicoes?bbox=       feições da área, só com os campos abertos ao público
  * Configuração (permissão "configuração" do perfil, ou administrador):
  *   GET  /:ibge/config    PUT /:ibge/config    PUT /:ibge/config/camadas
@@ -195,7 +196,7 @@ router.get('/:ibge/camadas', exigirConta, rota(async (req, res, ibge) => {
   if (!(await podeVerCamadas(req, ibge))) throw erroHttp(403, 'as camadas do aplicativo são para as contas deste município');
   const l = await camadasDoApp(ibge), out = [];
   for (const c of l) {
-    if (c.tipo === 'base') { out.push({ id: c.id, tipo: 'base', nome: c.nome, ligada: c.ligada, base: A.baseParaApp(c.base) }); continue; }
+    if (c.tipo === 'base') { out.push({ id: c.id, tipo: 'base', base_id: c.base_id, nome: c.nome, ligada: c.ligada, base: A.baseParaApp(c.base) }); continue; }
     const def = A.CAMADAS[c.camada], campos = A.camposDa(c.camada, def.publica ? await PUB.publicos(ibge, c.camada) : null);
     out.push({ id: c.id, tipo: 'cadastro', camada: c.camada, nome: c.nome, ligada: c.ligada, zoom_min: def.zoom_min, linha: !!def.linha, campos: campos.map(k => ({ campo: k, rotulo: A.ROTULO_CAMPO[k] || k })) });
   }

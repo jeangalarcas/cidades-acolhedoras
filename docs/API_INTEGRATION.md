@@ -129,7 +129,7 @@ A integração é por exibição com atribuição e link para a câmera na fonte
 
 ## 7. OpenStreetMap
 
-- **Mapa base:** `https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png`, com as alternativas OpenTopoMap e CARTO no seletor de camadas.
+- **Mapa base:** `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (o endereço indicado pela política de uso dos blocos do OpenStreetMap, sem os subdomínios a/b/c), com as alternativas OpenTopoMap e CARTO no seletor de camadas.
 - **Locais candidatos a abrigo:** base estática `public/data/geo/abrigos_rs.geojson`, extraída do OpenStreetMap (Geofabrik) em 20/07/2026. A tela Abrigos e Rotas pode consultar a Overpass API (`https://overpass-api.de/api/interpreter`) para atualizar a lista.
 
 ---

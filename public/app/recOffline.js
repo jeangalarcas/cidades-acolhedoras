@@ -2,24 +2,35 @@
    Usa o IndexedDB do navegador, em duas gavetas:
      • planos — a cópia de um plano de trabalho (etapas, lotes e contornos), para abrir o plano sem rede;
      • fila   — o que foi feito sem rede (a etapa de um lote ou o preenchimento do BIC), com a hora do aparelho e uma chave
-                própria, à espera do envio.
+                própria, à espera do envio;
+     • blocos — as imagens do fundo do mapa (camadas base do próprio município) guardadas para um plano (recFundo.js).
    Tudo é guardado por e-mail de login: outro usuário no mesmo aparelho não vê nem envia o que não é dele.
    Nada daqui vai ao servidor por conta própria: quem envia é a área do servidor (servidor.js), com o login da pessoa. */
 (function () {
-  const BANCO = 'sga_rec_offline', VERSAO = 1;
+  const BANCO = 'sga_rec_offline', VERSAO = 2;          // v2: gaveta dos blocos do fundo do mapa
   let banco = null;
+  const TRAVA = 'feche as outras abas do aplicativo, para atualizar os dados guardados no aparelho';
   const disponivel = () => { try { return !!window.indexedDB; } catch (_) { return false; } };
   const pedido = r => new Promise((ok, falhou) => { r.onsuccess = () => ok(r.result); r.onerror = () => falhou(r.error || new Error('falha ao guardar no aparelho')); });
   function abrir() {
     if (banco) return banco;
     banco = new Promise((ok, falhou) => {
       const r = indexedDB.open(BANCO, VERSAO);
-      r.onupgradeneeded = () => {
-        const b = r.result;
-        b.createObjectStore('planos', { keyPath: 'k' }).createIndex('email', 'email');
-        b.createObjectStore('fila', { keyPath: 'id', autoIncrement: true }).createIndex('email', 'email');
+      r.onupgradeneeded = () => {          // cria só o que falta: quem já tinha a versão 1 conserva os planos e a fila
+        const b = r.result, tem = n => b.objectStoreNames.contains(n);
+        if (!tem('planos')) b.createObjectStore('planos', { keyPath: 'k' }).createIndex('email', 'email');
+        if (!tem('fila')) b.createObjectStore('fila', { keyPath: 'id', autoIncrement: true }).createIndex('email', 'email');
+        if (!tem('blocos')) b.createObjectStore('blocos', { keyPath: 'k' }).createIndex('dono', 'dono');
       };
-      r.onsuccess = () => ok(r.result);
+      /* Outra aba do aplicativo, ainda na versão anterior, segura o banco: quem pediu recebe o aviso e os próximos pedidos também (a promessa
+         recusada fica em `banco`); este pedido de abertura segue à espera de a outra aba fechar. Abrir de novo não adianta: o novo pedido
+         ficaria na fila atrás deste, sem resposta. */
+      r.onblocked = () => falhou(new Error(TRAVA));
+      r.onsuccess = () => {
+        const b = r.result; b.onversionchange = () => { b.close(); banco = null; };          // outra aba com versão mais nova: esta solta o banco
+        banco = Promise.resolve(b);          // se o pedido tinha ficado à espera (a outra aba fechou), os próximos pedidos passam
+        ok(b);
+      };
       r.onerror = () => { banco = null; falhou(r.error || new Error('não foi possível abrir os dados guardados no aparelho')); };
     });
     return banco;
@@ -38,14 +49,44 @@
 
   /* ── cópias dos planos ── */
   /** guardadoEm: quando a cópia veio do servidor (as marcações feitas depois no aparelho não mudam essa hora) */
-  async function planoGuardar(email, ibge, municipio, cfg, plano, geo, guardadoEm, bic) {
-    const reg = { k: chaveDe(email, plano.id), email: dono(email), ibge: String(ibge), municipio: municipio || '', plano_id: plano.id, guardado_em: guardadoEm || new Date().toISOString(), cfg, plano, geo, bic: bic || null };          // bic: os campos e os valores do BIC do plano, sem os sensíveis
+  async function planoGuardar(email, ibge, municipio, cfg, plano, geo, guardadoEm, bic, fundo) {
+    // bic: os campos e os valores do BIC do plano, sem os sensíveis; fundo: as camadas base do município cujos blocos estão guardados (recFundo.js)
+    const reg = { k: chaveDe(email, plano.id), email: dono(email), ibge: String(ibge), municipio: municipio || '', plano_id: plano.id, guardado_em: guardadoEm || new Date().toISOString(), cfg, plano, geo, bic: bic || null, fundo: fundo || {} };
     await pedido((await gaveta('planos', 'readwrite')).put(reg));
     return reg;
   }
   const planoLer = async (email, plano) => (await pedido((await gaveta('planos')).get(chaveDe(email, plano)))) || null;
   const planosDe = async email => (await pedido((await gaveta('planos')).index('email').getAll(dono(email)))).sort((a, b) => String(a.plano.nome).localeCompare(String(b.plano.nome), 'pt-BR'));
-  const planoApagar = async (email, plano) => { await pedido((await gaveta('planos', 'readwrite')).delete(chaveDe(email, plano))); };
+  const planoApagar = async (email, plano) => { await blocosApagar(email, plano); await pedido((await gaveta('planos', 'readwrite')).delete(chaveDe(email, plano))); };          // o fundo do mapa guardado sai junto
+
+  /* ── blocos do fundo do mapa, por plano e por camada ── */
+  const chaveBloco = (email, plano, cam, z, x, y) => chaveDe(email, plano) + '|' + cam + '|' + z + '/' + x + '/' + y;
+  /** as chaves de uma camada do plano ficam todas entre estes dois limites (':' vem depois de '9' e antes das letras) */
+  const faixaDe = (email, plano, cam) => IDBKeyRange.bound(chaveDe(email, plano) + '|' + cam + '|', chaveDe(email, plano) + '|' + cam + '|:', false, true);
+  async function blocoGuardar(email, plano, cam, z, x, y, tipo, dados) {
+    await pedido((await gaveta('blocos', 'readwrite')).put({ k: chaveBloco(email, plano, cam, z, x, y), dono: chaveDe(email, plano), cam, tipo, dados, bytes: dados.byteLength }));
+  }
+  const blocoLer = async (email, plano, cam, z, x, y) => (await pedido((await gaveta('blocos')).get(chaveBloco(email, plano, cam, z, x, y)))) || null;
+  /** quantos blocos cada camada do plano tem guardados: { <camada>: n } (lê só as chaves, não as imagens) */
+  async function blocosContagem(email, plano) {
+    const g = await gaveta('blocos'), out = {}, ini = chaveDe(email, plano).length + 1;
+    await new Promise((ok, falhou) => {
+      const r = g.index('dono').openKeyCursor(IDBKeyRange.only(chaveDe(email, plano)));
+      r.onerror = () => falhou(r.error);
+      r.onsuccess = () => { const c = r.result; if (!c) return ok(); const cam = String(c.primaryKey).slice(ini).split('|')[0]; out[cam] = (out[cam] || 0) + 1; c.continue(); };
+    });
+    return out;
+  }
+  /** apaga os blocos de uma camada do plano, ou de todas (sem `cam`) */
+  async function blocosApagar(email, plano, cam) {
+    const g = await gaveta('blocos', 'readwrite');
+    if (cam != null) return pedido(g.delete(faixaDe(email, plano, cam)));
+    await new Promise((ok, falhou) => {
+      const r = g.index('dono').openKeyCursor(IDBKeyRange.only(chaveDe(email, plano)));
+      r.onerror = () => falhou(r.error);
+      r.onsuccess = () => { const c = r.result; if (!c) return ok(); g.delete(c.primaryKey); c.continue(); };
+    });
+  }
 
   /* ── fila do que espera o envio ── */
   async function filaPor(email, ibge, plano, lote, corpo, tipo) {
@@ -87,5 +128,5 @@
     return enviando;
   }
 
-  window.recOffline = { disponivel, uuid, planoGuardar, planoLer, planosDe, planoApagar, filaPor, filaDe, filaPorDono, filaTirar, filaMudar, filaEnviar };
+  window.recOffline = { disponivel, uuid, planoGuardar, planoLer, planosDe, planoApagar, blocoGuardar, blocoLer, blocosContagem, blocosApagar, filaPor, filaDe, filaPorDono, filaTirar, filaMudar, filaEnviar };
 })();

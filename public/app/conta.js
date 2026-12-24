@@ -226,7 +226,7 @@
     if (!document.getElementById('m-mapa')) return;
     mapa = L.map('m-mapa', { zoomControl: true });
     window._ctaMapa = mapa;
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
     const m = (typeof MUNICIPIOS !== 'undefined' ? MUNICIPIOS : []).find(x => String(x.cod_ibge) === String(M.ibge));
     if (d.caixa) mapa.fitBounds([[d.caixa[1], d.caixa[0]], [d.caixa[3], d.caixa[2]]]);
     else mapa.setView(m && m.lat != null ? [Number(m.lat), Number(m.lng)] : [-30.03, -51.23], 13);

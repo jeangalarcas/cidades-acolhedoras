@@ -333,7 +333,7 @@ async function renderDetalhe(m) {
   setTimeout(function() {
     if (mapaDetalhe) { mapaDetalhe.remove(); mapaDetalhe = null; }
     mapaDetalhe = L.map('detalhe-map').setView([m.lat, m.lng], 11);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '(c) OpenStreetMap', maxZoom: 18
     }).addTo(mapaDetalhe);
     var icon = L.divIcon({

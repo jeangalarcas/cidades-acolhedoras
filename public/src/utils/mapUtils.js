@@ -14,7 +14,7 @@ const MapUtils = {
       var m = L.map('leaflet-map', { zoomControl:true }).setView(center, zoom);
 
       // ── BASE MAPS — seletor no canto superior direito ──────────────────
-      var baseOSM = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      var baseOSM = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© OpenStreetMap | CPRM · ANA HidroWeb · Cidades Acolhedoras / JM Engenharia e Consultoria Ambiental',
         maxZoom: 18,
       }).addTo(m);
@@ -67,7 +67,7 @@ const MapUtils = {
       dragging:true, scrollWheelZoom:false,
     }).setView(center, SGA.config.municipioAtivo ? 10 : 7);
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18}).addTo(m);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18}).addTo(m);
 
     // Carregar municípios para o mini-mapa
     MapUtils._carregarTodosMunicipios().then(function(todos) {
