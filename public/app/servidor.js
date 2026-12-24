@@ -1,11 +1,11 @@
 /* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162), plano de trabalho do
    recadastrador (F142; Planalto nº 45 e 46), BIC preenchido pelo aplicativo (F143; Planalto nº 47), trajeto do aparelho
-   durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44), fotos do imóvel ligadas ao cadastro (F146; Planalto nº 55)
-   e mapa do plano que gira e inclina (F146; Planalto nº 52).
+   durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44), fotos do imóvel ligadas ao cadastro (F146; Planalto nº 55),
+   mapa do plano que gira e inclina (F146; Planalto nº 52) e as camadas do município no mapa do plano (F146; Nova Prata NP42).
    Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
    Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
    fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
-   Usa API, MUNICIPIOS, mostrar, svcE, svcErro, svcMascara, avB64 e svcCarregarLeaflet de index.html e servicos.js. */
+   Usa API, MUNICIPIOS, mostrar, svcE, svcErro, svcMascara, avB64 e svcCarregarLeaflet de index.html e servicos.js, e ctaCamadas de conta.js. */
 (function () {
   'use strict';
   const E = s => svcE(s);
@@ -312,7 +312,7 @@
   /* ── recadastramento: os planos de trabalho do usuário (F142: Planalto nº 45 e 46) ───────────────────────────────
      O plano é criado no SIGWEB pelo administrador e ligado ao e-mail de login do recadastrador; aqui ele vê os lotes no mapa,
      com a etapa de cada um e a própria posição, e marca a etapa (a posição do aparelho vai junto, se o aparelho permitir). */
-  const R = { cfg: null, plano: null, geo: null, mapa: null, gl: null, glOk: false, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null, girar: false, vista: null, seq: 0 };
+  const R = { cfg: null, plano: null, geo: null, mapa: null, gl: null, glOk: false, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null, girar: false, vista: null, seq: 0, cams: [], camOn: {}, camObj: {}, camSeq: 0, camPed: {}, camArea: {} };
   async function apiRec(metodo, caminho, corpo) {
     const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
     const fd = corpo instanceof FormData, h = { Authorization: 'Bearer ' + s.access_token }; if (corpo !== undefined && !fd) h['Content-Type'] = 'application/json';          // no envio de arquivo o navegador põe o tipo
@@ -341,7 +341,7 @@
   }
   async function recPlano(id) {
     const corpo = document.getElementById('v-corpo'); recParar(); corpo.innerHTML = '<div class="aviso">Carregando…</div>';
-    try { [R.plano, R.geo] = await Promise.all([apiRec('GET', '/plano/' + id), apiRec('GET', '/plano/' + id + '/geojson')]); }
+    try { [R.plano, R.geo, R.cams] = await Promise.all([apiRec('GET', '/plano/' + id), apiRec('GET', '/plano/' + id + '/geojson'), camLista()]); }
     catch (e) { corpo.innerHTML = ''; return erro('v-erro', e); }
     const p = R.plano;
     corpo.innerHTML = '<div class="card"><button class="btn btn-s" id="v-rvolta" style="padding:6px;width:auto">← Planos</button><h2 style="margin-top:8px">' + E(p.nome) + '</h2>' +
@@ -354,7 +354,7 @@
             .map(b => '<button class="btn btn-s" data-vrg="' + b[0] + '" aria-label="' + b[2] + '" title="' + b[2] + '" style="padding:7px 10px;width:auto">' + b[1] + '</button>').join('') +
           '<span class="aviso" id="v-rgest"></span></div>' +
           '<div class="aviso" style="margin-top:4px">Com dois dedos: torça para girar o mapa e arraste os dois para cima ou para baixo para inclinar.</div></div>' +
-        '<div class="aviso" id="v-rgmsg" style="color:#b23b00"></div></div>' +
+        '<div class="aviso" id="v-rgmsg" style="color:#b23b00"></div>' + camQuadro() + '</div>' +
       '<div class="card" id="v-rlote" style="display:none"></div><div class="card" id="v-rbic" style="display:none"></div><div class="card" id="v-rfot" style="display:none"></div>' +
       '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select><div id="v-rlista"></div></div>';
     document.getElementById('v-rvolta').onclick = () => abrirAba('rec');
@@ -362,6 +362,7 @@
     document.getElementById('v-rpos').onclick = recPosicao;
     document.getElementById('v-rgira').onclick = recGirar;
     corpo.querySelectorAll('[data-vrg]').forEach(b => { b.onclick = () => girarPasso(b.dataset.vrg); });
+    corpo.querySelectorAll('[data-vrcam]').forEach(k => { k.onchange = () => camTroca(+k.dataset.vrcam, k.checked); });
     R.bicLid = null; R.lid = null; R.vista = null;
     recLista(); await recMapa();
   }
@@ -397,7 +398,7 @@
     // o Leaflet retirado no meio de uma animação de zoom dá erro quando a animação termina: nesse caso, sai quando ela acabar
     if (m) { if (emZoom.has(m)) m.once('zoomend', () => m.remove()); else m.remove(); }
     if (R.gl) R.gl.remove();
-    R.mapa = R.gl = R.camada = R.eu = null; R.glOk = false;
+    R.mapa = R.gl = R.camada = R.eu = null; R.glOk = false; R.camArea = {};          // o mapa novo pede as camadas de novo
   }
   /** quadro novo para o mapa: cada motor deixa classes e estilos no quadro que usou */
   function mapaQuadro() { const v = document.getElementById('v-rmapa'); if (!v) return null; const n = document.createElement('div'); n.id = 'v-rmapa'; n.style.cssText = MAPA_CSS; v.replaceWith(n); return n; }
@@ -432,27 +433,30 @@
       R.mapa = L.map(el).setView(vista ? [vista.lat, vista.lon] : [-29.2, -51.3], vista ? Math.round(vista.zoom) : 15);          // acima do 19 o Leaflet fica no 19, o máximo dos blocos do fundo
       const m = R.mapa; m.on('zoomanim', () => emZoom.add(m)); m.on('zoomend', () => emZoom.delete(m));
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(R.mapa);
+      camSimples(L);
       R.camada = L.geoJSON(R.geo, { style: f => ({ color: etapa(f.properties.etapa).cor, weight: 2, fillColor: etapa(f.properties.etapa).cor, fillOpacity: 0.55 }),
         onEachFeature: (f, l) => { l.on('click', () => recLote(f.properties.lote_id, false)); l.bindTooltip('Lote ' + f.properties.lote_id + ' · ' + etapa(f.properties.etapa).nome); } }).addTo(R.mapa);
       if (!vista && R.camada.getLayers().length) R.mapa.fitBounds(R.camada.getBounds().pad(0.1), { maxZoom: 18 });
     }
     girarTela(); if (R.lid != null) recDestacar(R.lid, false); if (R.vigia != null) euMostrar();
+    camAtualizar();
   }
   function mapaGl(vista) {
     const el = mapaQuadro(); if (!el) return;
     const cores = ['match', ['get', 'etapa']]; R.cfg.etapas.forEach(e => cores.push(e.id, e.cor)); cores.push('#999');
     const cx = caixaDe(R.geo.features.map(f => f.geometry));
     const onde = vista ? { center: [vista.lon, vista.lat], zoom: vista.zoom - 1 } : cx ? { bounds: cx, fitBoundsOptions: { padding: 24, maxZoom: 17 } } : { center: [-51.3, -29.2], zoom: 14 };
+    const cam = camGl();
     const gl = new maplibregl.Map(Object.assign({ container: el, maxZoom: 20, attributionControl: { compact: true }, style: { version: 8,
-      sources: { osm: { type: 'raster', tiles: ['a', 'b', 'c'].map(x => 'https://' + x + '.tile.openstreetmap.org/{z}/{x}/{y}.png'), tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' }, lotes: { type: 'geojson', data: R.geo } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm' },
+      sources: Object.assign({ osm: { type: 'raster', tiles: ['a', 'b', 'c'].map(x => 'https://' + x + '.tile.openstreetmap.org/{z}/{x}/{y}.png'), tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' }, lotes: { type: 'geojson', data: R.geo } }, cam.fontes),
+      layers: [{ id: 'osm', type: 'raster', source: 'osm' }].concat(cam.camadas, [
         { id: 'lotes-f', type: 'fill', source: 'lotes', paint: { 'fill-color': cores, 'fill-opacity': 0.55 } },
         { id: 'lotes-l', type: 'line', source: 'lotes', paint: { 'line-color': cores, 'line-width': 2 } },
-        { id: 'lotes-sel', type: 'line', source: 'lotes', filter: ['==', ['get', 'lote_id'], -1], paint: { 'line-color': '#000', 'line-width': 4 } }] } }, onde));
+        { id: 'lotes-sel', type: 'line', source: 'lotes', filter: ['==', ['get', 'lote_id'], -1], paint: { 'line-color': '#000', 'line-width': 4 } }]) } }, onde));
     gl.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     gl.once('load', () => { if (R.gl === gl) R.glOk = true; });
     gl.on('click', 'lotes-f', e => { if (e.features && e.features[0]) recLote(e.features[0].properties.lote_id, false); });
-    gl.on('rotate', girarTela); gl.on('pitch', girarTela);
+    gl.on('rotate', girarTela); gl.on('pitch', girarTela); gl.on('moveend', camAtualizar);
     R.gl = gl;
   }
   /** o botão, os controles e o rumo (para onde aponta o alto da tela, em graus a partir do norte) e a inclinação do mapa */
@@ -494,6 +498,109 @@
       if (!R.eu) R.eu = window.L.circleMarker([R.pos.lat, R.pos.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#d6336c', fillOpacity: 1 }).addTo(R.mapa).bindTooltip('Você está aqui');
       else R.eu.setLatLng([R.pos.lat, R.pos.lon]);
     }
+  }
+  /* ── camadas do município no mapa do plano (F146: Nova Prata NP42) ───────────────────────────────────────────────
+     São as camadas que a prefeitura escolheu para o aplicativo (painel → BIC e acesso → Aplicativo: do cadastro, só com o que é
+     aberto ao público, e camadas base em blocos ou WMS). Aqui o recadastrador liga e desliga cada uma; a escolha fica guardada no
+     aparelho. Elas ficam por baixo dos lotes do plano e não recebem o toque, que continua sendo do lote. Valem nos dois mapas. */
+  const kCam = () => 'sga_rec_camadas_' + V.ibge, VAZIA = { type: 'FeatureCollection', features: [] };
+  async function apiApp(caminho) {
+    const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
+    let r; try { r = await fetch(API + '/api/app/' + V.ibge + caminho, { headers: { Authorization: 'Bearer ' + s.access_token } }); }
+    catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { status: 0 }); }
+    let j = {}; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) throw Object.assign(new Error(j.erro || 'erro ' + r.status), { status: r.status });
+    return j;
+  }
+  /** a lista de camadas do aplicativo neste município; sem acesso, sem a configuração ou sem rede, o plano abre sem camadas */
+  async function camLista() {
+    R.camOn = {}; try { R.camOn = JSON.parse(localStorage.getItem(kCam()) || '{}') || {}; } catch (_) {}
+    if (!window.ctaCamadas) return [];
+    try { const j = await apiApp('/camadas'); return Array.isArray(j.camadas) ? j.camadas : []; } catch (_) { return []; }
+  }
+  const camLigada = c => (Object.prototype.hasOwnProperty.call(R.camOn, c.id) ? !!R.camOn[c.id] : !!c.ligada);
+  function camQuadro() {
+    if (!R.cams.length) return '';
+    return '<details id="v-rcam" style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">🗂 Camadas do município (' + R.cams.length + ')</summary>' +
+      R.cams.map(c => '<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:8px 0"><input type="checkbox" data-vrcam="' + c.id + '" style="width:auto"' + (camLigada(c) ? ' checked' : '') + '>' +
+        '<span style="display:inline-block;width:12px;height:12px;border-radius:2px;border:1px solid #888;background:' + (c.tipo === 'base' ? '#cfd8dc' : ctaCamadas.CORES[c.camada] || '#333') + '"></span> ' + E(c.nome) +
+        (c.tipo === 'cadastro' ? ' <span class="aviso" style="margin:0">(a partir do zoom ' + c.zoom_min + ')</span>' : '') + '</label>').join('') +
+      '<div class="aviso">Escolhidas pela prefeitura para o aplicativo. Ficam por baixo dos lotes do plano.</div></details>' +
+      '<div class="aviso" id="v-rcmsg" role="status" style="min-height:16px"></div>';
+  }
+  function camAviso(t) { const a = document.getElementById('v-rcmsg'); if (a) a.textContent = t || ''; }
+  /** no mapa simples: camadas base por cima do fundo (índice 1), na ordem da prefeitura seja qual for a ordem em que são ligadas; cada camada
+   *  do cadastro no seu próprio plano, entre o fundo (200) e os lotes do plano (400) — os planos empilham na ordem em que são criados */
+  function camSimples(L) {
+    const m = R.mapa;
+    R.cams.forEach((c, i) => {
+      if (c.tipo === 'base') R.camObj[c.id] = ctaCamadas.camadaBase(L, c.base).setZIndex(i + 2);
+      else { m.createPane('v-rcam-' + c.id).style.zIndex = 350; R.camObj[c.id] = L.geoJSON(null, { pane: 'v-rcam-' + c.id, interactive: false, style: f => ctaCamadas.estilo(c, f) }); }
+      if (camLigada(c)) R.camObj[c.id].addTo(m);
+    });
+    m.on('moveend', camAtualizar);
+  }
+  /** no mapa que gira: as mesmas camadas como fontes e camadas do estilo, entre o fundo e os lotes do plano */
+  function camGl() {
+    const fontes = {}, camadas = [];
+    R.cams.forEach(c => {
+      const id = 'cam-' + c.id, vis = { visibility: camLigada(c) ? 'visible' : 'none' };
+      if (c.tipo === 'base') {
+        const b = c.base, f = { type: 'raster', tileSize: 256, maxzoom: b.zoom_nativo_max != null ? b.zoom_nativo_max : b.zoom_max, attribution: b.atribuicao || '' };
+        if (b.tipo === 'wms') f.tiles = [b.url + (b.url.includes('?') ? '&' : '?') + 'service=WMS&request=GetMap&styles=&layers=' + encodeURIComponent(b.wms_camadas) + '&format=' + encodeURIComponent(b.wms_formato) +
+          '&transparent=' + (b.transparente ? 'true' : 'false') + '&version=' + encodeURIComponent(b.wms_versao) + '&width=256&height=256&' + (b.wms_versao === '1.3.0' ? 'crs' : 'srs') + '=EPSG%3A3857&bbox={bbox-epsg-3857}'];
+        else { f.tiles = b.url.includes('{s}') ? ['a', 'b', 'c'].map(x => b.url.replace('{s}', x)) : [b.url]; if (b.tipo === 'tms') f.scheme = 'tms'; }
+        if (b.limites) f.bounds = b.limites;
+        fontes[id] = f;
+        // a faixa de zoom da camada vem na escala do mapa simples: no MapLibre, um a menos
+        camadas.push({ id, type: 'raster', source: id, layout: vis, minzoom: Math.max(0, b.zoom_min - 1), maxzoom: b.zoom_max, paint: { 'raster-opacity': b.opacidade } });
+      } else {
+        const e = ctaCamadas.estilo(c, { properties: {} });
+        fontes[id] = { type: 'geojson', data: VAZIA };
+        if (!c.linha) camadas.push({ id: id + '-f', type: 'fill', source: id, layout: vis, paint: { 'fill-color': ['get', '_cor'], 'fill-opacity': e.fillOpacity } });
+        camadas.push({ id: id + '-l', type: 'line', source: id, layout: vis, paint: { 'line-color': ['get', '_cor'], 'line-width': e.weight, 'line-opacity': e.opacity == null ? 1 : e.opacity } });
+      }
+    });
+    // primeiro as camadas base, depois as do cadastro, cada grupo na ordem da prefeitura (como no mapa simples)
+    return { fontes, camadas: camadas.filter(x => x.type === 'raster').concat(camadas.filter(x => x.type !== 'raster')) };
+  }
+  const camIdsGl = c => (c.tipo === 'base' ? ['cam-' + c.id] : c.linha ? ['cam-' + c.id + '-l'] : ['cam-' + c.id + '-f', 'cam-' + c.id + '-l']);
+  /** as feições de uma camada do cadastro no mapa aberto */
+  function camDados(c, fc) {
+    if (R.gl) { fc.features.forEach(f => { f.properties._cor = ctaCamadas.estilo(c, f).color; }); glPronto(gl => gl.getSource('cam-' + c.id).setData(fc)); }
+    else { const g = R.camObj[c.id]; if (g) { g.clearLayers(); g.addData(fc); } }
+  }
+  function camTroca(id, ligada) {
+    const c = R.cams.find(x => x.id === id); if (!c) return;
+    R.camOn[id] = ligada; try { localStorage.setItem(kCam(), JSON.stringify(R.camOn)); } catch (_) {}
+    if (R.gl) glPronto(gl => camIdsGl(c).forEach(l => gl.setLayoutProperty(l, 'visibility', ligada ? 'visible' : 'none')));
+    else if (R.mapa && R.camObj[id]) { if (ligada) R.camObj[id].addTo(R.mapa); else R.mapa.removeLayer(R.camObj[id]); }
+    camAtualizar();
+  }
+  /** pede as feições das camadas do cadastro ligadas, na área à vista com 15% de folga de cada lado. Enquanto o mapa não sai da área do
+   *  último pedido de uma camada, ela não é pedida de novo (o servidor limita os pedidos por hora e por endereço de rede). */
+  function camAtualizar() {
+    const m = R.mapa || R.gl; if (!m) return;
+    const z = m.getZoom() + (R.gl ? 1 : 0), lim = m.getBounds(), falta = [];
+    const w = lim.getWest(), s = lim.getSouth(), e = lim.getEast(), n = lim.getNorth(), dx = (e - w) * 0.15, dy = (n - s) * 0.15;
+    const area = [w - dx, s - dy, e + dx, n + dy];
+    R.cams.forEach(c => {
+      if (c.tipo !== 'cadastro' || !camLigada(c)) return;
+      if (z < c.zoom_min) { camDados(c, VAZIA); delete R.camArea[c.id]; delete R.camPed[c.id]; falta.push(c.nome); return; }
+      const a = R.camArea[c.id]; if (a && a[0] <= w && a[1] <= s && a[2] >= e && a[3] >= n) return;
+      const ped = R.camPed[c.id] = ++R.camSeq; R.camArea[c.id] = area;
+      const ultimo = () => R.camPed[c.id] === ped;          // senão, o mapa já saiu desta área ou foi trocado: a resposta ficou para trás
+      apiApp('/camada/' + c.id + '/feicoes?bbox=' + area.map(v => v.toFixed(6)).join(',')).then(fc => {
+        if (!ultimo()) return;
+        camDados(c, fc);
+        if (fc.excesso) { delete R.camArea[c.id]; camAviso('Há feições demais de "' + c.nome + '" nesta área: aproxime o mapa.'); }
+      }).catch(er => {
+        if (!ultimo()) return;
+        delete R.camArea[c.id];          // a próxima mexida no mapa tenta de novo
+        camAviso(er.status === 400 ? 'Aproxime o mapa para ver "' + c.nome + '".' : 'Não foi possível carregar "' + c.nome + '": ' + er.message + '.');
+      });
+    });
+    camAviso(falta.length ? 'Aproxime o mapa para ver: ' + falta.join(', ') + '.' : '');
   }
   /** acompanha a posição do aparelho (Planalto nº 51) e a guarda para ir junto com a marcação da etapa */
   function recPosicao() {

@@ -1,5 +1,5 @@
 /* SGA Cidadão — service worker: casca offline; API sempre pela rede */
-const CACHE = 'sga-cidadao-v14'; /* v14: mapa do recadastramento que gira e inclina (23/12/2026) */
+const CACHE = 'sga-cidadao-v15'; /* v15: camadas do município no mapa do recadastramento (23/12/2026) */
 const SHELL = ['/app/', '/app/servicos.js', '/app/servidor.js', '/app/conta.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -173,6 +173,7 @@
     if (b.tipo === 'tms') o.tms = true;
     return L.tileLayer(b.url, o);
   }
+  window.ctaCamadas = { CORES, estilo, camadaBase };          // as mesmas cores e os mesmos desenhos valem no mapa do plano de recadastramento (servidor.js)
   async function atualizarCamadas() {
     if (!mapa) return;
     const z = mapa.getZoom(), lim = mapa.getBounds().pad(0.15), seq = ++M.seq, falta = [];
