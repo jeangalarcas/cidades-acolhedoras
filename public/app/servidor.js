@@ -101,7 +101,7 @@
     if (V.mapa) { V.mapa.remove(); V.mapa = null; }
     const m = MUNICIPIOS.find(x => String(x.cod_ibge) === String(V.ibge));
     V.mapa = L.map('v-mapa').setView(m && m.lat != null ? [m.lat, m.lng] : [-30, -51.2], 13);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(V.mapa);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(V.mapa);
     V.pontos = {};
     const com = itens.filter(i => i.lat != null);
     com.forEach(i => {
@@ -234,7 +234,7 @@
     const pt = d.local ? [d.local.lat, d.local.lon] : d.lat != null ? [d.lat, d.lon] : null;
     if (pt) svcCarregarLeaflet().then(L => {
       if (!document.getElementById('v-dmapa')) return; if (V.dmapa) { V.dmapa.remove(); V.dmapa = null; }
-      V.dmapa = L.map('v-dmapa').setView(pt, 17); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(V.dmapa);
+      V.dmapa = L.map('v-dmapa').setView(pt, 17); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(V.dmapa);
       L.circleMarker(pt, { radius: 9, color: '#fff', weight: 2, fillColor: d.etapa.cor || '#5c6f66', fillOpacity: 0.95 }).addTo(V.dmapa);
     }).catch(() => {});
   }
@@ -303,7 +303,7 @@
     if (!pt) return fim();
     try {
       const L = await svcCarregarLeaflet(), pm = L.map('v-pmapa', { zoomControl: false, attributionControl: true }).setView(pt, 17);
-      const cam = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(pm);
+      const cam = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(pm);
       L.circleMarker(pt, { radius: 10, color: '#000', weight: 3, fillColor: d.etapa.cor || '#5c6f66', fillOpacity: 1 }).addTo(pm);
       cam.on('load', () => setTimeout(fim, 300)); setTimeout(fim, 4000);   // imprime quando o fundo do mapa chega (ou depois de 4 s)
     } catch (_) { fim(); }
@@ -354,19 +354,22 @@
     const corpo = document.getElementById('v-corpo'); recParar(); corpo.innerHTML = '<div class="aviso">Carregando…</div>';
     const off = OFF(), eu = quemSou(); let reg = null;
     if (off && eu) try { reg = await off.planoLer(eu, id); } catch (_) {}
-    try { [R.plano, R.geo, R.cams] = await Promise.all([apiRec('GET', '/plano/' + id), apiRec('GET', '/plano/' + id + '/geojson'), camLista()]); }
+    let cams;
+    try { [R.plano, R.geo, cams] = await Promise.all([apiRec('GET', '/plano/' + id), apiRec('GET', '/plano/' + id + '/geojson'), camLista()]); }
     catch (e) {
       if (reg && (e.status === 0 || (e.status === 401 && !sessao()))) return recGuardado(reg);          // sem rede (ou com a sessão vencida): a cópia do aparelho
       corpo.innerHTML = ''; return erro('v-erro', e);
     }
-    R.fonte = 'rede'; R.copia = reg ? { municipio: reg.municipio, bic: reg.bic } : null;
+    R.fonte = 'rede'; R.copia = reg ? { municipio: reg.municipio, bic: reg.bic, fundo: reg.fundo || {} } : null;
+    if (cams && R.copia) await fundoConferir(cams);          // a lista veio: o fundo guardado acompanha as camadas que a prefeitura mantém no aplicativo
+    R.cams = cams || fundoCamadas();          // sem a lista (falha passageira), ficam as camadas cujo fundo está guardado
     await filaSobrepor();
     if (reg) try { await copiaGravar(true); } catch (_) {}          // plano guardado: a cópia do aparelho acompanha o que veio do servidor
     await recPlanoTela();
   }
   /** abre o plano como está guardado no aparelho */
   async function recGuardado(reg) {
-    recParar(); V.ibge = reg.ibge; R.cfg = reg.cfg; R.plano = reg.plano; R.geo = reg.geo; R.cams = []; R.fonte = 'aparelho'; R.copia = { municipio: reg.municipio, guardado_em: reg.guardado_em, bic: reg.bic };
+    recParar(); V.ibge = reg.ibge; R.cfg = reg.cfg; R.plano = reg.plano; R.geo = reg.geo; R.fonte = 'aparelho'; R.copia = { municipio: reg.municipio, guardado_em: reg.guardado_em, bic: reg.bic, fundo: reg.fundo || {} }; R.cams = fundoCamadas(); camEscolhas();
     await recPlanoTela();
   }
   async function recPlanoTela() {
@@ -460,7 +463,7 @@
       const el = mapaQuadro(); if (!el) return;
       R.mapa = L.map(el).setView(vista ? [vista.lat, vista.lon] : [-29.2, -51.3], vista ? Math.round(vista.zoom) : 15);          // acima do 19 o Leaflet fica no 19, o máximo dos blocos do fundo
       const m = R.mapa; m.on('zoomanim', () => emZoom.add(m)); m.on('zoomend', () => emZoom.delete(m));
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(R.mapa);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(R.mapa);
       camSimples(L);
       R.camada = L.geoJSON(R.geo, { style: f => ({ color: etapa(f.properties.etapa).cor, weight: 2, fillColor: etapa(f.properties.etapa).cor, fillOpacity: 0.55 }),
         onEachFeature: (f, l) => { l.on('click', () => recLote(f.properties.lote_id, false)); l.bindTooltip('Lote ' + f.properties.lote_id + ' · ' + etapa(f.properties.etapa).nome); } }).addTo(R.mapa);
@@ -474,9 +477,11 @@
     const cores = ['match', ['get', 'etapa']]; R.cfg.etapas.forEach(e => cores.push(e.id, e.cor)); cores.push('#999');
     const cx = caixaDe(R.geo.features.map(f => f.geometry));
     const onde = vista ? { center: [vista.lon, vista.lat], zoom: vista.zoom - 1 } : cx ? { bounds: cx, fitBoundsOptions: { padding: 24, maxZoom: 17 } } : { center: [-51.3, -29.2], zoom: 14 };
+    const plano = R.plano.id;
+    recFundo.protocoloGl(maplibregl, id => { const f = R.plano && R.plano.id === plano && fundoPor(id); return f ? { base: f.camada.base, ler: fundoLer(id) } : null; });
     const cam = camGl();
     const gl = new maplibregl.Map(Object.assign({ container: el, maxZoom: 20, attributionControl: { compact: true }, style: { version: 8,
-      sources: Object.assign({ osm: { type: 'raster', tiles: ['a', 'b', 'c'].map(x => 'https://' + x + '.tile.openstreetmap.org/{z}/{x}/{y}.png'), tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' }, lotes: { type: 'geojson', data: R.geo } }, cam.fontes),
+      sources: Object.assign({ osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' }, lotes: { type: 'geojson', data: R.geo } }, cam.fontes),
       layers: [{ id: 'osm', type: 'raster', source: 'osm' }].concat(cam.camadas, [
         { id: 'lotes-f', type: 'fill', source: 'lotes', paint: { 'fill-color': cores, 'fill-opacity': 0.55 } },
         { id: 'lotes-l', type: 'line', source: 'lotes', paint: { 'line-color': cores, 'line-width': 2 } },
@@ -546,18 +551,21 @@
     return j;
   }
   /** a lista de camadas do aplicativo neste município; sem acesso, sem a configuração ou sem rede, o plano abre sem camadas */
+  function camEscolhas() { R.camOn = {}; try { R.camOn = JSON.parse(localStorage.getItem(kCam()) || '{}') || {}; } catch (_) {} }
+  /** as camadas que a prefeitura escolheu para o aplicativo; nulo quando a lista não veio (sem rede, sem acesso) */
   async function camLista() {
-    R.camOn = {}; try { R.camOn = JSON.parse(localStorage.getItem(kCam()) || '{}') || {}; } catch (_) {}
+    camEscolhas();
     if (!window.ctaCamadas) return [];
-    try { const j = await apiApp('/camadas'); return Array.isArray(j.camadas) ? j.camadas : []; } catch (_) { return []; }
+    try { const j = await apiApp('/camadas'); return Array.isArray(j.camadas) ? j.camadas : []; } catch (_) { return null; }
   }
   const camLigada = c => (Object.prototype.hasOwnProperty.call(R.camOn, c.id) ? !!R.camOn[c.id] : !!c.ligada);
   function camQuadro() {
     if (!R.cams.length) return '';
-    return '<details id="v-rcam" style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">🗂 Camadas do município (' + R.cams.length + ')</summary>' +
+    const soGuardadas = R.cams.every(c => fundoDe(c)) && (R.fonte === 'aparelho' || !navigator.onLine);
+    return '<details id="v-rcam" style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">🗂 ' + (soGuardadas ? 'Camadas guardadas no aparelho' : 'Camadas do município') + ' (' + R.cams.length + ')</summary>' +
       R.cams.map(c => '<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:8px 0"><input type="checkbox" data-vrcam="' + c.id + '" style="width:auto"' + (camLigada(c) ? ' checked' : '') + '>' +
         '<span style="display:inline-block;width:12px;height:12px;border-radius:2px;border:1px solid #888;background:' + (c.tipo === 'base' ? '#cfd8dc' : ctaCamadas.CORES[c.camada] || '#333') + '"></span> ' + E(c.nome) +
-        (c.tipo === 'cadastro' ? ' <span class="aviso" style="margin:0">(a partir do zoom ' + c.zoom_min + ')</span>' : '') + '</label>').join('') +
+        (c.tipo === 'cadastro' ? ' <span class="aviso" style="margin:0">(a partir do zoom ' + c.zoom_min + ')</span>' : '') + (fundoDe(c) ? ' <span class="aviso" data-vrcamg="' + c.id + '" style="margin:0">📥 no aparelho</span>' : '') + '</label>').join('') +
       '<div class="aviso">Escolhidas pela prefeitura para o aplicativo. Ficam por baixo dos lotes do plano.</div></details>' +
       '<div class="aviso" id="v-rcmsg" role="status" style="min-height:16px"></div>';
   }
@@ -567,7 +575,11 @@
   function camSimples(L) {
     const m = R.mapa;
     R.cams.forEach((c, i) => {
-      if (c.tipo === 'base') R.camObj[c.id] = ctaCamadas.camadaBase(L, c.base).setZIndex(i + 2);
+      if (c.tipo === 'base') {
+        const f = fundoDe(c), cam = R.camObj[c.id] = (f ? recFundo.camadaLeaflet(L, c.base, fundoLer(c.base_id)) : ctaCamadas.camadaBase(L, c.base)).setZIndex(i + 2);
+        // pela cópia do aparelho só há os zooms guardados: fora deles o mapa amplia ou reduz os blocos que tem
+        if (f && R.fonte === 'aparelho') { cam.options.minNativeZoom = f.piso; cam.options.maxNativeZoom = f.teto; }
+      }
       else { m.createPane('v-rcam-' + c.id).style.zIndex = 350; R.camObj[c.id] = L.geoJSON(null, { pane: 'v-rcam-' + c.id, interactive: false, style: f => ctaCamadas.estilo(c, f) }); }
       if (camLigada(c)) R.camObj[c.id].addTo(m);
     });
@@ -580,7 +592,10 @@
       const id = 'cam-' + c.id, vis = { visibility: camLigada(c) ? 'visible' : 'none' };
       if (c.tipo === 'base') {
         const b = c.base, f = { type: 'raster', tileSize: 256, maxzoom: b.zoom_nativo_max != null ? b.zoom_nativo_max : b.zoom_max, attribution: b.atribuicao || '' };
-        if (b.tipo === 'wms') f.tiles = [b.url + (b.url.includes('?') ? '&' : '?') + 'service=WMS&request=GetMap&styles=&layers=' + encodeURIComponent(b.wms_camadas) + '&format=' + encodeURIComponent(b.wms_formato) +
+        const fd = fundoDe(c);
+        if (fd && R.fonte === 'aparelho') { f.minzoom = fd.piso; f.maxzoom = fd.teto; }          // pela cópia do aparelho só há os zooms guardados
+        if (fd) f.tiles = ['sgafundo://' + c.base_id + '/{z}/{x}/{y}'];          // primeiro o bloco guardado no aparelho; sem ele, a rede (recFundo.js)
+        else if (b.tipo === 'wms') f.tiles = [b.url + (b.url.includes('?') ? '&' : '?') + 'service=WMS&request=GetMap&styles=&layers=' + encodeURIComponent(b.wms_camadas) + '&format=' + encodeURIComponent(b.wms_formato) +
           '&transparent=' + (b.transparente ? 'true' : 'false') + '&version=' + encodeURIComponent(b.wms_versao) + '&width=256&height=256&' + (b.wms_versao === '1.3.0' ? 'crs' : 'srs') + '=EPSG%3A3857&bbox={bbox-epsg-3857}'];
         else { f.tiles = b.url.includes('{s}') ? ['a', 'b', 'c'].map(x => b.url.replace('{s}', x)) : [b.url]; if (b.tipo === 'tms') f.scheme = 'tms'; }
         if (b.limites) f.bounds = b.limites;
@@ -739,7 +754,7 @@
       if (!R.copia || !R.plano) return;
     }
     const p = Object.assign({}, R.plano); delete p.eventos; delete p.serie;          // o histórico e o gráfico são do painel
-    await off.planoGuardar(eu, V.ibge, R.copia.municipio, R.cfg, p, R.geo, R.copia.guardado_em, R.copia.bic);
+    await off.planoGuardar(eu, V.ibge, R.copia.municipio, R.cfg, p, R.geo, R.copia.guardado_em, R.copia.bic, R.copia.fundo);
   }
   /** no plano que veio do servidor, mostra por cima o que ainda espera o envio (o servidor ainda não sabe) */
   async function filaSobrepor() {
@@ -753,19 +768,148 @@
     if (!off || !eu) { el.innerHTML = ''; return; }
     const c = R.copia;
     el.innerHTML = (R.fonte === 'aparelho' ? '<div class="aviso" id="v-rsem" style="color:#8a5a00">📴 Sem conexão: este é o plano como foi guardado no aparelho' + (c && c.guardado_em ? ' em ' + quando(c.guardado_em) : '') +
-        '. O que você marcar ou preencher fica guardado e é enviado quando a rede voltar. As fotos, as camadas do município e os campos do BIC com 🔒 precisam de rede.</div>' : '') +
+        '. O que você marcar ou preencher fica guardado e é enviado quando a rede voltar. As fotos, as camadas do município que não estão guardadas no aparelho e os campos do BIC com 🔒 precisam de rede.</div>' : '') +
       '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">' +
         (c ? '<span class="aviso" id="v-rguard">📥 Guardado no aparelho' + (c.guardado_em ? ' em ' + quando(c.guardado_em) : '') + (c.bic ? '' : ', sem o BIC') + '.</span><button class="btn btn-s" id="v-rapaga" style="padding:6px 10px;width:auto;margin:0">Apagar do aparelho</button>'
            : '<button class="btn btn-s" id="v-rguarda" style="padding:7px 10px;width:auto;margin:0">📥 Guardar no aparelho (para usar sem sinal)</button>') +
-        '<span class="aviso" id="v-roffmsg">' + E(msg || '') + '</span></div>';
+        '<span class="aviso" id="v-roffmsg">' + E(msg || '') + '</span></div><div id="v-rfundo"></div>';
+    fundoTela();
     const g = document.getElementById('v-rguarda'), a = document.getElementById('v-rapaga');
     if (g) g.onclick = async () => {
       const m = (typeof MUNICIPIOS !== 'undefined' ? MUNICIPIOS : []).find(x => String(x.cod_ibge) === String(V.ibge));
-      R.copia = { municipio: m ? m.nome : '' };
+      R.copia = { municipio: m ? m.nome : '', fundo: {} };
       try { await copiaGravar(true); offTela(R.copia && R.copia.bic ? 'Abre sem rede a partir de agora.' : 'Abre sem rede a partir de agora, mas o BIC não veio: abra o plano de novo com rede para guardá-lo.'); } catch (e) { R.copia = null; offTela('Não foi possível guardar: ' + (e.message || 'sem espaço no aparelho') + '.'); }
     };
-    if (a) a.onclick = async () => { try { await off.planoApagar(eu, R.plano.id); R.copia = null; offTela('Cópia apagada do aparelho.'); } catch (e) { offTela('Não foi possível apagar: ' + e.message + '.'); } };
+    if (a) a.onclick = async () => { try { const tinha = fundoCamadas().length; await off.planoApagar(eu, R.plano.id); R.copia = null; offTela('Cópia apagada do aparelho.'); if (tinha) { camQuadroRefazer(); await mapaRefazer(); } } catch (e) { offTela('Não foi possível apagar: ' + e.message + '.'); } };
   }
+  /* ── Fundo do mapa guardado no aparelho (F145: Planalto nº 53) ───────────────────────────────────────────────────
+     R.copia.fundo = { <camada>: { camada, piso, teto, blocos, bytes, vazios, guardado_em } }: as camadas base do município
+     cujos blocos (imagens) estão guardados para este plano. As contas e a busca ficam em recFundo.js; os blocos, no
+     recOffline.js. O fundo do OpenStreetMap não é guardado (a política de uso do servidor de blocos não permite). */
+  /* O fundo guardado é contado pela camada base do município (base_id), e não pela linha da lista do aplicativo: essa lista é gravada de novo
+     inteira a cada mudança e as suas linhas trocam de número; a camada base continua a mesma. */
+  const fundoPor = k => (R.copia && R.copia.fundo && R.copia.fundo[k]) || null;
+  const fundoDe = c => (c && c.tipo === 'base' && c.base_id && fundoPor(c.base_id)) || null;
+  /** de onde vêm as imagens da camada: se a prefeitura trocar o endereço ou as camadas WMS, o que está guardado é de outra imagem e sai */
+  const fundoOrigem = b => [b.tipo, b.url, b.wms_camadas || '', b.wms_versao || '', b.wms_formato || ''].join(' ');
+  const fundoCamadas = () => Object.values((R.copia && R.copia.fundo) || {}).map(f => f.camada);
+  /** leitor dos blocos de uma camada do plano aberto, para as camadas de mapa */
+  function fundoLer(cam) { const off = OFF(), eu = quemSou(), plano = R.plano.id; return (z, x, y) => (off && eu ? off.blocoLer(eu, plano, cam, z, x, y) : Promise.resolve(null)); }
+  /** a lista de camadas veio do servidor: a definição guardada acompanha a atual, e sai do aparelho o fundo de camada que a prefeitura tirou do aplicativo */
+  async function fundoConferir(cams) {
+    const off = OFF(), eu = quemSou(); if (!off || !eu) return;
+    let tem = {}; try { tem = await off.blocosContagem(eu, R.plano.id); } catch (_) {}
+    Object.keys(R.copia.fundo).forEach(id => {
+      const c = cams.find(x => x.tipo === 'base' && String(x.base_id) === id), f = R.copia.fundo[id];
+      if (!(c && tem[id] && fundoOrigem(c.base) === fundoOrigem(f.camada.base))) { delete R.copia.fundo[id]; return; }
+      // a linha da camada na lista do aplicativo trocou de número (a prefeitura gravou a lista de novo): a escolha de ligada ou desligada acompanha
+      const antes = f.camada.id;
+      if (antes !== c.id && Object.prototype.hasOwnProperty.call(R.camOn, antes) && !Object.prototype.hasOwnProperty.call(R.camOn, c.id)) {
+        R.camOn[c.id] = R.camOn[antes]; delete R.camOn[antes]; try { localStorage.setItem(kCam(), JSON.stringify(R.camOn)); } catch (_) {}
+      }
+      f.camada = c;
+    });
+    // blocos sem registro na cópia (camada tirada do aplicativo, origem trocada, ou busca interrompida ao fechar a página) saem do aparelho
+    for (const id of Object.keys(tem)) if (!R.copia.fundo[id]) try { await off.blocosApagar(eu, R.plano.id, Number(id)); } catch (_) {}
+  }
+  /** refaz o quadro das camadas do mapa (a marca "no aparelho" e as caixas), mantendo-o aberto ou fechado */
+  function camQuadroRefazer() {
+    const d = document.getElementById('v-rcam'), m = document.getElementById('v-rcmsg'); if (!d) return;
+    const aberto = d.open; if (m) m.remove(); d.insertAdjacentHTML('afterend', camQuadro()); d.remove();
+    const n = document.getElementById('v-rcam'); if (!n) return;
+    n.open = aberto; n.querySelectorAll('[data-vrcam]').forEach(k => { k.onchange = () => camTroca(+k.dataset.vrcam, k.checked); });
+  }
+  /** a área do plano (com folga) dentro dos limites da camada: [oeste, sul, leste, norte], ou nulo */
+  function fundoArea(c) {
+    const cx = caixaDe(R.geo.features.map(f => f.geometry)); if (!cx) return null;
+    return recFundo.cortar(recFundo.comFolga([cx[0][0], cx[0][1], cx[1][0], cx[1][1]], 0.1, 0.0005), c.base.limites);
+  }
+  async function mapaRefazer() { if (!document.getElementById('v-rmapa')) return; R.vista = vistaAtual() || R.vista; mapaTirar(); await recMapa(R.vista); }
+  /** o bloco "Fundo do mapa no aparelho": o que está guardado de cada camada base e os botões de guardar e apagar (só com o plano guardado) */
+  function fundoTela(msg) {
+    const el = document.getElementById('v-rfundo'); if (!el) return;
+    const bases = R.cams.filter(c => c.tipo === 'base' && c.base_id);
+    if (!R.copia || !OFF() || !window.recFundo || !bases.length) { el.innerHTML = ''; return; }
+    const pode = R.fonte === 'rede' && !R.fundoOcupado;
+    el.innerHTML = '<details id="v-rfd" style="margin-top:6px"' + (R.fundoAberto ? ' open' : '') + '><summary style="cursor:pointer;font-weight:600">🗺 Fundo do mapa no aparelho</summary>' +
+      '<div class="aviso">Guarda as imagens das camadas base do município, na área deste plano, para o mapa aparecer sem rede. O fundo do OpenStreetMap não pode ser guardado (regra de uso do OpenStreetMap).</div>' +
+      bases.map(c => { const f = fundoDe(c);
+        return '<div data-vrfd="' + c.id + '" style="border-top:1px solid #dde5e1;padding:6px 0"><b>' + E(c.nome) + '</b> <span class="aviso" data-vrfdest style="margin:0">' +
+          (f ? '📥 ' + f.blocos + (f.blocos === 1 ? ' bloco' : ' blocos') + ' (' + kb(f.bytes) + '), zoom ' + f.piso + ' a ' + f.teto + ', em ' + quando(f.guardado_em) + '.' : 'não guardado.') + '</span>' +
+          (pode ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button class="btn btn-s" data-vrfdg style="padding:6px 10px;width:auto;margin:0">' + (f ? 'Guardar de novo' : '📥 Guardar o fundo') + '</button>' +
+            (f ? '<button class="btn btn-s" data-vrfdx style="padding:6px 10px;width:auto;margin:0">Apagar</button>' : '') + '</div>' : '') + '<div data-vrfdform></div></div>'; }).join('') +
+      '<div class="aviso" id="v-rfdmsg" role="status" style="min-height:16px">' + E(msg || '') + '</div></details>';
+    document.getElementById('v-rfd').ontoggle = e => { R.fundoAberto = e.target.open; };
+    el.querySelectorAll('[data-vrfd]').forEach(q => {
+      const c = bases.find(x => String(x.id) === q.dataset.vrfd), g = q.querySelector('[data-vrfdg]'), x = q.querySelector('[data-vrfdx]');
+      if (g) g.onclick = () => fundoForm(c, q.querySelector('[data-vrfdform]'));
+      if (x) x.onclick = async () => {
+        try { await OFF().blocosApagar(quemSou(), R.plano.id, c.base_id); delete R.copia.fundo[c.base_id]; await copiaGravar(false); fundoTela('Fundo de "' + c.nome + '" apagado do aparelho.'); camQuadroRefazer(); await mapaRefazer(); }
+        catch (e) { fundoTela('Não foi possível apagar: ' + e.message + '.'); }
+      };
+    });
+  }
+  /** escolha do zoom, quantidade de blocos e tamanho estimado (pela amostra de um bloco do meio da área), antes de buscar */
+  function fundoForm(c, q) {
+    const area = fundoArea(c);
+    if (!area) { q.innerHTML = '<div class="aviso" data-vrfdfora style="color:#b23b00">Este plano fica fora da área desta camada.</div>'; return; }
+    const fz = recFundo.faixaDeZoom(c.base, area), zs = []; for (let z = fz.piso; z <= fz.teto; z++) zs.push(z);
+    const padrao = zs.filter(z => recFundo.contar(area, fz.piso, z) <= recFundo.MAX_BLOCOS).pop();
+    q.innerHTML = '<label>Guardar até o zoom (quanto maior, mais detalhe e mais espaço)</label><select data-vrfdz>' + zs.map(z => '<option value="' + z + '"' + (z === padrao ? ' selected' : '') + '>' + z + '</option>').join('') + '</select>' +
+      '<div class="aviso" data-vrfdn role="status"></div><div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-p" data-vrfdok style="padding:7px 10px;width:auto;margin:0">Buscar e guardar</button>' +
+      '<button class="btn btn-s" data-vrfdno style="padding:7px 10px;width:auto;margin:0">Cancelar</button></div>';
+    const sel = q.querySelector('[data-vrfdz]'), txt = q.querySelector('[data-vrfdn]'), ok = q.querySelector('[data-vrfdok]'); let vez = 0;
+    const conta = async () => {
+      const z = Number(sel.value), n = recFundo.contar(area, fz.piso, z), minha = ++vez, base = n + (n === 1 ? ' bloco' : ' blocos') + ', do zoom ' + fz.piso + ' ao ' + z;
+      if (n > recFundo.MAX_BLOCOS) { ok.disabled = true; txt.style.color = '#b23b00'; txt.textContent = base + ': passa do limite de ' + recFundo.MAX_BLOCOS + ' blocos por camada. Escolha um zoom menor.'; return; }
+      ok.disabled = true; txt.style.color = ''; txt.textContent = base + '. Conferindo a origem…';
+      // amostra: o bloco do meio da área, no zoom escolhido — diz se a origem deixa o aplicativo ler e dá uma ideia do tamanho
+      const f = recFundo.faixa(area, z), meio = { z, x: Math.floor((f.x0 + f.x1) / 2), y: Math.floor((f.y0 + f.y1) / 2) }; let am = null;
+      const r = await recFundo.baixar(c.base, [meio], async (zz, xx, yy, tipo, dados) => { am = dados.byteLength; }, {});
+      if (minha !== vez || !txt.isConnected) return;
+      if (r.falhas) { txt.style.color = '#b23b00'; txt.textContent = base + '. A origem desta camada não respondeu ou não permite a leitura pelo aplicativo (CORS): não dá para guardar.'; return; }
+      let livre = null; try { const e = await navigator.storage.estimate(); livre = e.quota - e.usage; } catch (_) {}
+      if (minha !== vez || !txt.isConnected) return;
+      const est = am == null ? null : am * n;
+      if (est != null && livre != null && est > livre) { txt.style.color = '#b23b00'; txt.textContent = base + ', cerca de ' + kb(est) + ': não cabe no espaço livre do aparelho para o aplicativo (' + kb(livre) + '). Escolha um zoom menor.'; return; }
+      txt.textContent = base + (est == null ? '. O bloco do meio da área não tem imagem na origem; o tamanho não pôde ser estimado.' : ', cerca de ' + kb(est) + ' (pela amostra de um bloco).');
+      ok.disabled = false;
+    };
+    sel.onchange = conta; q.querySelector('[data-vrfdno]').onclick = () => { vez++; q.innerHTML = ''; };
+    ok.onclick = () => fundoGuardar(c, area, fz.piso, Number(sel.value));
+    conta();
+  }
+  /** busca os blocos da camada na origem e guarda no aparelho, com andamento e "Parar" */
+  async function fundoGuardar(c, area, piso, teto) {
+    const off = OFF(), eu = quemSou(), plano = R.plano.id, lista = recFundo.blocos(area, piso, teto), sinal = { parar: false };
+    R.fundoOcupado = true; R.fundoAberto = true; fundoTela();
+    const q = document.querySelector('[data-vrfd="' + c.id + '"] [data-vrfdform]');
+    const aqui = () => !!R.plano && R.plano.id === plano && !!R.copia && !!document.getElementById('v-rfd');          // ainda na tela deste plano, com a cópia guardada
+    const anda = r => { if (!aqui()) sinal.parar = true; const t = document.getElementById('v-rfdand'); if (t) t.textContent = 'Guardando… ' + (r.guardados + r.vazios + r.falhas) + ' de ' + lista.length + ' blocos (' + kb(r.bytes) + ').'; };
+    if (q) { q.innerHTML = '<div class="aviso" id="v-rfdand" role="status">Guardando… 0 de ' + lista.length + ' blocos.</div><button class="btn btn-s" id="v-rfdpara" style="padding:6px 10px;width:auto;margin:4px 0 0">Parar</button>'; document.getElementById('v-rfdpara').onclick = () => { sinal.parar = true; }; }
+    let r, falha = null;
+    try {
+      // guardar de novo começa do zero: a cópia deixa de dizer que há fundo e os blocos antigos saem (não ficam os de outra faixa de zoom)
+      delete R.copia.fundo[c.base_id]; await copiaGravar(false); await off.blocosApagar(eu, plano, c.base_id);
+      r = await recFundo.baixar(c.base, lista, (z, x, y, tipo, dados) => off.blocoGuardar(eu, plano, c.base_id, z, x, y, tipo, dados), { sinal, progresso: anda });
+    } catch (e) { falha = e; }
+    R.fundoOcupado = false;
+    if (!aqui()) { off.blocosApagar(eu, plano, c.base_id).catch(() => {}); return; }          // saiu do plano (ou apagou a cópia) no meio: o que foi buscado não fica
+    if (r && r.guardados) {
+      R.copia.fundo[c.base_id] = { camada: c, piso, teto, blocos: r.guardados, bytes: r.bytes, vazios: r.vazios, guardado_em: new Date().toISOString() };
+      R.camOn[c.id] = true; try { localStorage.setItem(kCam(), JSON.stringify(R.camOn)); } catch (_) {}          // guardou para usar: a camada fica ligada
+    } else delete R.copia.fundo[c.base_id];
+    try { await copiaGravar(false); } catch (_) {}
+    const n = r ? r.guardados : 0;
+    fundoTela(falha ? 'Não foi possível guardar: ' + (falha.message || 'falha no aparelho') + '.'
+      : (n ? 'Guardado: ' + n + (n === 1 ? ' bloco' : ' blocos') + ' (' + kb(r.bytes) + ') de "' + c.nome + '".' : 'Nada foi guardado de "' + c.nome + '".') +
+        (r.vazios ? ' ' + r.vazios + ' sem imagem na origem.' : '') + (r.falhas ? ' ' + r.falhas + (r.falhas === 1 ? ' falhou' : ' falharam') + '.' : '') +
+        (r.parou === 'parado' ? ' Parado antes do fim: o que foi guardado já vale.' : r.parou === 'espaco' ? ' O aparelho ficou sem espaço: escolha um zoom menor.'
+          : r.parou === 'origem' ? ' A origem parou de responder (ou não permite a leitura pelo aplicativo): tente de novo mais tarde.' : ''));
+    camQuadroRefazer();
+    await mapaRefazer();
+  }
+
   /** a fila na tela: quantos esperam o envio e os que o servidor recusou */
   async function filaTela(msg) {
     const el = document.getElementById('v-rfila'), off = OFF(), eu = quemSou(); if (!el) return;
