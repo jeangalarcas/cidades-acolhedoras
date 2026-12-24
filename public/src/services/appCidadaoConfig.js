@@ -46,7 +46,7 @@ const AppCidadaoConfig = {
           '</tbody></table></div>' : '<div class="cdt-nota">Nenhum pedido de conta ainda.</div>') +
       '<h4 style="margin:12px 0 4px;font-size:13px">Camadas que o aplicativo mostra</h4>' +
       '<div class="cdt-nota">Na ordem abaixo. As camadas do cadastro aparecem no aplicativo só com os campos de "Informações abertas ao público": ' +
-        d.opcoes.cadastro.map(o => E(o.rotulo) + ' (' + (o.campos.length ? E(o.campos.join(', ')) : 'só o desenho') + ')').join('; ') + '. Camada base em GeoTIFF não vai ao aplicativo.</div>' +
+        d.opcoes.cadastro.map(o => E(o.rotulo) + ' (' + (o.campos.length ? E(o.campos.join(', ')) : 'só o desenho') + ')').join('; ') + '. Camada base em GeoTIFF não vai ao aplicativo. Estas camadas aparecem no "Mapa do município" do cidadão e, na área do servidor, no mapa do plano de recadastramento.</div>' +
       '<div style="overflow:auto"><table class="bc-tab" id="ap-cam"><thead><tr><th></th><th>Camada</th><th>Nome no aplicativo</th><th>Começa ligada</th><th></th></tr></thead><tbody>' + d.camadas.map(linha).join('') + '</tbody></table></div>' +
       '<div class="bc-msg" id="ap-cmsg" role="status" aria-live="polite"></div>' +
       '<div class="cdt-acoes"><button class="cdt-b" id="ap-mais">＋ Camada</button><button class="cdt-b" id="ap-csalvar" title="Cada mudança já grava sozinha; este botão grava na hora o que faltar">Gravar agora</button><button class="cdt-b" id="ap-ctentar" hidden>Tentar agora</button></div>';
