@@ -1,5 +1,5 @@
 /* SGA Cidadão — service worker: casca offline; API sempre pela rede */
-const CACHE = 'sga-cidadao-v16'; /* v16: recadastramento sem sinal — plano guardado no aparelho e a biblioteca do mapa em cache (24/12/2026) */
+const CACHE = 'sga-cidadao-v17'; /* v17: recadastramento sem sinal — BIC do lote preenchido sem rede (24/12/2026) */
 const SHELL = ['/app/', '/app/servicos.js', '/app/recOffline.js', '/app/servidor.js', '/app/conta.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
 /* A biblioteca do mapa (Leaflet, do unpkg) também fica guardada, para o mapa do plano de recadastramento abrir sem rede (F145).
    Se o unpkg não responder na instalação, o aplicativo instala assim mesmo e guarda a biblioteca no primeiro uso. */

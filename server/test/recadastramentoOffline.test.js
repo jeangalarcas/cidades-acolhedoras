@@ -18,7 +18,7 @@ test('conferirOffline: objeto, chave e hora conferidos', () => {
   for (const ch of [undefined, null, '', 7, 'abc', CH.slice(1), CH + '0', CH.replace(/-/g, ''), '3f2b8c1e-5d4a-0b6f-9a7e-0c1d2e3f4a5b', '3f2b8c1e-5d4a-4b6f-7a7e-0c1d2e3f4a5b', ' ' + CH])
     assert.throws(() => O.conferirOffline({ chave: ch, feito_em: iso(AGORA) }, AGORA), e => e.status === 400 && e.message === 'chave do envio adiado inválida', String(ch));
   for (const h of [undefined, null, '', 1798124400000, '2026-12-24', '2026-12-24T12:30:15', '24/12/2026 12:30', '2026-12-24T12:30:15.2500Z', '2026-13-45T12:30:15Z', 'x2026-12-24T12:30:15Z'])
-    assert.throws(() => O.conferirOffline({ chave: CH, feito_em: h }, AGORA), e => e.status === 400 && e.message === 'hora da marcação inválida', String(h));
+    assert.throws(() => O.conferirOffline({ chave: CH, feito_em: h }, AGORA), e => e.status === 400 && e.message === 'hora do registro inválida', String(h));
   assert.strictEqual(O.conferirOffline({ chave: CH, feito_em: '2026-12-24T12:30:15Z' }, AGORA).feito_em, '2026-12-24T12:30:15.000Z');
 });
 
@@ -36,7 +36,7 @@ test('conferirOffline: relógio adiantado e marcação velha', () => {
   // no passado vale a hora do aparelho, até 30 dias
   assert.strictEqual(O.conferirOffline({ chave: CH, feito_em: iso(AGORA - 1) }, AGORA).feito_em, iso(AGORA - 1));
   assert.strictEqual(O.conferirOffline({ chave: CH, feito_em: iso(AGORA - 30 * 86400000) }, AGORA).feito_em, iso(AGORA - 30 * 86400000));
-  assert.throws(() => O.conferirOffline({ chave: CH, feito_em: iso(AGORA - 30 * 86400000 - 1) }, AGORA), e => e.status === 400 && e.message === 'marcação feita há mais de 30 dias: não é mais aceita');
+  assert.throws(() => O.conferirOffline({ chave: CH, feito_em: iso(AGORA - 30 * 86400000 - 1) }, AGORA), e => e.status === 400 && e.message === 'registro feito há mais de 30 dias: não é mais aceito');
 });
 
 test('conflito: só quando o lote foi alterado depois da hora da marcação', () => {

@@ -1,7 +1,8 @@
 /* SGA Cidadão — recadastramento sem sinal (F145: Planalto nº 49 e Nova Prata NP43): o que fica guardado no aparelho.
    Usa o IndexedDB do navegador, em duas gavetas:
      • planos — a cópia de um plano de trabalho (etapas, lotes e contornos), para abrir o plano sem rede;
-     • fila   — o que foi marcado sem rede (a etapa de um lote), com a hora do aparelho e uma chave própria, à espera do envio.
+     • fila   — o que foi feito sem rede (a etapa de um lote ou o preenchimento do BIC), com a hora do aparelho e uma chave
+                própria, à espera do envio.
    Tudo é guardado por e-mail de login: outro usuário no mesmo aparelho não vê nem envia o que não é dele.
    Nada daqui vai ao servidor por conta própria: quem envia é a área do servidor (servidor.js), com o login da pessoa. */
 (function () {
@@ -37,8 +38,8 @@
 
   /* ── cópias dos planos ── */
   /** guardadoEm: quando a cópia veio do servidor (as marcações feitas depois no aparelho não mudam essa hora) */
-  async function planoGuardar(email, ibge, municipio, cfg, plano, geo, guardadoEm) {
-    const reg = { k: chaveDe(email, plano.id), email: dono(email), ibge: String(ibge), municipio: municipio || '', plano_id: plano.id, guardado_em: guardadoEm || new Date().toISOString(), cfg, plano, geo };
+  async function planoGuardar(email, ibge, municipio, cfg, plano, geo, guardadoEm, bic) {
+    const reg = { k: chaveDe(email, plano.id), email: dono(email), ibge: String(ibge), municipio: municipio || '', plano_id: plano.id, guardado_em: guardadoEm || new Date().toISOString(), cfg, plano, geo, bic: bic || null };          // bic: os campos e os valores do BIC do plano, sem os sensíveis
     await pedido((await gaveta('planos', 'readwrite')).put(reg));
     return reg;
   }
@@ -47,8 +48,8 @@
   const planoApagar = async (email, plano) => { await pedido((await gaveta('planos', 'readwrite')).delete(chaveDe(email, plano))); };
 
   /* ── fila do que espera o envio ── */
-  async function filaPor(email, ibge, plano, lote, corpo) {
-    const it = { email: dono(email), ibge: String(ibge), plano_id: plano.id, plano_nome: plano.nome, lote_id: lote, corpo, chave: uuid(), feito_em: new Date().toISOString(), estado: 'pendente', erro: null, conflito: false };
+  async function filaPor(email, ibge, plano, lote, corpo, tipo) {
+    const it = { tipo: tipo || 'etapa', email: dono(email), ibge: String(ibge), plano_id: plano.id, plano_nome: plano.nome, lote_id: lote, corpo, chave: uuid(), feito_em: new Date().toISOString(), estado: 'pendente', erro: null, conflito: false };
     it.id = await pedido((await gaveta('fila', 'readwrite')).add(it));
     return it;
   }

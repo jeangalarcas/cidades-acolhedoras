@@ -72,14 +72,16 @@ function valoresDoApp(campos, marcadas, novos, antes, podeSensivel) {
   Object.keys(antes).forEach(k => { if (!doApp.has(k)) depois[k] = antes[k]; });
   Object.assign(depois, parte);
   const alteradas = vistos.map(c => c.chave).filter(k => (antes[k] == null ? null : antes[k]) !== (depois[k] == null ? null : depois[k]));
-  if (!alteradas.length) throw erro('nada foi alterado: os valores informados são iguais aos que já estão no BIC', 409);
+  if (!alteradas.length) throw Object.assign(erro('nada foi alterado: os valores informados são iguais aos que já estão no BIC', 409), { nada: true });
   return { depois, alteradas };
 }
 
 /** motivo que vai ao histórico do BIC (pelo menos 5 caracteres, até 300): de onde veio e a observação de quem preencheu */
-function motivoDe(planoNome, observacao) {
+function motivoDe(planoNome, observacao, feitoEm) {
   const obs = String(observacao == null ? '' : observacao).replace(/\s+/g, ' ').trim();
-  return ('Recadastramento em campo pelo aplicativo, plano “' + String(planoNome || '').slice(0, 120) + '”' + (obs ? ': ' + obs : '')).slice(0, 300);
+  // preenchido sem sinal e enviado depois (F145): o motivo diz quando foi preenchido, pela hora do aparelho, em horário de Brasília
+  const sem = feitoEm ? ' (preenchido sem sinal em ' + new Date(feitoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) + ')' : '';
+  return ('Recadastramento em campo pelo aplicativo, plano “' + String(planoNome || '').slice(0, 120) + '”' + sem + (obs ? ': ' + obs : '')).slice(0, 300);
 }
 
 /** entidade e feição do envio: 'lote' (a feição é o próprio lote) ou 'edificacao' com o id da edificação */

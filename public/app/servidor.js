@@ -359,14 +359,14 @@
       if (reg && (e.status === 0 || (e.status === 401 && !sessao()))) return recGuardado(reg);          // sem rede (ou com a sessão vencida): a cópia do aparelho
       corpo.innerHTML = ''; return erro('v-erro', e);
     }
-    R.fonte = 'rede'; R.copia = reg ? { municipio: reg.municipio } : null;
+    R.fonte = 'rede'; R.copia = reg ? { municipio: reg.municipio, bic: reg.bic } : null;
     await filaSobrepor();
     if (reg) try { await copiaGravar(true); } catch (_) {}          // plano guardado: a cópia do aparelho acompanha o que veio do servidor
     await recPlanoTela();
   }
   /** abre o plano como está guardado no aparelho */
   async function recGuardado(reg) {
-    recParar(); V.ibge = reg.ibge; R.cfg = reg.cfg; R.plano = reg.plano; R.geo = reg.geo; R.cams = []; R.fonte = 'aparelho'; R.copia = { municipio: reg.municipio, guardado_em: reg.guardado_em };
+    recParar(); V.ibge = reg.ibge; R.cfg = reg.cfg; R.plano = reg.plano; R.geo = reg.geo; R.cams = []; R.fonte = 'aparelho'; R.copia = { municipio: reg.municipio, guardado_em: reg.guardado_em, bic: reg.bic };
     await recPlanoTela();
   }
   async function recPlanoTela() {
@@ -707,8 +707,9 @@
      O plano pode ficar guardado no aparelho (recOffline.js) e abre sem rede e até com a sessão vencida, só para o
      e-mail do último login deste navegador. O que for marcado sem rede fica numa fila no aparelho, com a hora do
      aparelho e uma chave própria, e é enviado em ordem quando a rede e o login voltam; o servidor não grava duas
-     vezes a mesma chave e avisa quando o lote foi alterado depois da marcação. O BIC, as fotos e as camadas do
-     município ainda precisam de rede. "Sair" tira o acesso sem login; a fila continua guardada para o mesmo e-mail. */
+     vezes a mesma chave e avisa quando o lote foi alterado depois da marcação. O BIC do plano vai junto com a cópia
+     (sem os campos com 🔒) e é preenchido sem rede do mesmo jeito. As fotos e as camadas do município ainda precisam
+     de rede. "Sair" tira o acesso sem login; a fila continua guardada para o mesmo e-mail. */
   const OFF = () => (window.recOffline && recOffline.disponivel() ? recOffline : null);
   /** de quem são os dados guardados: o e-mail do último login deste navegador, mesmo com a sessão vencida */
   function quemSou() { try { const s = JSON.parse(localStorage.getItem('sga_session') || 'null'); return s && s.email ? String(s.email) : null; } catch (_) { return null; } }
@@ -725,22 +726,26 @@
     const off = OFF(), eu = quemSou(); if (!off) return;
     let lista = [], donos = {}; try { donos = await off.filaPorDono(); if (eu) lista = await off.planosDe(eu); } catch (_) { return; }
     const el = document.getElementById('v-semsessao'), n = Object.keys(donos).sort(); if (!el) return;
-    el.innerHTML = (n.length ? '<div class="card aviso" id="v-offpend" style="color:#8a5a00">⏳ Há marcações guardadas neste aparelho aguardando envio: ' + n.map(e => '<b>' + donos[e] + '</b> de ' + E(e)).join('; ') + '. Entre com o mesmo usuário para enviar.</div>' : '') +
+    el.innerHTML = (n.length ? '<div class="card aviso" id="v-offpend" style="color:#8a5a00">⏳ Há registros guardados neste aparelho aguardando envio: ' + n.map(e => '<b>' + donos[e] + '</b> de ' + E(e)).join('; ') + '. Entre com o mesmo usuário para enviar.</div>' : '') +
       (lista.length ? guardadosHtml(lista, '📴 Sem sinal? Estes planos de <b>' + E(eu) + '</b> estão guardados neste aparelho e abrem sem login. O que você marcar fica guardado e só é enviado depois que você entrar.') : '');
     guardadosLigar(el, lista);
   }
   /** grava a cópia do plano aberto no aparelho; sinc = acabou de vir do servidor (marca a hora da cópia) */
   async function copiaGravar(sinc) {
     const off = OFF(), eu = quemSou(); if (!off || !eu || !R.copia || !R.plano) return;
-    if (sinc) R.copia.guardado_em = new Date().toISOString();
+    if (sinc) {
+      R.copia.guardado_em = new Date().toISOString();
+      await bicPacoteBuscar();          // o BIC do plano (sem os campos com 🔒) vai junto, para preencher sem rede
+      if (!R.copia || !R.plano) return;
+    }
     const p = Object.assign({}, R.plano); delete p.eventos; delete p.serie;          // o histórico e o gráfico são do painel
-    await off.planoGuardar(eu, V.ibge, R.copia.municipio, R.cfg, p, R.geo, R.copia.guardado_em);
+    await off.planoGuardar(eu, V.ibge, R.copia.municipio, R.cfg, p, R.geo, R.copia.guardado_em, R.copia.bic);
   }
   /** no plano que veio do servidor, mostra por cima o que ainda espera o envio (o servidor ainda não sabe) */
   async function filaSobrepor() {
     const off = OFF(), eu = quemSou(); if (!off || !eu) return;
     let f = []; try { f = await off.filaDe(eu); } catch (_) {}
-    f.filter(x => x.estado === 'pendente' && x.plano_id === R.plano.id).forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
+    f.filter(x => x.estado === 'pendente' && x.tipo !== 'bic' && x.plano_id === R.plano.id).forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
   }
   /** o plano e o aparelho: guardar, apagar e o aviso de que a tela é a cópia guardada */
   async function offTela(msg) {
@@ -748,16 +753,16 @@
     if (!off || !eu) { el.innerHTML = ''; return; }
     const c = R.copia;
     el.innerHTML = (R.fonte === 'aparelho' ? '<div class="aviso" id="v-rsem" style="color:#8a5a00">📴 Sem conexão: este é o plano como foi guardado no aparelho' + (c && c.guardado_em ? ' em ' + quando(c.guardado_em) : '') +
-        '. O que você marcar fica guardado e é enviado quando a rede voltar. O BIC, as fotos e as camadas do município precisam de rede.</div>' : '') +
+        '. O que você marcar ou preencher fica guardado e é enviado quando a rede voltar. As fotos, as camadas do município e os campos do BIC com 🔒 precisam de rede.</div>' : '') +
       '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">' +
-        (c ? '<span class="aviso" id="v-rguard">📥 Guardado no aparelho' + (c.guardado_em ? ' em ' + quando(c.guardado_em) : '') + '.</span><button class="btn btn-s" id="v-rapaga" style="padding:6px 10px;width:auto;margin:0">Apagar do aparelho</button>'
+        (c ? '<span class="aviso" id="v-rguard">📥 Guardado no aparelho' + (c.guardado_em ? ' em ' + quando(c.guardado_em) : '') + (c.bic ? '' : ', sem o BIC') + '.</span><button class="btn btn-s" id="v-rapaga" style="padding:6px 10px;width:auto;margin:0">Apagar do aparelho</button>'
            : '<button class="btn btn-s" id="v-rguarda" style="padding:7px 10px;width:auto;margin:0">📥 Guardar no aparelho (para usar sem sinal)</button>') +
         '<span class="aviso" id="v-roffmsg">' + E(msg || '') + '</span></div>';
     const g = document.getElementById('v-rguarda'), a = document.getElementById('v-rapaga');
     if (g) g.onclick = async () => {
       const m = (typeof MUNICIPIOS !== 'undefined' ? MUNICIPIOS : []).find(x => String(x.cod_ibge) === String(V.ibge));
       R.copia = { municipio: m ? m.nome : '' };
-      try { await copiaGravar(true); offTela('Abre sem rede a partir de agora.'); } catch (e) { R.copia = null; offTela('Não foi possível guardar: ' + (e.message || 'sem espaço no aparelho') + '.'); }
+      try { await copiaGravar(true); offTela(R.copia && R.copia.bic ? 'Abre sem rede a partir de agora.' : 'Abre sem rede a partir de agora, mas o BIC não veio: abra o plano de novo com rede para guardá-lo.'); } catch (e) { R.copia = null; offTela('Não foi possível guardar: ' + (e.message || 'sem espaço no aparelho') + '.'); }
     };
     if (a) a.onclick = async () => { try { await off.planoApagar(eu, R.plano.id); R.copia = null; offTela('Cópia apagada do aparelho.'); } catch (e) { offTela('Não foi possível apagar: ' + e.message + '.'); } };
   }
@@ -766,8 +771,9 @@
     const el = document.getElementById('v-rfila'), off = OFF(), eu = quemSou(); if (!el) return;
     let f = []; if (off && eu) try { f = await off.filaDe(eu); } catch (_) {}
     const pend = f.filter(x => x.estado === 'pendente'), rec = f.filter(x => x.estado === 'recusado');
-    el.innerHTML = (pend.length ? '<div class="aviso" id="v-rfpend" style="color:#8a5a00;margin-top:6px">⏳ <b>' + pend.length + '</b> ' + (pend.length === 1 ? 'marcação guardada' : 'marcações guardadas') + ' no aparelho, aguardando envio. <button class="btn btn-s" id="v-rfenv" style="padding:5px 10px;width:auto;display:inline-block;margin:0 0 0 4px">Enviar agora</button></div>' : '') +
-      rec.map(x => '<div class="hist" data-vrfrec="' + x.id + '" style="border-left-color:#b23b00;margin-top:6px">Lote <b>' + x.lote_id + '</b> · ' + E(x.plano_nome || '') + ': a etapa <b>' + E(nomeEtapa(x.corpo.etapa)) + '</b>, marcada em ' + quando(x.feito_em) + ', não foi aceita — ' + E(x.erro || '') + '.' +
+    el.innerHTML = (pend.length ? '<div class="aviso" id="v-rfpend" style="color:#8a5a00;margin-top:6px">⏳ <b>' + pend.length + '</b> ' + (pend.length === 1 ? 'registro guardado' : 'registros guardados') + ' no aparelho, aguardando envio. <button class="btn btn-s" id="v-rfenv" style="padding:5px 10px;width:auto;display:inline-block;margin:0 0 0 4px">Enviar agora</button></div>' : '') +
+      rec.map(x => '<div class="hist" data-vrfrec="' + x.id + '" style="border-left-color:#b23b00;margin-top:6px">Lote <b>' + x.lote_id + '</b> · ' + E(x.plano_nome || '') + ': ' + (x.tipo === 'bic' ? 'o BIC ' + (x.corpo.entidade === 'edificacao' ? 'da edificação ' + x.corpo.feicao_id : 'do lote') + ', preenchido em ' + quando(x.feito_em) + ', não foi aceito'
+          : 'a etapa <b>' + E(nomeEtapa(x.corpo.etapa)) + '</b>, marcada em ' + quando(x.feito_em) + ', não foi aceita') + ' — ' + E(x.erro || '') + '.' +
         '<div style="display:flex;gap:6px;margin-top:4px">' + (x.conflito ? '<button class="btn btn-s" data-vrfforca="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Enviar mesmo assim</button>' : '') + '<button class="btn btn-s" data-vrfdesc="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Descartar</button></div></div>').join('') +
       (msg ? '<div class="aviso" id="v-rfmsg" style="margin-top:4px">' + E(msg) + '</div>' : '');
     const b = document.getElementById('v-rfenv'); if (b) b.onclick = () => filaEnviarAgora();
@@ -776,7 +782,7 @@
       const it = rec.find(x => x.id === +bt.dataset.vrfdesc); await off.filaTirar(it.id);
       // a tela do plano ainda mostra a marcação descartada: o plano é aberto de novo (do servidor; sem rede, da cópia do aparelho)
       if (document.getElementById('v-rmapa') && it.plano_id === R.plano.id) return recPlano(R.plano.id);
-      filaTela('Marcação descartada.');
+      filaTela('Registro descartado.');
     }; });
   }
   /** envia o que espera o envio (do e-mail deste login); sem sessão válida, avisa que é preciso entrar de novo */
@@ -785,17 +791,20 @@
     let pend = 0; try { pend = (await off.filaDe(eu)).filter(x => x.estado === 'pendente').length; } catch (_) { return null; }
     if (!pend) return null;
     if (!sessao()) { filaTela('Entre de novo para enviar o que está guardado.'); return null; }
-    const r = await off.filaEnviar(eu, it => recReq(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id, Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } })));
+    const r = await off.filaEnviar(eu, it => recReq(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id + (it.tipo === 'bic' ? '/bic' : ''), Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } })));
     const p = r.parou;
-    r.msg = ((r.enviados ? 'Enviado: ' + r.enviados + (r.enviados === 1 ? ' marcação. ' : ' marcações. ') : '') + (r.recusados ? r.recusados + (r.recusados === 1 ? ' não foi aceita' : ' não foram aceitas') + ': veja acima. ' : '') +
+    r.msg = ((r.enviados ? 'Enviado: ' + r.enviados + (r.enviados === 1 ? ' registro. ' : ' registros. ') : '') + (r.recusados ? r.recusados + (r.recusados === 1 ? ' não foi aceito' : ' não foram aceitos') + ': veja acima. ' : '') +
       (!p ? '' : p.status === 401 ? 'Sessão encerrada: entre de novo para enviar o restante.' : !p.status ? 'Sem conexão: o restante fica para depois.' : 'O servidor não respondeu (' + p.message + '): o restante fica para depois.')).trim();
-    const meus = document.getElementById('v-rmapa') ? r.itens.filter(x => x.plano_id === R.plano.id) : [];
+    const meus = document.getElementById('v-rmapa') ? r.itens.filter(x => x.tipo !== 'bic' && x.plano_id === R.plano.id) : [];
     if (meus.length) {          // o que acabou de chegar ao servidor aparece no plano aberto (o "enviar mesmo assim" muda a tela)
       meus.forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
       await filaSobrepor();          // e, por cima, o que ainda espera o envio (o envio pode ter parado no meio)
       document.getElementById('v-rbarra').innerHTML = barra(R.plano.resumo); glPronto(gl => gl.getSource('lotes').setData(R.geo)); recLista(); recPintar();
       copiaGravar(false).catch(() => {});
     }
+    // BIC deste plano chegou ao servidor, ou algo foi recusado: o pacote guardado no aparelho é buscado de novo (os valores
+    // passam a ser os do servidor e só o que ainda espera o envio fica por cima)
+    if (R.copia && R.plano && (r.recusados || r.itens.some(x => x.tipo === 'bic' && x.plano_id === R.plano.id)) && await bicPacoteBuscar()) copiaGravar(false).catch(() => {});
     await filaTela(r.msg);
     return r;
   }
@@ -807,38 +816,49 @@
      posição do aparelho, se "Minha posição" estiver ligada. Campo com 🔒 só chega aqui para quem vê dados pessoais. */
   const rotEdif = e => 'Edificação ' + e.id + (e.unidade ? ' · unidade ' + e.unidade : '') + (e.numero_predial ? ' · nº ' + e.numero_predial : '') + (e.inscricao ? ' · inscrição ' + e.inscricao : '');
   const numBR = v => (v == null ? '' : String(v).replace('.', ','));
-  function bicCampo(c, v, pode) {
+  /** o texto que o formulário mostra para um valor do BIC */
+  const bicTexto = (c, v) => (c.tipo === 'numero' ? numBR(v) : c.tipo === 'simnao' ? (v === true ? 'sim' : v === false ? 'nao' : '') : (v == null ? '' : String(v)));
+  function bicCampo(c, t, pode) {
     const at = ' data-vb="' + E(c.chave) + '"' + (pode ? '' : ' disabled');
     let inp;
-    if (c.tipo === 'numero') inp = '<input' + at + ' inputmode="decimal" value="' + E(numBR(v)) + '">';
-    else if (c.tipo === 'data') inp = '<input type="date"' + at + ' value="' + E(v || '') + '">';
-    else if (c.tipo === 'lista') inp = '<select' + at + '><option value="">—</option>' + (c.opcoes || []).map(o => '<option' + (v === o ? ' selected' : '') + '>' + E(o) + '</option>').join('') + '</select>';
-    else if (c.tipo === 'simnao') inp = '<select' + at + '><option value="">—</option><option value="sim"' + (v === true ? ' selected' : '') + '>Sim</option><option value="nao"' + (v === false ? ' selected' : '') + '>Não</option></select>';
-    else inp = '<input' + at + ' maxlength="500" value="' + E(v == null ? '' : v) + '">';
+    if (c.tipo === 'numero') inp = '<input' + at + ' inputmode="decimal" value="' + E(t) + '">';
+    else if (c.tipo === 'data') inp = '<input type="date"' + at + ' value="' + E(t) + '">';
+    else if (c.tipo === 'lista') inp = '<select' + at + '><option value="">—</option>' + (c.opcoes || []).map(o => '<option' + (t === o ? ' selected' : '') + '>' + E(o) + '</option>').join('') + '</select>';
+    else if (c.tipo === 'simnao') inp = '<select' + at + '><option value="">—</option><option value="sim"' + (t === 'sim' ? ' selected' : '') + '>Sim</option><option value="nao"' + (t === 'nao' ? ' selected' : '') + '>Não</option></select>';
+    else inp = '<input' + at + ' maxlength="500" value="' + E(t) + '">';
     return '<label>' + E(c.rotulo) + (c.obrigatorio ? ' *' : '') + (c.sensivel ? ' 🔒' : '') + '</label>' + inp;
   }
   /** um formulário do BIC (o lote, ou uma edificação): campos por grupo, botão de gravar e a linha de estado */
-  function bicBloco(campos, valores, pode, ent, fid) {
+  function bicBloco(campos, ref, pode, ent, fid) {
+    const pend = ref.pend || {}, txt = c => (pend[c.chave] != null ? pend[c.chave] : bicTexto(c, ref.valores[c.chave]));          // o que espera o envio aparece como foi preenchido
     const grupos = []; campos.forEach(c => { let g = grupos.find(x => x.nome === c.grupo); if (!g) grupos.push(g = { nome: c.grupo, campos: [] }); g.campos.push(c); });
     return '<div data-vbent="' + ent + '"' + (fid != null ? ' data-vbfid="' + fid + '"' : '') + '>' +
-      grupos.map(g => '<div class="aviso" style="margin-top:8px;font-weight:700">' + E(g.nome) + '</div>' + g.campos.map(c => bicCampo(c, valores[c.chave], pode)).join('')).join('') +
+      grupos.map(g => '<div class="aviso" style="margin-top:8px;font-weight:700">' + E(g.nome) + '</div>' + g.campos.map(c => bicCampo(c, txt(c), pode)).join('')).join('') +
+      (Object.keys(pend).length ? '<div class="aviso" data-vbpend style="color:#8a5a00">⏳ Há campos preenchidos neste aparelho aguardando envio.</div>' : '') +
       (pode ? '<button class="btn btn-p" data-vbok style="margin-top:8px">💾 Gravar o BIC ' + (ent === 'lote' ? 'do lote' : 'da edificação') + '</button>' : '') +
       '<div class="aviso" data-vbest style="min-height:16px;margin-top:6px"></div></div>';
   }
   function bicMostrar(bloco, campos, valores) {
-    campos.forEach(c => { const x = bloco.querySelector('[data-vb="' + CSS.escape(c.chave) + '"]'); if (!x) return; const v = valores[c.chave];
-      x.value = c.tipo === 'numero' ? numBR(v) : c.tipo === 'simnao' ? (v === true ? 'sim' : v === false ? 'nao' : '') : (v == null ? '' : v); });
+    campos.forEach(c => { const x = bloco.querySelector('[data-vb="' + CSS.escape(c.chave) + '"]'); if (x) x.value = bicTexto(c, valores[c.chave]); });
   }
   async function recBic(lid) {
     const box = document.getElementById('v-rbic'); if (!box) return;
     R.bicLid = lid; box.style.display = ''; box.innerHTML = '<div class="aviso">Carregando o BIC…</div>'; trjParar();
-    if (R.fonte === 'aparelho') { box.innerHTML = '<div class="aviso" id="v-rbicsem" style="color:#8a5a00">📴 O BIC precisa de rede: este plano está aberto pela cópia guardada no aparelho.</div>'; return; }
-    let d;
-    try { d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/bic'); }
-    catch (e) { if (R.bicLid === lid && document.getElementById('v-rbic') === box) box.innerHTML = '<div id="v-rbic-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return; }
+    let d = null;
+    if (R.fonte !== 'aparelho') try { await filaEnviarAgora(); d = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/bic'); }          // o que espera o envio vai antes: o BIC já vem com ele
+    catch (e) {
+      if (!(e.status === 0 || (e.status === 401 && !sessao())) || !R.copia) {          // sem rede (ou com a sessão vencida) e com o plano guardado: segue pelo aparelho
+        if (R.bicLid === lid && document.getElementById('v-rbic') === box) box.innerHTML = '<div id="v-rbic-erro" style="color:#b23b00">' + E(e.message) + '</div>'; if (e.status === 401) setTimeout(srvInicio, 1500); return;
+      }
+    }
+    if (!d && !(d = bicDoAparelho(lid))) {
+      if (R.bicLid === lid && document.getElementById('v-rbic') === box) box.innerHTML = '<div class="aviso" id="v-rbicsem" style="color:#8a5a00">📴 O BIC deste lote não está guardado no aparelho: abra o plano com rede para guardar de novo.</div>';
+      return;
+    }
     if (R.bicLid !== lid || document.getElementById('v-rbic') !== box) return;       // trocou de lote ou de tela enquanto carregava
     const pode = !!d.pode_preencher, bl = d.lote, be = d.edificacoes, rest = n => (n ? '<div class="aviso" data-vbrest>🔒 ' + n + (n === 1 ? ' campo restrito' : ' campos restritos') + ' ao administrador e ao técnico responsável.</div>' : '');
     let h = '<h2 style="font-size:15px">📋 BIC do lote ' + lid + '</h2>';
+    if (d.aparelho) h += '<div class="aviso" id="v-rbicoff" style="color:#8a5a00">📴 BIC aberto pela cópia guardada no aparelho: o que você gravar fica guardado e é enviado quando a rede voltar. Os campos com 🔒 não aparecem sem rede.</div>';
     if (d.retirado) h += '<div class="aviso" id="v-rbic-so">Lote retirado do cadastro: só consulta.</div>';
     else if (!pode) h += '<div class="aviso" id="v-rbic-so">Plano concluído: só consulta.</div>';
     if (!bl.campos.length && !be.campos.length)
@@ -846,39 +866,103 @@
         : 'Nenhum campo do BIC foi liberado para o aplicativo neste município. Quem libera é o administrador, no SIGWEB (BIC e acesso).') + '</div>';
     else {
       if (pode) h += '<div class="aviso" id="v-rtrj" role="status" style="margin:6px 0"></div><label>Observação (vai para o histórico do BIC)</label><input id="v-rbobs" maxlength="150" placeholder="opcional">';
-      if (bl.campos.length) h += '<div id="v-rbic-lote">' + bicBloco(bl.campos, bl.valores, pode, 'lote') + '</div>';
+      if (bl.campos.length) h += '<div id="v-rbic-lote">' + bicBloco(bl.campos, bl, pode, 'lote') + '</div>';
       h += rest(bl.restritos);
       if (be.campos.length) {
         h += '<h2 style="font-size:14px;margin-top:12px">Edificações do lote (' + be.itens.length + ')</h2>' +
-          (be.itens.length ? be.itens.map(e => '<details data-vbedif="' + e.id + '" style="margin-top:6px"><summary>' + E(rotEdif(e)) + '</summary>' + bicBloco(be.campos, e.valores, pode, 'edificacao', e.id) + '</details>').join('')
+          (be.itens.length ? be.itens.map(e => '<details data-vbedif="' + e.id + '" style="margin-top:6px"><summary>' + E(rotEdif(e)) + '</summary>' + bicBloco(be.campos, e, pode, 'edificacao', e.id) + '</details>').join('')
             : '<div class="aviso" id="v-rbic-semedif">Nenhuma edificação desenhada neste lote.</div>') +
           (be.truncado ? '<div class="aviso">Só as primeiras edificações do lote aparecem aqui.</div>' : '') + rest(be.restritos);
       }
     }
     if (d.envios.length) h += '<div class="aviso" id="v-rbic-ult" style="margin-top:8px">Última gravação pelo aplicativo: ' + quando(d.envios[0].em) + ' · ' + E(d.envios[0].por_email || '') + '.</div>';
     box.innerHTML = h;
-    box.querySelectorAll('[data-vbok]').forEach(b => { const bloco = b.closest('[data-vbent]'); b.onclick = () => bicGravar(lid, bloco, bloco.dataset.vbent === 'lote' ? bl.campos : be.campos, b); });
-    if (pode) trjComecar(lid);
+    box.querySelectorAll('[data-vbok]').forEach(b => {
+      const bloco = b.closest('[data-vbent]'), doLote = bloco.dataset.vbent === 'lote';
+      b.onclick = () => bicGravar(lid, bloco, doLote ? bl.campos : be.campos, b, doLote ? bl : be.itens.find(e => e.id === +bloco.dataset.vbfid), !!d.aparelho);
+    });
+    if (pode && !d.aparelho) trjComecar(lid);          // o trajeto do aparelho só é registrado com rede
     box.scrollIntoView({ block: 'nearest' });
   }
-  async function bicGravar(lid, bloco, campos, bt) {
+  /* O BIC do plano guardado no aparelho (F145): R.copia.bic é o pacote que o servidor entrega (os campos liberados para o
+     aplicativo e os valores atuais de cada lote e edificação do plano, SEM os campos sensíveis). Em cada lote e edificação,
+     `pend` guarda o texto dos campos preenchidos no aparelho desde a última vez em que o pacote veio do servidor. */
+  /** o lote (ou uma edificação dele) dentro do pacote guardado; nulo se não está lá */
+  function bicAlvoCopia(lid, ent, fid) {
+    const b = R.copia && R.copia.bic, x = b && b.lotes && b.lotes[lid]; if (!x) return null;
+    const a = ent === 'edificacao' ? (x.edificacoes || []).find(e => e.id === Number(fid)) : x;
+    if (a && !a.pend) a.pend = {};
+    return a || null;
+  }
+  /** busca o pacote no servidor e põe por cima o que ainda espera o envio; se não vier, fica o que já estava guardado */
+  async function bicPacoteBuscar() {
+    const off = OFF(), eu = quemSou(), c = R.copia, id = R.plano.id; let novo, f = [];
+    try { novo = await apiRec('GET', '/plano/' + id + '/bic-pacote'); } catch (_) { return false; }
+    try { f = await off.filaDe(eu); } catch (_) {}
+    if (R.copia !== c || !R.plano || R.plano.id !== id) return false;          // saiu do plano (ou apagou a cópia) enquanto buscava
+    c.bic = novo;
+    f.filter(x => x.estado === 'pendente' && x.tipo === 'bic' && x.plano_id === id).forEach(x => { const a = bicAlvoCopia(x.lote_id, x.corpo.entidade, x.corpo.feicao_id); if (a) Object.assign(a.pend, x.corpo.valores); });
+    return true;
+  }
+  /** o BIC do lote como está guardado no aparelho, no formato da rota do lote; nulo se o plano foi guardado sem ele */
+  function bicDoAparelho(lid) {
+    const b = R.copia && R.copia.bic, x = bicAlvoCopia(lid, 'lote'); if (!x) return null;
+    const itens = (x.edificacoes || []).map(e => bicAlvoCopia(lid, 'edificacao', e.id));
+    return { aparelho: true, retirado: false, pode_preencher: R.plano.situacao === 'aberto', envios: [],
+      lote: { campos: b.lote.campos, valores: x.valores, pend: x.pend, restritos: b.lote.restritos },
+      edificacoes: { campos: b.edificacao.campos, restritos: b.edificacao.restritos, itens, truncado: !!x.truncado } };
+  }
+  /** grava o BIC de um bloco (o lote ou uma edificação); `ref` tem os valores que o formulário mostrou e o que espera o envio */
+  async function bicGravar(lid, bloco, campos, bt, ref, doAparelho) {
+    const off = OFF(), eu = quemSou();
     const est = bloco.querySelector('[data-vbest]'), valores = {}, obs = document.getElementById('v-rbobs');
     bloco.querySelectorAll('[data-vb]').forEach(x => { valores[x.dataset.vb] = x.value; });
     const c = Object.assign({ entidade: bloco.dataset.vbent, valores, observacao: obs ? obs.value : '' }, R.pos || {});
     if (bloco.dataset.vbfid) c.feicao_id = Number(bloco.dataset.vbfid);
+    if (!ref.pend) ref.pend = {};
     est.textContent = 'Salvando…'; est.style.color = ''; bt.disabled = true;
+    const agora = () => new Date().toLocaleTimeString('pt-BR'), quantos = n => n + (n === 1 ? ' campo' : ' campos'), comPos = c.lat != null ? ' (com a posição do aparelho)' : '';
+    // o que mudou em relação ao que o formulário mostrou; sem rede só isso vai para a fila (o resto do BIC fica como estiver no servidor)
+    const mudou = campos.filter(k => valores[k.chave] !== (ref.pend[k.chave] != null ? ref.pend[k.chave] : bicTexto(k, ref.valores[k.chave])));
+    const copia = bicAlvoCopia(lid, c.entidade, c.feicao_id);          // o mesmo lote (ou edificação) na cópia do plano, se o plano está guardado
+    const guardar = async porque => {
+      if (!mudou.length) { est.textContent = 'Nada mudou: os valores são os que já estavam.'; return null; }
+      const so = {}; mudou.forEach(k => { so[k.chave] = valores[k.chave]; });
+      const it = await off.filaPor(eu, V.ibge, R.plano, lid, Object.assign({}, c, { valores: so }), 'bic');
+      Object.assign(ref.pend, so); if (copia && copia !== ref) Object.assign(copia.pend, so);
+      copiaGravar(false).catch(() => {});
+      est.textContent = 'Guardado no aparelho às ' + agora() + ': ' + quantos(mudou.length) + comPos + '; ' + porque; est.style.color = '#8a5a00';
+      await filaTela();
+      return it;
+    };
+    const sens = mudou.some(k => k.sensivel);          // campo com 🔒 nunca fica guardado no aparelho
     trjEnviar();          // os pontos do trajeto que estavam à espera vão junto com a gravação
     try {
+      // formulário aberto pelo aparelho, ou com envios à espera: este preenchimento entra na fila, para chegar ao servidor na ordem em que foi feito
+      if (off && eu && (doAparelho || (!sens && (await off.filaDe(eu)).some(x => x.estado === 'pendente')))) {
+        const it = await guardar('será enviado quando a rede voltar.'); if (!it) return;
+        const r = await filaEnviarAgora();
+        if (r && r.itens.some(x => x.id === it.id) && est.isConnected) { est.textContent = 'Enviado às ' + agora() + ': ' + quantos(mudou.length) + comPos + '.'; est.style.color = '#1f6f43'; }
+        return;
+      }
       const r = await apiRec('PUT', '/plano/' + R.plano.id + '/lote/' + lid + '/bic', c);
-      bicMostrar(bloco, campos, r.valores);
-      est.textContent = 'Salvo às ' + new Date().toLocaleTimeString('pt-BR') + ': ' + r.alteradas.length + (r.alteradas.length === 1 ? ' campo alterado' : ' campos alterados') + (r.com_posicao ? ' (com a posição do aparelho).' : '.');
+      bicMostrar(bloco, campos, r.valores); ref.valores = r.valores; ref.pend = {};
+      if (copia && copia !== ref) {          // a cópia do plano acompanha o que foi gravado (sem os campos com 🔒)
+        const vistos = R.copia.bic[c.entidade].campos; copia.valores = {}; copia.pend = {};
+        vistos.forEach(k => { if (r.valores[k.chave] != null) copia.valores[k.chave] = r.valores[k.chave]; });
+        copiaGravar(false).catch(() => {});
+      }
+      est.textContent = 'Salvo às ' + agora() + ': ' + quantos(r.alteradas.length) + (r.alteradas.length === 1 ? ' alterado' : ' alterados') + (r.com_posicao ? ' (com a posição do aparelho).' : '.');
       est.style.color = '#1f6f43';
       let u = document.getElementById('v-rbic-ult');
       if (!u) { u = document.createElement('div'); u.className = 'aviso'; u.id = 'v-rbic-ult'; u.style.marginTop = '8px'; document.getElementById('v-rbic').appendChild(u); }
       u.textContent = 'Última gravação pelo aplicativo: ' + quando(new Date()) + ' · ' + ((sessao() || {}).email || '') + '.';
     } catch (e) {
-      if (e.status === 409 && /^nada foi alterado/.test(e.message)) est.textContent = 'Nada mudou: os valores são os que já estão no BIC.';
-      else { est.textContent = 'Não foi salvo: ' + e.message; est.style.color = '#b23b00'; }
+      let dito = false;
+      if (off && eu && (e.status === 0 || e.status === 401) && !sens) try { await guardar(e.status === 0 ? 'sem conexão; será enviado quando a rede voltar.' : 'a sessão encerrou; entre de novo para enviar.'); dito = true; } catch (_) {}
+      if (dito) { /* ficou guardado no aparelho */ }
+      else if (e.status === 409 && /^nada foi alterado/.test(e.message)) est.textContent = 'Nada mudou: os valores são os que já estão no BIC.';
+      else { est.textContent = 'Não foi salvo: ' + e.message + (e.status === 0 && sens ? ' (campo com 🔒 não fica guardado no aparelho)' : ''); est.style.color = '#b23b00'; }
       if (e.status === 401) setTimeout(srvInicio, 1500);
     } finally { bt.disabled = false; }
   }

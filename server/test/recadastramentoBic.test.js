@@ -102,6 +102,23 @@ test('motivoDe: de onde veio, a observação e o limite do histórico', () => {
   assert.strictEqual(B.motivoDe(null), 'Recadastramento em campo pelo aplicativo, plano “”');
 });
 
+test('motivoDe: preenchido sem sinal diz quando, pela hora do aparelho, em horário de Brasília', t => {
+  const fuso = process.env.TZ; process.env.TZ = 'Asia/Tokyo'; t.after(() => { if (fuso === undefined) delete process.env.TZ; else process.env.TZ = fuso; });          // o fuso da máquina não muda o texto
+  assert.strictEqual(new Date('2026-12-24T02:05:00Z').getHours(), 11);
+  assert.strictEqual(B.motivoDe('Setor Centro', null, '2026-12-24T02:05:00Z'), 'Recadastramento em campo pelo aplicativo, plano “Setor Centro” (preenchido sem sinal em 23/12/2026, 23:05)');
+  assert.strictEqual(B.motivoDe('Setor Centro', ' medido ', '2026-07-01T15:30:59.000Z'), 'Recadastramento em campo pelo aplicativo, plano “Setor Centro” (preenchido sem sinal em 01/07/2026, 12:30): medido');
+  assert.strictEqual(B.motivoDe('Setor Centro', 'medido', null), 'Recadastramento em campo pelo aplicativo, plano “Setor Centro”: medido');
+  assert.strictEqual(B.motivoDe('Setor Centro', 'medido', ''), 'Recadastramento em campo pelo aplicativo, plano “Setor Centro”: medido');
+});
+
+test('valoresDoApp: o erro de "nada foi alterado" vem marcado, e só ele', () => {
+  const pega = (novos, antes, marcadas) => { try { B.valoresDoApp(CAMPOS, marcadas || MARCADAS, novos, antes, false); } catch (e) { return [e.status, e.nada === true]; } return null; };
+  assert.deepStrictEqual(pega({ obs: 'a' }, { obs: 'a' }), [409, true]);
+  assert.deepStrictEqual(pega({ obs: 'a' }, null, []), [409, false]);          // outro 409: nenhum campo liberado
+  assert.deepStrictEqual(pega({ testada: 1 }), [400, false]);
+  assert.strictEqual(pega({ obs: 'b' }, { obs: 'a' }), null);
+});
+
 test('alvoDe: o lote do plano ou uma edificação informada', () => {
   assert.deepStrictEqual(B.alvoDe({}, 77), { entidade: 'lote', feicao_id: 77 });
   assert.deepStrictEqual(B.alvoDe(null, 77), { entidade: 'lote', feicao_id: 77 });
