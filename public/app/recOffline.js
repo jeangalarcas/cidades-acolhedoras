@@ -113,10 +113,10 @@
 
   /* ── fotos tiradas sem rede (ou com a sessão vencida): a imagem e o item da fila entram juntos, ou nenhum dos dois ── */
   const MAX_FOTOS = 300;          // fotos à espera do envio, por e-mail, neste aparelho: escolha técnica, para caber no aparelho
-  async function fotoPor(email, ibge, plano, lote, corpo, tipo, dados) {
+  async function fotoPor(email, ibge, plano, lote, corpo, tipo, dados, chave) {          // chave: a do envio com rede que não teve resposta (o reenvio leva a mesma)
     const pend = (await filaDe(email)).filter(x => x.tipo === 'foto').length;
     if (pend >= MAX_FOTOS) throw new Error('já há ' + MAX_FOTOS + ' fotos guardadas neste aparelho à espera do envio: envie-as antes de tirar outras');
-    const it = { tipo: 'foto', email: dono(email), ibge: String(ibge), plano_id: plano.id, plano_nome: plano.nome, lote_id: lote, corpo, chave: uuid(), feito_em: new Date().toISOString(), estado: 'pendente', erro: null, conflito: false, bytes: dados.byteLength };
+    const it = { tipo: 'foto', email: dono(email), ibge: String(ibge), plano_id: plano.id, plano_nome: plano.nome, lote_id: lote, corpo, chave: chave || uuid(), feito_em: new Date().toISOString(), estado: 'pendente', erro: null, conflito: false, bytes: dados.byteLength };
     const t = (await abrir()).transaction(['fila', 'fotos'], 'readwrite');
     t.objectStore('fotos').put({ chave: it.chave, tipo, dados });
     const r = t.objectStore('fila').add(it);

@@ -28,9 +28,18 @@ function conferirOffline(o, agora) {
   return { chave, feito_em: new Date(Math.min(t, agora)).toISOString(), forcar: o.forcar === true };
 }
 
+/** chave de um envio feito COM rede (campo solto): o aplicativo a manda para o servidor não gravar duas vezes quando a resposta se perde
+ *  e o mesmo envio volta pela fila do aparelho. Sem a chave (nulo ou vazio), devolve null. */
+function conferirChave(v) {
+  if (v == null || String(v).trim() === '') return null;
+  const chave = String(v).trim().toLowerCase();
+  if (!UUID.test(chave)) throw erro('chave do envio inválida');
+  return chave;
+}
+
 /** o lote foi alterado depois da hora da marcação adiada? (igual não é conflito: é a marcação anterior da mesma fila) */
 function conflito(atualizadoEm, feitoEm) {
   return new Date(atualizadoEm).getTime() > new Date(feitoEm).getTime();          // lote nunca alterado (nulo) não dá conflito
 }
 
-module.exports = { ADIANTO_MAX_MS, ATRASO_MAX_DIAS, conferirOffline, conflito };
+module.exports = { ADIANTO_MAX_MS, ATRASO_MAX_DIAS, conferirOffline, conferirChave, conflito };
