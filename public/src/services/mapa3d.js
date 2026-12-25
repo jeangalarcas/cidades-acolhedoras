@@ -9,11 +9,18 @@
  *   dentro dos prédios. Navegação: arrastar, girar e inclinar (botão direito ou Ctrl + arrastar; dois dedos no celular), zoom.
  * • Na ficha da edificação: as unidades por pavimento, com incluir, gerar em série, corrigir (grava sozinho) e excluir com motivo, para
  *   quem tem a permissão de editar edificações; o contorno próprio vem do polígono selecionado no editor ("Editar / desenhar").
+ * • Inclinação, modo globo e céu/atmosfera (F056: Luiziana nº 126 a 128, Treze de Maio nº 125 a 127): "De cima" e "Inclinar" (até 85°);
+ *   "Modo globo" troca a projeção do mapa (setProjection do MapLibre: esfera até o zoom 11, plano a partir do 12) e afasta para a
+ *   esfera aparecer; "Céu e atmosfera" liga o céu acima do horizonte e o clarão em volta do globo (setSky), e fica guardado no navegador.
  */
 window.Mapa3D = {
   ML: 'https://unpkg.com/maplibre-gl@5.24.2/dist/',
   CORES: { misto: '#7a7f88', edificacao: '#c9ced6' },
   _mapa: null, _cfg: null, _lib: null, _dados: new Map(), _t: null, _corte: null, _maxPav: 1, _seq: 0, _popup: null, _destaque: null,
+  /* F056 — céu: propriedades da especificação de estilo do MapLibre (sky); as cores são escolha do SGA. O clarão da atmosfera some entre os zooms 10 e 12 */
+  CEU: { 'sky-color': '#5aa9ee', 'sky-horizon-blend': 0.6, 'horizon-color': '#eaf4fd', 'horizon-fog-blend': 0.6, 'fog-color': '#eaf4fd', 'fog-ground-blend': 0.3,
+         'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 10, 1, 12, 0] },
+  ESPACO: '#0b1026', ZOOM_GLOBO: 2, ZOOM_PLANO: 12, _antesGlobo: null,          // projeção "globe" do MapLibre: plana a partir do zoom 12
   _C() { return window.CadastroMapa; },
   _m() { const C = this._C(); return C && C._map; },
   esc(x) { return String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
@@ -103,10 +110,33 @@ window.Mapa3D = {
       mp.on('click', e => this._clique(e));
       mp.on('moveend', () => { clearTimeout(this._t); this._t = setTimeout(() => this.carregar(), 300); });
       this.carregar();
+      ['m3d-globo', 'm3d-ceu'].forEach(i => { const e = document.getElementById(i); if (e) e.disabled = false; });
+      if (this._ceuGuardado()) this._ceu(true);
       if (window.Maquetes3D) Maquetes3D.ligar(mp, document.getElementById('m3d-maq'), this._opMaq);
       if (window.NuvemPontos) NuvemPontos.ligar(mp, document.getElementById('m3d-nuv'), this._opNuv);
     });
     if (window.Auth && Auth.registrar) Auth.registrar('tela', 'mapa 3d');
+  },
+  /* ── modo globo e céu/atmosfera (F056) ── */
+  _ceuGuardado() { try { return localStorage.getItem('sga_m3d_ceu') === '1'; } catch (_) { return false; } },
+  /** o céu do MapLibre (acima do horizonte e, no globo, o clarão da atmosfera); com ele, o fundo do quadro fica escuro, para o clarão aparecer em volta da esfera */
+  _ceu(liga) {
+    const mp = this._mapa; if (!mp) return;
+    mp.setSky(liga ? this.CEU : undefined);
+    mp.getContainer().style.background = liga ? this.ESPACO : '';
+  },
+  /** liga: troca a projeção e, se o mapa está de perto (plano), guarda a vista e afasta até a esfera aparecer.
+   *  desliga: volta à projeção plana e, se o mapa ainda está afastado, à vista guardada */
+  _globo(liga) {
+    const mp = this._mapa; if (!mp) return;
+    mp.setProjection({ type: liga ? 'globe' : 'mercator' });
+    const perto = mp.getZoom() >= this.ZOOM_PLANO, m = document.getElementById('m3d-gmsg');
+    if (liga && perto) {
+      this._antesGlobo = { center: mp.getCenter(), zoom: mp.getZoom(), pitch: mp.getPitch(), bearing: mp.getBearing() };
+      mp.easeTo({ zoom: this.ZOOM_GLOBO, pitch: 0, bearing: 0, duration: 1500 });
+    }
+    if (!liga) { if (this._antesGlobo && !perto) mp.easeTo(Object.assign({ duration: 1500 }, this._antesGlobo)); this._antesGlobo = null; }
+    if (m) m.textContent = liga ? 'Modo globo ligado: afastado, o mapa é uma esfera; a partir do zoom ' + this.ZOOM_PLANO + ' ele volta a ser plano, e é aí que aparecem as edificações, as maquetes e as nuvens de pontos.' : '';
   },
   /** topo de cada peça, 0,15 m abaixo do pavimento de cima (marca os pavimentos); com o corte, nada passa do pavimento escolhido */
   _alturaExpr() {
@@ -121,6 +151,9 @@ window.Mapa3D = {
     const cfg = this._cfg, E = x => this.esc(x), p = document.createElement('div'); p.id = 'm3d-painel';
     p.innerHTML = '<div class="lin" style="margin-top:0"><b class="t">🧊 Cadastro em 3D</b><button id="m3d-rec" aria-expanded="true" title="Recolher o painel e ver o mapa inteiro" style="margin-left:auto">▴</button></div><div id="m3d-corpo">' +
       '<div class="lin"><button class="pri" id="m3d-2d" title="Volta ao mapa 2D no mesmo lugar">🗺 Voltar ao 2D</button><button id="m3d-cima" title="Olhar de cima">⬇ De cima</button><button id="m3d-incl" title="Inclinar a vista">◢ Inclinar</button></div>' +
+      '<div class="lin"><label title="Mostra o planeta como uma esfera: afasta o mapa; de perto (a partir do zoom 12) o mapa é plano"><input type="checkbox" id="m3d-globo" disabled> 🌐 Modo globo</label>' +
+        '<label title="Mostra o céu acima do horizonte, com o mapa bem inclinado, e o clarão da atmosfera em volta do globo"><input type="checkbox" id="m3d-ceu" disabled> 🌤 Céu e atmosfera</label></div>' +
+      '<div id="m3d-gmsg" style="color:#556"></div>' +
       '<div class="lin"><label for="m3d-corte">Mostrar até o pavimento</label> <input type="range" id="m3d-corte" min="1" max="1" value="1" disabled> <b id="m3d-corte-v">todos</b></div>' +
       '<div>' + Object.keys(cfg.grupos).map(g => '<div><i class="m3d-cor" style="background:' + cfg.grupos[g].cor + '"></i>' + E(cfg.grupos[g].nome) + '</div>').join('') +
         '<div><i class="m3d-cor" style="background:' + this.CORES.misto + '"></i>Pavimento com mais de um uso</div><div><i class="m3d-cor" style="background:' + this.CORES.edificacao + '"></i>Sem unidade cadastrada</div></div>' +
@@ -135,6 +168,10 @@ window.Mapa3D = {
     p.querySelector('#m3d-2d').onclick = () => this.fechar();
     p.querySelector('#m3d-cima').onclick = () => this._mapa.easeTo({ pitch: 0, bearing: 0, duration: 500 });
     p.querySelector('#m3d-incl').onclick = () => this._mapa.easeTo({ pitch: 60, bearing: -20, duration: 500 });
+    const gb = p.querySelector('#m3d-globo'), ceu = p.querySelector('#m3d-ceu');
+    gb.onchange = () => this._globo(gb.checked);
+    ceu.checked = this._ceuGuardado();
+    ceu.onchange = () => { this._ceu(ceu.checked); try { localStorage.setItem('sga_m3d_ceu', ceu.checked ? '1' : '0'); } catch (_) {} };
     const r = p.querySelector('#m3d-corte');
     r.oninput = () => { const v = +r.value; this._corte = v >= this._maxPav ? null : v; p.querySelector('#m3d-corte-v').textContent = this._corte ? v + (v === 1 ? ' (térreo)' : '') : 'todos'; this._aplicarCorte(); };
     if (cfg.pode_configurar && window.SalvamentoAutomatico) {
@@ -207,6 +244,7 @@ window.Mapa3D = {
     clearTimeout(this._t);
     if (this._popup) { this._popup.remove(); this._popup = null; }
     if (this._mapa) { try { this._mapa.remove(); } catch (_) {} this._mapa = null; }
+    this._antesGlobo = null;
     const d = document.getElementById('mapa3d');
     if (d) { if (d.parentNode) d.parentNode.querySelectorAll('[data-m3d-oculto]').forEach(x => { x.style.display = ''; delete x.dataset.m3dOculto; }); d.remove(); }
   },
