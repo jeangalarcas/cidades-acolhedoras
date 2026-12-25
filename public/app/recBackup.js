@@ -54,6 +54,7 @@
    *  d = { agora (Date), email, municipio, ibge, cfg, plano, geo, bic, fila (itens deste plano), fotos: { <chave>: ArrayBuffer } } */
   function montar(d) {
     const etapa = id => { const e = ((d.cfg && d.cfg.etapas) || []).find(x => x.id === id); return e ? e.nome : id; };
+    const conf = id => { const e = ((d.cfg && d.cfg.conferencias) || []).find(x => x.id === id); return e ? e.nome : id; };          // conferência do fiscal (NP50)
     const fila = (d.fila || []).slice().sort((a, b) => a.id - b.id), porLote = {}; let nf = 0;
     const registros = fila.map(it => {
       porLote[it.lote_id] = (porLote[it.lote_id] || 0) + 1;
@@ -62,12 +63,15 @@
       return r;
     });
     const lotes = (d.plano.lotes || []).map(l => ({ lote_id: l.lote_id, cod_lote: l.cod_lote || null, inscricao: l.inscricao || null, etapa: l.etapa, etapa_nome: etapa(l.etapa), observacao: l.observacao || null,
-      atualizado_em: l.atualizado_em || null, atualizado_por_email: l.atualizado_por_email || null, retirado: !!l.retirado, a_enviar: porLote[l.lote_id] || 0 }));
+      atualizado_em: l.atualizado_em || null, atualizado_por_email: l.atualizado_por_email || null, retirado: !!l.retirado, a_enviar: porLote[l.lote_id] || 0,
+      conferencia: l.conferencia ? { resultado: l.conferencia.resultado, resultado_nome: conf(l.conferencia.resultado), observacao: l.conferencia.observacao || null, em: l.conferencia.em || null, por_email: l.conferencia.por_email || null } : null }));
+    // os contornos saem como vieram do servidor (a cor da conferência, que a tela põe em cada contorno, fica de fora)
+    const geo = d.geo ? Object.assign({}, d.geo, { features: (d.geo.features || []).map(f => { const pr = Object.assign({}, f.properties); delete pr.conf; return Object.assign({}, f, { properties: pr }); }) }) : { type: 'FeatureCollection', features: [] };
     const p = d.plano, fotosNoZip = registros.filter(r => r.arquivo).length;
     const leia = ['SGA — backup do recadastramento', '',
       'Gerado em: ' + d.agora.toLocaleString('pt-BR'), 'Por: ' + d.email, 'Município: ' + (d.municipio || '') + ' (IBGE ' + d.ibge + ')', 'Plano: ' + p.nome + ' (nº ' + p.id + ')',
-      'Lotes no plano: ' + lotes.length, 'Registros à espera do envio (etapas, BIC e fotos): ' + registros.length, 'Fotos neste arquivo: ' + fotosNoZip, '',
-      'O que há aqui', '- plano.json: o plano e os lotes como estão neste aparelho (etapa e observação de cada lote).', '- lotes.csv: os mesmos lotes em planilha.',
+      'Lotes no plano: ' + lotes.length, 'Registros à espera do envio (etapas, BIC, fotos e conferências do fiscal): ' + registros.length, 'Fotos neste arquivo: ' + fotosNoZip, '',
+      'O que há aqui', '- plano.json: o plano e os lotes como estão neste aparelho (etapa, observação e a conferência do fiscal de cada lote).', '- lotes.csv: os mesmos lotes em planilha.',
       '- lotes.geojson: o contorno dos lotes do plano (SIRGAS 2000).', '- registros-a-enviar.json: o que foi feito neste aparelho e ainda não chegou ao servidor.',
       '- bic.json: o BIC guardado neste aparelho, sem os campos de acesso restrito (eles não ficam no aparelho).', '- fotos/: as fotos tiradas neste aparelho que ainda não chegaram ao servidor.', '',
       'Este arquivo é uma cópia de segurança. Os dados continuam no aplicativo e seguem para o servidor quando houver rede.',
@@ -75,9 +79,9 @@
     const arqs = [{ nome: 'LEIA-ME.txt', dados: leia },
       { nome: 'plano.json', dados: JSON.stringify({ gerado_em: d.agora.toISOString(), por_email: d.email, municipio: d.municipio || '', cod_ibge: String(d.ibge),
         plano: { id: p.id, nome: p.nome, descricao: p.descricao || null, situacao: p.situacao, prazo: p.prazo || null, recadastrador_email: p.recadastrador_email || null }, guardado_em: d.guardado_em || null, lotes }, null, 1) },
-      { nome: 'lotes.csv', dados: csv([['lote', 'codigo', 'inscricao', 'etapa', 'observacao', 'atualizado_em', 'atualizado_por', 'retirado_do_cadastro', 'registros_a_enviar']]
-        .concat(lotes.map(l => [l.lote_id, l.cod_lote, l.inscricao, l.etapa_nome, l.observacao, l.atualizado_em, l.atualizado_por_email, l.retirado ? 'sim' : 'nao', l.a_enviar]))) },
-      { nome: 'lotes.geojson', dados: JSON.stringify(d.geo || { type: 'FeatureCollection', features: [] }) },
+      { nome: 'lotes.csv', dados: csv([['lote', 'codigo', 'inscricao', 'etapa', 'observacao', 'atualizado_em', 'atualizado_por', 'retirado_do_cadastro', 'registros_a_enviar', 'conferencia', 'conferencia_observacao', 'conferencia_em', 'conferencia_por']]
+        .concat(lotes.map(l => { const k = l.conferencia || {}; return [l.lote_id, l.cod_lote, l.inscricao, l.etapa_nome, l.observacao, l.atualizado_em, l.atualizado_por_email, l.retirado ? 'sim' : 'nao', l.a_enviar, k.resultado_nome, k.observacao, k.em, k.por_email]; }))) },
+      { nome: 'lotes.geojson', dados: JSON.stringify(geo) },
       { nome: 'registros-a-enviar.json', dados: JSON.stringify(registros, null, 1) }];
     if (d.bic) arqs.push({ nome: 'bic.json', dados: JSON.stringify(d.bic, null, 1) });
     registros.filter(r => r.arquivo).forEach(r => arqs.push({ nome: r.arquivo, dados: d.fotos[r.chave], em: new Date(r.feito_em) }));

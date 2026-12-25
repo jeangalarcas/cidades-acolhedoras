@@ -27,6 +27,7 @@ const RECURSOS = Object.assign({
   bim_gravar: 'Enviar, corrigir e excluir os projetos BIM (IFC) e as regras de verificação (IDS) do município',   // F061 (Planalto nº 233 a 235)
   locacionais: 'Ver as consultas locacionais da REDESIM (lista, mapa e análise)',                               // F139 (Planalto nº 180 a 191)
   locacionais_decidir: 'Deferir ou indeferir as consultas locacionais em análise, registrar consulta e vincular o lote',
+  recadastramento_fiscal: 'Auditar o recadastramento: ver os planos de todos os recadastradores e registrar a conferência de cada lote',   // F145 (Nova Prata NP50)
 });
 const TODOS = Object.keys(RECURSOS);
 const SEM_PERFIL = ['pesquisa', 'arquivos', 'auditoria'];   // o que todo usuário logado já podia antes dos perfis

@@ -49,6 +49,18 @@
  *   GET    /api/recadastramento/:ibge/plano/:id/bic-pacote   admin ou o recadastrador · o BIC do plano inteiro para guardar no aparelho,
  *          SEM os campos sensíveis (dado pessoal não fica guardado no aparelho); traz também as edificações de cada lote
  *
+ * Conferência do fiscal (F145: Nova Prata NP50 — "versão para fiscais auditarem o trabalho, online e offline") · regras em
+ * server/recadastramentoAuditoria.js · tabela da migração 2026-12-24_recadastramento_auditoria.sql (sem ela, só as duas rotas
+ * novas respondem 503). Fiscal é o administrador ou quem tem no perfil a permissão "recadastramento_fiscal":
+ *   GET    /api/recadastramento/:ibge/planos?fiscal=1                     fiscal · os planos dos outros recadastradores, com o resumo das conferências
+ *   GET    /api/recadastramento/:ibge/plano/:id/lote/:lid/auditorias      quem vê o plano · as conferências do lote (as mais recentes)
+ *   POST   /api/recadastramento/:ibge/plano/:id/lote/:lid/auditoria       fiscal · { resultado, observacao, lon, lat, precisao_m, chave, offline: { chave, feito_em } }
+ *          (chave: gerada no aparelho; a mesma chave não grava duas vezes — serve para repetir o envio quando a resposta se perde.
+ *           offline: a conferência foi feita sem sinal; a hora que vale é a do aparelho)
+ * O fiscal só lê o plano (dados, contornos, BIC sem os campos restritos, pacote do BIC, fotos): não marca etapa, não preenche
+ * o BIC e não envia foto. A conferência só acrescenta (a que vale é a mais recente), é aceita também com o plano concluído e
+ * não pode ser feita por quem é o recadastrador do plano. O trajeto do aparelho segue só do administrador e da própria pessoa.
+ *
  * Regras: um lote fica em um só plano aberto por vez (o banco garante); plano concluído ou excluído não aceita mudança de etapa
  * nem de lotes; o recadastrador é conferido pelo e-mail de login a cada requisição (trocar o recadastrador vale na hora).
  * Lote retirado do cadastro continua no plano e vem marcado. Tudo o que muda entra em rec_eventos, com quem e quando.
@@ -65,6 +77,7 @@ const A = require('../armazenamento');
 const multer = require('multer');
 const PERM = require('../permissoes');
 const OFF = require('../recadastramentoOffline');
+const AU = require('../recadastramentoAuditoria');
 const { vePessoais, anotar } = require('./bic');     // a mesma regra de dados pessoais do BIC: administrador e técnico responsável
 
 const erroHttp = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});
@@ -98,13 +111,30 @@ async function contagens(ids) {
   const { rows } = await db.query(`SELECT plano_id, etapa, count(*)::int AS n FROM rec_plano_lotes WHERE plano_id = ANY($1::bigint[]) GROUP BY 1, 2`, [ids]);
   const o = {}; rows.forEach(r => { (o[r.plano_id] = o[r.plano_id] || []).push(r); }); return o;
 }
-/** o plano (não excluído) e se quem pede pode ver: o administrador ou o recadastrador do plano */
-async function planoDe(req, ibge, id, q = db.query.bind(db)) {
+/** fiscal do recadastramento no município: o administrador, ou quem tem a permissão no perfil (F145, NP50) */
+const fiscalDe = (req, ibge) => PERM.pode(req, ibge, 'recadastramento_fiscal');          // o administrador tem todas as permissões
+/** quem já pôde abrir o plano (administrador, recadastrador ou fiscal) pode registrar a conferência nele se não for o recadastrador:
+ *  quem não é o recadastrador nem o administrador só abriu o plano por ser fiscal */
+const podeAuditar = (req, p) => !R.mesmoEmail(p.recadastrador_email, quem(req));
+/** o plano (não excluído) e se quem pede pode mexer nele: o administrador ou o recadastrador do plano.
+ *  Com `ver`, basta poder ler: entra também o fiscal (p.dono diz se quem pede é o administrador ou o recadastrador). */
+async function planoDe(req, ibge, id, q, ver) {
+  q = q || db.query.bind(db);
   const { rows } = await q(`SELECT ${COLS} FROM rec_planos p WHERE p.cod_ibge = $1 AND p.id = $2 AND p.excluido_em IS NULL`, [ibge, id]);
   if (!rows[0]) throw erroHttp(404, 'plano não encontrado');
-  const p = planoSaida(rows[0]);
-  if (!req.usuario.admin && !R.mesmoEmail(p.recadastrador_email, quem(req))) throw erroHttp(403, 'este plano é de outro recadastrador');
-  return p;
+  const p = planoSaida(rows[0]), dono = !!req.usuario.admin || R.mesmoEmail(p.recadastrador_email, quem(req));
+  if (!dono && !(ver && await fiscalDe(req, ibge))) throw erroHttp(403, 'este plano é de outro recadastrador');
+  return Object.defineProperty(p, 'dono', { value: dono, enumerable: false });          // não vai para a resposta
+}
+/** a conferência mais recente de cada lote que ainda está no plano, por plano: { <plano>: [linhas] }; nulo se a tabela ainda não existe */
+async function ultimasDe(ids) {
+  if (!ids.length) return {};
+  try {
+    const { rows } = await db.query(`SELECT DISTINCT ON (a.plano_id, a.lote_id) a.plano_id, a.lote_id, a.resultado, a.observacao, a.em, a.por_email, a.sem_sinal
+                                       FROM rec_auditorias a JOIN rec_plano_lotes pl ON pl.plano_id = a.plano_id AND pl.lote_id = a.lote_id
+                                      WHERE a.plano_id = ANY($1::bigint[]) ORDER BY a.plano_id, a.lote_id, a.em DESC, a.id DESC`, [ids]);
+    const o = {}; ids.forEach(i => { o[i] = []; }); rows.forEach(r => { o[r.plano_id].push(r); }); return o;
+  } catch (e) { if (e.code === '42P01') return null; throw e; }
 }
 const aberto = p => { if (p.situacao !== 'aberto') throw erroHttp(409, 'o plano está concluído: reabra antes de mudar'); };
 
@@ -126,14 +156,22 @@ async function incluir(q, ibge, plano, ids, pular, email) {
   return { incluidos: novos.length, ja_no_plano: ja.length, pulados: outros.length };
 }
 
-router.get('/:ibge/config', exigirLogin, rota(async (req, res) => res.json({ etapas: R.ETAPAS, admin: !!req.usuario.admin, email: quem(req), max_lotes: R.MAX_LOTES })));
+router.get('/:ibge/config', exigirLogin, rota(async (req, res) => res.json({ etapas: R.ETAPAS, admin: !!req.usuario.admin, email: quem(req), max_lotes: R.MAX_LOTES,
+  fiscal: await fiscalDe(req, parseInt(req.params.ibge, 10)), conferencias: AU.RESULTADOS.concat([AU.SEM]), conferencia_obs: { min: AU.OBS_MIN, max: AU.OBS_MAX } })));
 
 router.get('/:ibge/planos', exigirLogin, rota(async (req, res, ibge) => {
-  const so = !req.usuario.admin || req.query.meus === '1';
-  const { rows } = await db.query(`SELECT ${COLS} FROM rec_planos p WHERE p.cod_ibge = $1 AND p.excluido_em IS NULL ${so ? 'AND lower(p.recadastrador_email) = lower($2)' : ''}
-                                    ORDER BY p.situacao, p.criado_em DESC, p.id DESC`, so ? [ibge, quem(req) || ''] : [ibge]);
-  const c = await contagens(rows.map(r => Number(r.id)));
-  res.set('Cache-Control', 'no-store').json({ admin: !!req.usuario.admin, itens: rows.map(r => Object.assign(planoSaida(r), { resumo: R.resumo(c[r.id]) })) });
+  // ?fiscal=1 (F145, NP50): os planos dos outros recadastradores, para o fiscal conferir — quem é o recadastrador não confere o próprio plano
+  const fiscal = req.query.fiscal === '1';
+  if (fiscal && !(await fiscalDe(req, ibge))) throw erroHttp(403, PERM.texto403('recadastramento_fiscal'));
+  const so = !fiscal && (!req.usuario.admin || req.query.meus === '1');
+  const { rows } = await db.query(`SELECT ${COLS} FROM rec_planos p WHERE p.cod_ibge = $1 AND p.excluido_em IS NULL
+                                           ${fiscal ? 'AND lower(p.recadastrador_email) <> lower($2)' : so ? 'AND lower(p.recadastrador_email) = lower($2)' : ''}
+                                    ORDER BY p.situacao, p.criado_em DESC, p.id DESC`, fiscal || so ? [ibge, quem(req) || ''] : [ibge]);
+  const ids = rows.map(r => Number(r.id)), c = await contagens(ids), u = fiscal ? await ultimasDe(ids) : null;
+  res.set('Cache-Control', 'no-store').json({ admin: !!req.usuario.admin, itens: rows.map(r => {
+    const resumo = R.resumo(c[r.id]);
+    return Object.assign(planoSaida(r), { resumo }, fiscal ? { conferencias: u ? AU.resumo(u[r.id], resumo.total) : null } : {});
+  }) });
 }));
 
 router.post('/:ibge/planos', exigirAdmin, rota(async (req, res, ibge) => {
@@ -150,7 +188,7 @@ router.post('/:ibge/planos', exigirAdmin, rota(async (req, res, ibge) => {
 }));
 
 router.get('/:ibge/plano/:id', exigirLogin, rota(async (req, res, ibge, id) => {
-  const p = await planoDe(req, ibge, id);
+  const p = await planoDe(req, ibge, id, null, true);
   const l = await db.query(`SELECT pl.lote_id, pl.etapa, pl.observacao, pl.atualizado_em, pl.atualizado_por_email, l.inscricao, l.cod_lote, (l.id IS NULL) AS retirado,
                                    extensions.ST_X(extensions.ST_PointOnSurface(l.geom)) AS lon, extensions.ST_Y(extensions.ST_PointOnSurface(l.geom)) AS lat
                               FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge
@@ -165,14 +203,22 @@ router.get('/:ibge/plano/:id', exigirLogin, rota(async (req, res, ibge, id) => {
   try {
     (await db.query(`SELECT evento_id, recebido_em FROM rec_offline_envios WHERE plano_id = $1 AND evento_id = ANY($2::bigint[])`, [id, ev.rows.map(e => e.id)])).rows.forEach(x => { adiado[x.evento_id] = x.recebido_em; });
   } catch (e) { if (e.code !== '42P01') throw e; }
-  const lotes = l.rows.map(r => ({ lote_id: Number(r.lote_id), etapa: r.etapa, observacao: r.observacao, atualizado_em: r.atualizado_em, atualizado_por_email: r.atualizado_por_email,
-    inscricao: r.inscricao, cod_lote: r.cod_lote, retirado: r.retirado, lon: r.lon == null ? null : Number(r.lon), lat: r.lat == null ? null : Number(r.lat) }));
+  // conferências do fiscal (F145, NP50): a mais recente de cada lote; e, no histórico, as que foram feitas sem sinal
+  const ult = (await ultimasDe([id])), conf = {};
+  if (ult) {
+    ult[id].forEach(a => { conf[a.lote_id] = a; });
+    (await db.query(`SELECT evento_id, recebido_em FROM rec_auditorias WHERE plano_id = $1 AND sem_sinal AND evento_id = ANY($2::bigint[])`, [id, ev.rows.map(e => e.id)])).rows.forEach(x => { adiado[x.evento_id] = x.recebido_em; });
+  }
+  const lotes = l.rows.map(r => { const a = conf[r.lote_id]; return { lote_id: Number(r.lote_id), etapa: r.etapa, observacao: r.observacao, atualizado_em: r.atualizado_em, atualizado_por_email: r.atualizado_por_email,
+    inscricao: r.inscricao, cod_lote: r.cod_lote, retirado: r.retirado, lon: r.lon == null ? null : Number(r.lon), lat: r.lat == null ? null : Number(r.lat),
+    conferencia: a ? { resultado: a.resultado, observacao: a.observacao, em: a.em, por_email: a.por_email, sem_sinal: a.sem_sinal, desatualizada: AU.desatualizada(r.atualizado_em, a.em) } : null }; });
   const cont = {}; lotes.forEach(x => { cont[x.etapa] = (cont[x.etapa] || 0) + 1; });
   res.set('Cache-Control', 'no-store').json(Object.assign(p, {
     resumo: R.resumo(Object.keys(cont).map(k => ({ etapa: k, n: cont[k] }))), lotes,
     serie: R.serie(s.rows, p.criado_em, new Date()),
     eventos: ev.rows.map(e => Object.assign({}, e, { id: Number(e.id), lote_id: e.lote_id == null ? null : Number(e.lote_id), recebido_em: adiado[e.id] || null })),
-    pode_editar: !!req.usuario.admin, pode_marcar: p.situacao === 'aberto' }));
+    pode_editar: !!req.usuario.admin, pode_marcar: p.dono && p.situacao === 'aberto',
+    conferencias: ult ? AU.resumo(ult[id], lotes.length) : null, pode_auditar: !!ult && podeAuditar(req, p) }));
 }));
 
 router.put('/:ibge/plano/:id', exigirAdmin, rota(async (req, res, ibge, id) => {
@@ -280,7 +326,7 @@ router.put('/:ibge/plano/:id/lote/:lid', exigirLogin, rota(async (req, res, ibge
 }));
 
 router.get('/:ibge/plano/:id/geojson', exigirLogin, rota(async (req, res, ibge, id) => {
-  const p = await planoDe(req, ibge, id);
+  const p = await planoDe(req, ibge, id, null, true);
   const { rows } = await db.query(`SELECT pl.lote_id, pl.etapa, l.inscricao, l.cod_lote, extensions.ST_AsGeoJSON(l.geom, 7)::json AS g
                                      FROM rec_plano_lotes pl JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1`, [id]);
   res.set('Cache-Control', 'no-store').json({ type: 'FeatureCollection', plano: { id: p.id, nome: p.nome, situacao: p.situacao },
@@ -360,7 +406,7 @@ router.put('/:ibge/bic-app', PERM.exigirPermissao('configuracao'), rota(async (r
 
 router.get('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, ibge, id) => {
   const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
-  const p = await planoDe(req, ibge, id);
+  const p = await planoDe(req, ibge, id, null, true);
   const pl = await db.query(`SELECT pl.etapa, (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge
                               WHERE pl.plano_id = $1 AND pl.lote_id = $2`, [id, lid]);
   if (!pl.rows[0]) throw erroHttp(404, 'o lote não está neste plano');
@@ -378,7 +424,7 @@ router.get('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, 
   const sens = (cs, vals) => cs.some(c => c.sensivel && vals[c.chave] != null);
   if (tec && (sens(vl.campos, bl.valores) || edif.some(e => sens(ve.campos, de('edificacao', e.id).valores)))) await anotar(null, ibge, req.usuario, 'consultou campos sensíveis do BIC', 'lote ' + lid + ' (aplicativo)');
   const ev = await db.query(`SELECT em, por_email, entidade, feicao_id, cardinality(campos) AS campos FROM rec_bic_envios WHERE plano_id = $1 AND lote_id = $2 ORDER BY em DESC, id DESC LIMIT 5`, [id, lid]);
-  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, lote_id: lid, etapa: pl.rows[0].etapa, retirado: pl.rows[0].retirado, pessoais: tec, pode_preencher: p.situacao === 'aberto' && !pl.rows[0].retirado,
+  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, lote_id: lid, etapa: pl.rows[0].etapa, retirado: pl.rows[0].retirado, pessoais: tec, pode_preencher: p.dono && p.situacao === 'aberto' && !pl.rows[0].retirado,
     lote: { campos: vl.campos, valores: B.valoresVistos(vl.campos, bl.valores), restritos: vl.restritos, atualizado_em: bl.atualizado_em },
     edificacoes: { campos: ve.campos, restritos: ve.restritos, itens, truncado },
     envios: ev.rows.map(e => ({ em: e.em, por_email: e.por_email, entidade: e.entidade, feicao_id: Number(e.feicao_id), campos: e.campos })) });
@@ -388,7 +434,7 @@ router.get('/:ibge/plano/:id/lote/:lid/bic', exigirLogin, rota(async (req, res, 
    aplicativo e os valores atuais de cada lote do plano e das edificações de cada um. Os campos sensíveis NÃO entram,
    seja quem for que peça: dado pessoal não fica guardado no aparelho (com rede, quem pode continua vendo pela rota do lote). */
 router.get('/:ibge/plano/:id/bic-pacote', exigirLogin, rota(async (req, res, ibge, id) => {
-  const p = await planoDe(req, ibge, id);
+  const p = await planoDe(req, ibge, id, null, true);
   const campos = await camposBic(ibge), marcadas = await marcadasDe(ibge);
   const vl = B.camposDoApp(campos.lote, marcadas.lote, false), ve = B.camposDoApp(campos.edificacao, marcadas.edificacao, false);
   const lt = await db.query(`SELECT pl.lote_id FROM rec_plano_lotes pl JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 ORDER BY pl.lote_id`, [id]);
@@ -537,10 +583,10 @@ const SQL_FOTO = `SELECT f.id, f.plano_id, f.entidade, f.feicao_id, f.lon, f.lat
 
 router.get('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, rota(async (req, res, ibge, id) => {
   const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
-  const p = await planoDe(req, ibge, id), pl = await loteDoPlano(id, lid);
+  const p = await planoDe(req, ibge, id, null, true), pl = await loteDoPlano(id, lid);
   const edif = pl.retirado ? [] : (await db.query(`SELECT e.id, e.inscricao, e.unidade, e.numero_predial ${SQL_EDIF_DO_LOTE} ORDER BY e.id LIMIT ${MAX_EDIF}`, [ibge, lid])).rows;
   const f = await db.query(`${SQL_FOTO} ORDER BY f.em DESC, f.id DESC LIMIT ${F.MAX_LISTA}`, [lid]);
-  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, lote_id: lid, pode_enviar: p.situacao === 'aberto' && !pl.retirado, max_por_alvo: F.MAX_POR_ALVO, tipos: F.TIPOS, tamanho_max: A.TAMANHO_MAX,
+  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, lote_id: lid, pode_enviar: p.dono && p.situacao === 'aberto' && !pl.retirado, max_por_alvo: F.MAX_POR_ALVO, tipos: F.TIPOS, tamanho_max: A.TAMANHO_MAX,
     edificacoes: edif.map(e => ({ id: Number(e.id), inscricao: e.inscricao, unidade: e.unidade, numero_predial: e.numero_predial })),
     fotos: f.rows.map(x => ({ id: Number(x.id), plano_id: Number(x.plano_id), entidade: x.entidade, feicao_id: Number(x.feicao_id), nome: x.nome, tipo: x.tipo, tamanho: x.tamanho, descricao: x.descricao,
       lon: x.lon, lat: x.lat, precisao_m: x.precisao_m, por_email: x.por_email, em: x.em, pode_excluir: F.podeExcluir(x, req.usuario, p) })) });
@@ -592,17 +638,17 @@ router.post('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, (req, res, next) =>
   res.status(201).json(r);
 }));
 
-/** a foto do lote (de qualquer plano), para quem pode ver o plano pedido */
-async function fotoDe(req, ibge, id) {
+/** a foto do lote (de qualquer plano), para quem pode ver o plano pedido (`ver`: também o fiscal, que só olha) */
+async function fotoDe(req, ibge, id, ver) {
   const lid = idDe(req.params.lid), fid = idDe(req.params.fid); if (lid == null || fid == null) throw erroHttp(400, 'foto inválida');
-  const p = await planoDe(req, ibge, id); await loteDoPlano(id, lid);
+  const p = await planoDe(req, ibge, id, null, ver); await loteDoPlano(id, lid);
   const { rows } = await db.query(`${SQL_FOTO} AND f.id = $2`, [lid, fid]);
   if (!rows[0]) throw erroHttp(404, 'foto não encontrada');
   return { p, lid, f: rows[0] };
 }
 
 router.get('/:ibge/plano/:id/lote/:lid/foto/:fid/link', exigirLogin, rota(async (req, res, ibge, id) => {
-  const { f } = await fotoDe(req, ibge, id), link = await A.assinar(f.caminho, null);
+  const { f } = await fotoDe(req, ibge, id, true), link = await A.assinar(f.caminho, null);
   res.set('Cache-Control', 'no-store').json({ url: link.url, expira_em_s: link.expira_em_s, nome: f.nome, tipo: f.tipo });
 }));
 
@@ -616,6 +662,48 @@ router.delete('/:ibge/plano/:id/lote/:lid/foto/:fid', exigirLogin, rota(async (r
     await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, por_email) VALUES ($1, $2, 'plano', $3, $4)`, [id, lid, 'foto excluída (' + f.nome + '): ' + m, quem(req)]);
   });
   res.json({ ok: true });
+}));
+
+/* ── conferência do fiscal (F145: Nova Prata NP50 — "versão para fiscais auditarem o trabalho, online e offline") ── */
+router.get('/:ibge/plano/:id/lote/:lid/auditorias', exigirLogin, rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
+  const p = await planoDe(req, ibge, id, null, true); await loteDoPlano(id, lid);
+  const { rows } = await db.query(`SELECT id, resultado, observacao, etapa_vista, lon, lat, precisao_m, por_email, em, recebido_em, sem_sinal FROM rec_auditorias
+                                    WHERE plano_id = $1 AND lote_id = $2 ORDER BY em DESC, id DESC LIMIT ${AU.MAX_LISTA}`, [id, lid]);
+  res.set('Cache-Control', 'no-store').json({ plano_id: p.id, lote_id: lid, pode_auditar: podeAuditar(req, p),
+    itens: rows.map(x => ({ id: Number(x.id), resultado: x.resultado, observacao: x.observacao, etapa_vista: x.etapa_vista, lon: x.lon, lat: x.lat, precisao_m: x.precisao_m,
+      por_email: x.por_email, em: x.em, recebido_em: x.recebido_em, sem_sinal: x.sem_sinal })) });
+}));
+
+router.post('/:ibge/plano/:id/lote/:lid/auditoria', exigirLogin, rota(async (req, res, ibge, id) => {
+  const lid = idDe(req.params.lid); if (lid == null) throw erroHttp(400, 'lote inválido');
+  const email = String(quem(req) || '').trim(); if (!email) throw erroHttp(403, 'usuário sem e-mail de login');
+  if (!(await fiscalDe(req, ibge))) throw erroHttp(403, PERM.texto403('recadastramento_fiscal'));
+  // conferência feita sem sinal e enviada depois: a chave e a hora do aparelho. Com rede, a chave vem solta e só evita gravar duas vezes
+  const o = AU.conferir(req.body), off = OFF.conferirOffline(req.body.offline, Date.now()), chave = off ? off.chave : AU.conferirChave(req.body.chave);
+  const r = await transacao(async q => {
+    const p = await planoDe(req, ibge, id, q, true);
+    if (R.mesmoEmail(p.recadastrador_email, email)) throw erroHttp(403, 'o recadastrador do plano não confere o próprio trabalho');
+    const a = await q(`SELECT etapa FROM rec_plano_lotes WHERE plano_id = $1 AND lote_id = $2 FOR UPDATE`, [id, lid]);
+    if (!a.rows[0]) throw erroHttp(404, 'o lote não está neste plano');
+    if (chave) {          // a mesma chave não grava duas vezes: devolve o que foi respondido da primeira vez
+      const ja = await q(`SELECT plano_id, lote_id, resultado_envio FROM rec_auditorias WHERE chave = $1`, [chave]);
+      if (ja.rows[0]) {
+        if (Number(ja.rows[0].plano_id) !== id || Number(ja.rows[0].lote_id) !== lid) throw erroHttp(409, 'a chave deste envio já foi usada em outro lote');
+        return Object.assign({}, ja.rows[0].resultado_envio, { repetido: true });
+      }
+    }
+    const em = off ? off.feito_em : null;          // a hora do fato é a do aparelho; com rede, a do servidor
+    const ev = await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, lon, lat, precisao_m, por_email, em) VALUES ($1, $2, 'plano', $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now())) RETURNING id`,
+      [id, lid, AU.textoEvento(o), o.lon, o.lat, o.precisao_m, email, em]);
+    const n = await q(`INSERT INTO rec_auditorias (cod_ibge, plano_id, lote_id, resultado, observacao, etapa_vista, lon, lat, precisao_m, por_email, em, sem_sinal, chave, evento_id)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now()), $12, $13, $14) RETURNING id, em`,
+      [ibge, id, lid, o.resultado, o.observacao, a.rows[0].etapa, o.lon, o.lat, o.precisao_m, email, em, !!off, chave, ev.rows[0].id]);
+    const resp = { ok: true, id: Number(n.rows[0].id), resultado: o.resultado, observacao: o.observacao, etapa_vista: a.rows[0].etapa, com_posicao: o.lat != null, em: n.rows[0].em, por_email: email };
+    if (chave) await q(`UPDATE rec_auditorias SET resultado_envio = $2::jsonb WHERE id = $1`, [resp.id, JSON.stringify(resp)]);
+    return resp;
+  });
+  res.status(r.repetido ? 200 : 201).json(r);
 }));
 
 module.exports = router;

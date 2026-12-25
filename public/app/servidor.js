@@ -1,7 +1,8 @@
 /* SGA Cidadão — área do servidor da prefeitura (F150 e F155; Planalto nº 132, 152, 154, 158, 160 e 162), plano de trabalho do
    recadastrador (F142; Planalto nº 45 e 46), BIC preenchido pelo aplicativo (F143; Planalto nº 47), trajeto do aparelho
    durante o preenchimento do BIC (F144; Planalto nº 75; Nova Prata NP44), fotos do imóvel ligadas ao cadastro (F146; Planalto nº 55),
-   mapa do plano que gira e inclina (F146; Planalto nº 52) e as camadas do município no mapa do plano (F146; Nova Prata NP42).
+   mapa do plano que gira e inclina (F146; Planalto nº 52), as camadas do município no mapa do plano (F146; Nova Prata NP42) e a
+   versão do fiscal, que confere o trabalho do recadastrador, com e sem rede (F145; Nova Prata NP50).
    Usa o login do SGA (a pessoa entra na página de login do SGA, que volta para cá; a senha nunca passa por este arquivo).
    Solicitações no mapa e em lista, detalhe com o formulário da etapa, assumir, tramitar, parecer, respostas do boletim,
    fotos, mensagens (inclusive as internas, só entre analistas), novo pedido com as categorias privadas e impressão.
@@ -312,7 +313,7 @@
   /* ── recadastramento: os planos de trabalho do usuário (F142: Planalto nº 45 e 46) ───────────────────────────────
      O plano é criado no SIGWEB pelo administrador e ligado ao e-mail de login do recadastrador; aqui ele vê os lotes no mapa,
      com a etapa de cada um e a própria posição, e marca a etapa (a posição do aparelho vai junto, se o aparelho permitir). */
-  const R = { cfg: null, plano: null, geo: null, mapa: null, gl: null, glOk: false, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null, girar: false, vista: null, seq: 0, cams: [], camOn: {}, camObj: {}, camSeq: 0, camPed: {}, camArea: {}, fonte: 'rede', copia: null };
+  const R = { cfg: null, plano: null, geo: null, mapa: null, gl: null, glOk: false, camada: null, eu: null, vigia: null, pos: null, lid: null, bicLid: null, fotLid: null, girar: false, vista: null, seq: 0, cams: [], camOn: {}, camObj: {}, camSeq: 0, camPed: {}, camArea: {}, fonte: 'rede', copia: null, fiscal: false, confPend: new Set() };
   const apiRec = (metodo, caminho, corpo) => recReq(V.ibge, metodo, caminho, corpo);
   async function recReq(ibge, metodo, caminho, corpo) {
     const s = sessao(); if (!s) throw Object.assign(new Error('sessão encerrada: entre de novo'), { status: 401 });
@@ -324,6 +325,20 @@
     return j;
   }
   const etapa = id => (R.cfg.etapas.find(e => e.id === id) || { nome: id, cor: '#999' });
+  /* conferência do fiscal (F145: Nova Prata NP50): o resultado mais recente de cada lote; cada resultado vai com o sinal e o nome, nunca só a cor */
+  const CONF_SEM = { id: 'sem', nome: 'Sem conferência', sinal: '○', cor: '#8c8c8c' };
+  const conf = id => (((R.cfg && R.cfg.conferencias) || []).find(c => c.id === id) || CONF_SEM);
+  const confDe = x => (x && x.conferencia ? x.conferencia.resultado : 'sem');
+  const confTxt = id => conf(id).sinal + ' ' + conf(id).nome;
+  /** a cor do lote no mapa e na lista: pela etapa; na versão do fiscal, pela conferência */
+  const corLote = p => (R.fiscal ? conf(p.conf || 'sem').cor : etapa(p.etapa).cor);
+  /** leva a conferência de cada lote para os contornos (é o que os dois mapas pintam na versão do fiscal) */
+  function confGeo() { const de = {}; R.plano.lotes.forEach(x => { de[x.lote_id] = confDe(x); }); ((R.geo && R.geo.features) || []).forEach(f => { f.properties.conf = de[f.properties.lote_id] || 'sem'; }); }
+  function barraConf(c) {
+    if (!c) return '';
+    const itens = ((R.cfg && R.cfg.conferencias) || []).map(k => ({ k, n: k.id === 'sem' ? c.sem : c.por_resultado[k.id] || 0 }));
+    return '<div class="aviso" id="v-rcres" style="margin-top:4px">Conferência do fiscal: ' + itens.map(i => '<span style="white-space:nowrap;margin-right:8px">' + chip(i.k.cor, i.k.sinal + ' ' + i.k.nome) + ' <b>' + i.n + '</b></span>').join('') + '</div>';
+  }
   function recParar() { trjParar(); if (R.vigia != null && navigator.geolocation) navigator.geolocation.clearWatch(R.vigia); R.vigia = null; mapaTirar(); }
   function barra(r) {
     return '<div style="display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden;background:#eef1ef;margin-top:6px">' + R.cfg.etapas.filter(e => r.por_etapa[e.id]).map(e => '<span style="flex:' + r.por_etapa[e.id] + ';background:' + e.cor + '"></span>').join('') + '</div>' +
@@ -334,23 +349,34 @@
     const env = await filaEnviarAgora();          // o que ficou guardado no aparelho vai antes: a lista já vem com ele
     const guard = (await guardados()).filter(g => g.ibge === String(V.ibge));
     try {
-      if (!R.cfg) R.cfg = await apiRec('GET', '/config');
+      R.cfg = await apiRec('GET', '/config');          // a cada vez: ser fiscal depende do município e do perfil, que o administrador muda
       const j = await apiRec('GET', '/planos?meus=1');
-      // plano que deixou de ser deste usuário (passou a outra pessoa ou foi excluído): a cópia sai do aparelho
-      const fora = guard.filter(g => !j.itens.some(p => p.id === g.plano_id));
+      // versão do fiscal (F145, NP50): os planos dos outros recadastradores, para conferir
+      let fis = [], fisOk = true;
+      if (R.cfg.fiscal) try { fis = (await apiRec('GET', '/planos?fiscal=1')).itens; } catch (_) { fisOk = false; }          // a lista não veio: as cópias do fiscal ficam no aparelho até ela vir
+      // plano que deixou de ser deste usuário (passou a outra pessoa, foi excluído, ou o usuário deixou de ser fiscal): a cópia sai do aparelho
+      const fora = guard.filter(g => !j.itens.some(p => p.id === g.plano_id) && (fisOk ? !fis.some(p => p.id === g.plano_id) : !g.plano.modo_fiscal));
       for (const g of fora) try { await OFF().planoApagar(quemSou(), g.plano_id); } catch (_) {}
-      corpo.innerHTML = '<div id="v-rfila"></div>' + (j.itens.length ? j.itens.map(p => '<div class="card" data-vrec="' + p.id + '" style="cursor:pointer"><b>' + E(p.nome) + '</b>' + (p.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') +
-          (guard.some(g => g.plano_id === p.id) ? ' <span class="aviso" data-vrguard="' + p.id + '">📥 no aparelho</span>' : '') +
+      const noAp = p => (guard.some(g => g.plano_id === p.id) ? ' <span class="aviso" data-vrguard="' + p.id + '">📥 no aparelho</span>' : '');
+      corpo.innerHTML = '<div id="v-rfila"></div>' + (j.itens.length ? j.itens.map(p => '<div class="card" data-vrec="' + p.id + '" style="cursor:pointer"><b>' + E(p.nome) + '</b>' + (p.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') + noAp(p) +
           '<div class="aviso">' + p.resumo.total + ' lote(s)' + (p.prazo ? ' · prazo ' + E(p.prazo.split('-').reverse().join('/')) : '') + (p.descricao ? ' · ' + E(p.descricao) : '') + '</div>' + barra(p.resumo) + '</div>').join('')
-        : '<div class="card aviso" id="v-rec-vazio">Nenhum plano de trabalho para o seu usuário neste município. O plano é criado no SIGWEB pelo administrador, com o seu e-mail de login.</div>');
-      corpo.querySelectorAll('[data-vrec]').forEach(c => { c.onclick = () => recPlano(+c.dataset.vrec); });
+        : '<div class="card aviso" id="v-rec-vazio">Nenhum plano de trabalho para o seu usuário neste município. O plano é criado no SIGWEB pelo administrador, com o seu e-mail de login.</div>') +
+        (R.cfg.fiscal ? '<div class="card" id="v-rfis"><b>🔎 Auditoria (fiscal)</b><div class="aviso">Planos dos outros recadastradores deste município. Abra um plano para conferir o trabalho, lote a lote; o plano pode ficar guardado no aparelho para conferir sem sinal.</div>' +
+            (fisOk ? '' : '<div class="aviso" id="v-rfis-erro" style="color:#b23b00">Não foi possível ler os planos para auditar agora.</div>') + '</div>' +
+          (fis.length ? fis.map(p => '<div class="card" data-vrecf="' + p.id + '" style="cursor:pointer;border-left:6px solid #5c6f66"><b>' + E(p.nome) + '</b>' + (p.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') + noAp(p) +
+              '<div class="aviso">' + p.resumo.total + ' lote(s) · recadastrador: ' + E(p.recadastrador_email) + '</div>' + barra(p.resumo) + barraConf(p.conferencias).replace(' id="v-rcres"', '') + '</div>').join('')
+            : fisOk ? '<div class="card aviso" id="v-rfis-vazio">Nenhum plano de outro recadastrador neste município.</div>' : '') : '');
+      corpo.querySelectorAll('[data-vrec]').forEach(c => { c.onclick = () => recPlano(+c.dataset.vrec, false); });
+      corpo.querySelectorAll('[data-vrecf]').forEach(c => { c.onclick = () => recPlano(+c.dataset.vrecf, true); });
     } catch (e) {
       if (e.status === 0 && guard.length) { corpo.innerHTML = '<div id="v-rfila"></div>' + guardadosHtml(guard, '📴 Sem conexão: estes são os planos guardados neste aparelho.'); guardadosLigar(corpo, guard); }
       else { corpo.innerHTML = '<div id="v-rfila"></div>'; erro('v-erro', e); }
     }
     filaTela(env ? env.msg : '');
   }
-  async function recPlano(id) {
+  /** abre o plano; fiscal = pela versão do fiscal (só leitura e conferência). Sem dizer, fica como o plano já estava aberto */
+  async function recPlano(id, fiscal) {
+    if (fiscal === undefined) fiscal = R.fiscal;
     const corpo = document.getElementById('v-corpo'); recParar(); corpo.innerHTML = '<div class="aviso">Carregando…</div>';
     const off = OFF(), eu = quemSou(); let reg = null;
     if (off && eu) try { reg = await off.planoLer(eu, id); } catch (_) {}
@@ -360,23 +386,27 @@
       if (reg && (e.status === 0 || (e.status === 401 && !sessao()))) return recGuardado(reg);          // sem rede (ou com a sessão vencida): a cópia do aparelho
       corpo.innerHTML = ''; return erro('v-erro', e);
     }
-    R.fonte = 'rede'; R.copia = reg ? { municipio: reg.municipio, bic: reg.bic, fundo: reg.fundo || {} } : null;
+    R.fonte = 'rede'; R.fiscal = !!fiscal; R.copia = reg ? { municipio: reg.municipio, bic: reg.bic, fundo: reg.fundo || {} } : null;
     if (cams && R.copia) await fundoConferir(cams);          // a lista veio: o fundo guardado acompanha as camadas que a prefeitura mantém no aplicativo
     R.cams = cams || fundoCamadas();          // sem a lista (falha passageira), ficam as camadas cujo fundo está guardado
-    await filaSobrepor();
+    await filaSobrepor(); confGeo();
     if (reg) try { await copiaGravar(true); } catch (_) {}          // plano guardado: a cópia do aparelho acompanha o que veio do servidor
     await recPlanoTela();
   }
   /** abre o plano como está guardado no aparelho */
   async function recGuardado(reg) {
-    recParar(); V.ibge = reg.ibge; R.cfg = reg.cfg; R.plano = reg.plano; R.geo = reg.geo; R.fonte = 'aparelho'; R.copia = { municipio: reg.municipio, guardado_em: reg.guardado_em, bic: reg.bic, fundo: reg.fundo || {} }; R.cams = fundoCamadas(); camEscolhas();
+    recParar(); V.ibge = reg.ibge; R.cfg = reg.cfg; R.plano = reg.plano; R.geo = reg.geo; R.fonte = 'aparelho'; R.fiscal = !!reg.plano.modo_fiscal;
+    // os contornos guardados já trazem a conferência de cada lote
+    R.copia = { municipio: reg.municipio, guardado_em: reg.guardado_em, bic: reg.bic, fundo: reg.fundo || {} }; R.cams = fundoCamadas(); camEscolhas();
     await recPlanoTela();
   }
   async function recPlanoTela() {
     const corpo = document.getElementById('v-corpo');
     const p = R.plano;
     corpo.innerHTML = '<div class="card"><button class="btn btn-s" id="v-rvolta" style="padding:6px;width:auto">← Planos</button><h2 style="margin-top:8px">' + E(p.nome) + '</h2>' +
-        '<div class="aviso">' + (p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-roff"></div><div id="v-rfila"></div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
+        '<div class="aviso" id="v-rmodo">' + (R.fiscal ? '🔎 Auditoria (fiscal): toque num lote para conferir o trabalho. Recadastrador: ' + E(p.recadastrador_email || '') + (p.situacao === 'aberto' ? '.' : ' · plano concluído.')
+          : p.situacao === 'aberto' ? 'Toque num lote para marcar a etapa.' : 'Plano concluído: só consulta.') + '</div><div id="v-roff"></div><div id="v-rfila"></div><div id="v-rbarra">' + barra(p.resumo) + '</div>' +
+        '<div id="v-rcbarra">' + (R.fiscal || (p.conferencias && p.conferencias.conferidos) ? barraConf(p.conferencias) : '') + '</div>' +
         '<div id="v-rmapa" style="' + MAPA_CSS + '"></div>' +
         '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="btn btn-s" id="v-rpos" style="padding:7px;width:auto">📍 Minha posição</button>' +
           '<button class="btn btn-s" id="v-rgira" style="padding:7px;width:auto"></button><span class="aviso" id="v-rposmsg"></span></div>' +
@@ -387,9 +417,11 @@
           '<div class="aviso" style="margin-top:4px">Com dois dedos: torça para girar o mapa e arraste os dois para cima ou para baixo para inclinar.</div></div>' +
         '<div class="aviso" id="v-rgmsg" style="color:#b23b00"></div>' + camQuadro() + '</div>' +
       '<div class="card" id="v-rlote" style="display:none"></div><div class="card" id="v-rbic" style="display:none"></div><div class="card" id="v-rfot" style="display:none"></div>' +
-      '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select><div id="v-rlista"></div></div>';
+      '<div class="card"><label>Filtrar</label><select id="v-rfil"><option value="">Todas as etapas</option>' + R.cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select>' +
+        (R.fiscal ? '<select id="v-rcfil" aria-label="Filtrar pela conferência" style="margin-top:6px"><option value="">Todas as conferências</option>' + (R.cfg.conferencias || []).map(k => '<option value="' + k.id + '">' + E(k.sinal + ' ' + k.nome) + '</option>').join('') + '</select>' : '') +
+        '<div id="v-rlista"></div></div>';
     document.getElementById('v-rvolta').onclick = () => (sessao() ? abrirAba('rec') : srvInicio());
-    document.getElementById('v-rfil').onchange = recLista;
+    document.getElementById('v-rfil').onchange = recLista; if (document.getElementById('v-rcfil')) document.getElementById('v-rcfil').onchange = recLista;
     document.getElementById('v-rpos').onclick = recPosicao;
     document.getElementById('v-rgira').onclick = recGirar;
     corpo.querySelectorAll('[data-vrg]').forEach(b => { b.onclick = () => girarPasso(b.dataset.vrg); });
@@ -399,9 +431,10 @@
   }
   function recLista() {
     const el = document.getElementById('v-rlista'); if (!el) return;
-    const f = document.getElementById('v-rfil').value, l = R.plano.lotes.filter(x => !f || x.etapa === f).slice(0, 200);
-    el.innerHTML = l.map(x => '<div class="hist" data-vrlote="' + x.lote_id + '" style="cursor:pointer;border-left:5px solid ' + etapa(x.etapa).cor + ';padding-left:8px">Lote <b>' + x.lote_id + '</b> · ' + E(x.inscricao || x.cod_lote || '—') +
-      ' · ' + E(etapa(x.etapa).nome) + (x.observacao ? ' <span class="aviso">· ' + E(x.observacao) + '</span>' : '') + '</div>').join('') || '<div class="aviso">Nenhum lote com este filtro.</div>';
+    const f = document.getElementById('v-rfil').value, cf = document.getElementById('v-rcfil'), fc = cf ? cf.value : '';
+    const l = R.plano.lotes.filter(x => (!f || x.etapa === f) && (!fc || confDe(x) === fc)).slice(0, 200);
+    el.innerHTML = l.map(x => '<div class="hist" data-vrlote="' + x.lote_id + '" style="cursor:pointer;border-left:5px solid ' + corLote({ etapa: x.etapa, conf: confDe(x) }) + ';padding-left:8px">Lote <b>' + x.lote_id + '</b> · ' + E(x.inscricao || x.cod_lote || '—') +
+      ' · ' + E(etapa(x.etapa).nome) + (R.fiscal || x.conferencia ? ' · <span data-vrlconf>' + E(confTxt(confDe(x))) + '</span>' : '') + (x.observacao ? ' <span class="aviso">· ' + E(x.observacao) + '</span>' : '') + '</div>').join('') || '<div class="aviso">Nenhum lote com este filtro.</div>';
     el.querySelectorAll('[data-vrlote]').forEach(d => { d.onclick = () => recLote(+d.dataset.vrlote, true); });
   }
   /* ── o mapa do plano: simples (Leaflet) ou o que gira e inclina (MapLibre GL JS; F146: Planalto nº 52) ───────────
@@ -465,8 +498,9 @@
       const m = R.mapa; m.on('zoomanim', () => emZoom.add(m)); m.on('zoomend', () => emZoom.delete(m));
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(R.mapa);
       camSimples(L);
-      R.camada = L.geoJSON(R.geo, { style: f => ({ color: etapa(f.properties.etapa).cor, weight: 2, fillColor: etapa(f.properties.etapa).cor, fillOpacity: 0.55 }),
-        onEachFeature: (f, l) => { l.on('click', () => recLote(f.properties.lote_id, false)); l.bindTooltip('Lote ' + f.properties.lote_id + ' · ' + etapa(f.properties.etapa).nome); } }).addTo(R.mapa);
+      R.camada = L.geoJSON(R.geo, { style: f => ({ color: corLote(f.properties), weight: 2, fillColor: corLote(f.properties), fillOpacity: 0.55 }),
+        onEachFeature: (f, l) => { l.on('click', () => recLote(f.properties.lote_id, false));          // o texto é lido na hora: acompanha a etapa e a conferência que mudarem
+          l.bindTooltip(() => 'Lote ' + f.properties.lote_id + ' · ' + etapa(f.properties.etapa).nome + (R.fiscal ? ' · ' + conf(f.properties.conf).nome : '')); } }).addTo(R.mapa);
       if (!vista && R.camada.getLayers().length) R.mapa.fitBounds(R.camada.getBounds().pad(0.1), { maxZoom: 18 });
     }
     girarTela(); if (R.lid != null) recDestacar(R.lid, false); if (R.vigia != null) euMostrar();
@@ -474,7 +508,9 @@
   }
   function mapaGl(vista) {
     const el = mapaQuadro(); if (!el) return;
-    const cores = ['match', ['get', 'etapa']]; R.cfg.etapas.forEach(e => cores.push(e.id, e.cor)); cores.push('#999');
+    const cores = ['match', ['get', R.fiscal ? 'conf' : 'etapa']];          // na versão do fiscal, a cor é a da conferência
+    if (R.fiscal) { R.cfg.conferencias.forEach(k => cores.push(k.id, k.cor)); cores.push(CONF_SEM.cor); }
+    else { R.cfg.etapas.forEach(e => cores.push(e.id, e.cor)); cores.push('#999'); }
     const cx = caixaDe(R.geo.features.map(f => f.geometry));
     const onde = vista ? { center: [vista.lon, vista.lat], zoom: vista.zoom - 1 } : cx ? { bounds: cx, fitBoundsOptions: { padding: 24, maxZoom: 17 } } : { center: [-51.3, -29.2], zoom: 14 };
     const plano = R.plano.id;
@@ -523,7 +559,7 @@
   /** no mapa simples, pinta os lotes pela etapa, com o contorno preto no escolhido */
   function recPintar(lid) {
     if (lid === undefined) lid = R.lid;
-    if (R.camada) R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : etapa(f.properties.etapa).cor, weight: f.properties.lote_id === lid ? 4 : 2, fillColor: etapa(f.properties.etapa).cor }));
+    if (R.camada) R.camada.setStyle(f => ({ color: f.properties.lote_id === lid ? '#000' : corLote(f.properties), weight: f.properties.lote_id === lid ? 4 : 2, fillColor: corLote(f.properties) }));
   }
   /** a posição do aparelho no mapa que estiver aberto */
   function euMostrar() {
@@ -666,15 +702,33 @@
   }
   function recLote(lid, enquadrar) {
     const x = R.plano.lotes.find(y => y.lote_id === lid), box = document.getElementById('v-rlote'); if (!x || !box) return;
-    R.lid = lid; const pode = R.plano.pode_marcar;
+    R.lid = lid; const pode = R.plano.pode_marcar && !R.fiscal, k = x.conferencia;
+    const obsC = (R.cfg && R.cfg.conferencia_obs) || { min: 5, max: 400 };
     box.style.display = '';
     box.innerHTML = '<h2 style="font-size:15px">Lote ' + lid + '</h2><div class="aviso">Inscrição ' + E(x.inscricao || '—') + ' · código ' + E(x.cod_lote || '—') + '</div>' +
-      '<div style="margin-top:6px">Etapa: <b id="v-ret">' + chip(etapa(x.etapa).cor, etapa(x.etapa).nome) + '</b></div>' +
+      '<div style="margin-top:6px">Etapa: <b id="v-ret">' + chip(etapa(x.etapa).cor, etapa(x.etapa).nome) + '</b>' + (R.fiscal && x.observacao ? ' <span class="aviso" id="v-robsrec">· observação do recadastrador: ' + E(x.observacao) + '</span>' : '') + '</div>' +
+      // a conferência mais recente do fiscal aparece para o fiscal e para o recadastrador
+      (k || R.fiscal ? '<div id="v-rcult" style="margin-top:6px">Conferência do fiscal: <b>' + chip(conf(confDe(x)).cor, confTxt(confDe(x))) + '</b>' +
+        (k ? (k.observacao ? ' — ' + E(k.observacao) : '') + '<div class="aviso">' + quando(k.em) + (k.por_email ? ' · ' + E(k.por_email) : '') + (k.sem_sinal ? ' · feita sem sinal' : '') +
+          (k.desatualizada ? ' · <span id="v-rcvelha" style="color:#8a5a00">a etapa ou a observação do lote mudou depois desta conferência</span>' : '') + '</div>' : '') +
+        '<div class="aviso" id="v-rcpend" style="color:#8a5a00;display:' + (R.confPend.has(lid) ? '' : 'none') + '">⏳ Conferência guardada no aparelho, aguardando envio.</div></div>' : '') +
+      (R.fiscal ? '<div id="v-rconf"><div class="aviso" style="font-weight:700;margin-top:10px">Registrar a conferência</div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:4px">' + (R.cfg.conferencias || []).filter(c => c.id !== 'sem').map(c => '<button class="btn btn-s" data-vrcres="' + c.id + '" aria-pressed="false" style="padding:9px 4px;border-left:6px solid ' + c.cor + '">' + E(c.sinal + ' ' + c.nome) + '</button>').join('') + '</div>' +
+        '<label>O que foi encontrado (obrigatório quando não é “Aprovado”)</label><input id="v-rcobs" maxlength="' + obsC.max + '">' +
+        '<button class="btn btn-p" id="v-rcok" style="margin-top:8px" disabled>Registrar a conferência</button><div class="aviso" id="v-rcest" role="status" style="min-height:16px;margin-top:6px"></div></div>' : '') +
+      (k || R.fiscal ? '<button class="btn btn-s" id="v-rchist" style="margin-top:8px">🔎 Conferências deste lote</button><div id="v-rchl"></div>' : '') +
       (pode ? '<label>Observação</label><input id="v-robs" maxlength="500" value="' + E(x.observacao || '') + '">' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">' + R.cfg.etapas.map(e => '<button class="btn ' + (e.id === x.etapa ? 'btn-p' : 'btn-s') + '" data-vretapa="' + e.id + '" style="padding:9px;border-left:6px solid ' + e.cor + '">' + E(e.nome) + '</button>').join('') + '</div>' +
         '<div class="aviso" id="v-rest" style="min-height:16px;margin-top:6px"></div>' : '') +
       '<button class="btn btn-s" id="v-rbicab" style="margin-top:8px">📋 BIC do lote</button><button class="btn btn-s" id="v-rfotab" style="margin-top:8px">📷 Fotos do imóvel</button>';
     box.querySelectorAll('[data-vretapa]').forEach(b => { b.onclick = () => recMarcar(lid, b.dataset.vretapa); });
+    let escolha = null;
+    box.querySelectorAll('[data-vrcres]').forEach(b => { b.onclick = () => {
+      escolha = b.dataset.vrcres; document.getElementById('v-rcok').disabled = false;
+      box.querySelectorAll('[data-vrcres]').forEach(o => { const eu = o === b; o.className = 'btn ' + (eu ? 'btn-p' : 'btn-s'); o.setAttribute('aria-pressed', eu ? 'true' : 'false'); });
+    }; });
+    if (document.getElementById('v-rcok')) document.getElementById('v-rcok').onclick = () => recAuditar(lid, escolha);
+    if (document.getElementById('v-rchist')) document.getElementById('v-rchist').onclick = () => recConfLista(lid);
     document.getElementById('v-rbicab').onclick = () => recBic(lid);
     document.getElementById('v-rfotab').onclick = () => recFotos(lid);
     if (R.fotLid !== lid) { const ff = document.getElementById('v-rfot'); R.fotLid = null; if (ff) { ff.style.display = 'none'; ff.innerHTML = ''; } }     // as fotos abertas eram de outro lote
@@ -718,6 +772,76 @@
     }
   }
 
+  /* ── Versão do fiscal (F145: Nova Prata NP50 — "versão para fiscais auditarem o trabalho, online e offline") ──────
+     O fiscal (o administrador, ou quem tem a permissão no perfil) abre os planos dos outros recadastradores, vê a etapa, o BIC
+     e as fotos de cada lote, sem poder mexer, e registra a conferência: aprovado, com ressalva ou reprovado. A conferência
+     só acrescenta (a que vale é a mais recente) e também é aceita com o plano concluído. Sem rede, com o plano guardado no
+     aparelho, a conferência entra na mesma fila das etapas, do BIC e das fotos e segue quando a rede e o login voltam. */
+  /** põe a conferência nos dados do plano em memória (lote, resumo e contorno) */
+  function recConfAplicar(lid, k) {
+    const x = R.plano.lotes.find(y => y.lote_id === lid); if (!x) return;
+    const c = R.plano.conferencias, antes = confDe(x);
+    if (c && antes !== k.resultado) {
+      if (antes === 'sem') { c.sem--; c.conferidos++; } else c.por_resultado[antes]--;
+      c.por_resultado[k.resultado] = (c.por_resultado[k.resultado] || 0) + 1;
+      c.conferidos_pct = c.total ? Math.round((c.conferidos / c.total) * 1000) / 10 : 0;
+    }
+    x.conferencia = k;
+    const f = feicaoDe(lid); if (f) f.properties.conf = k.resultado;
+  }
+  /** redesenha o que mostra a conferência: o resumo, os contornos nos dois mapas e a lista */
+  function recConfTela() {
+    const b = document.getElementById('v-rcbarra'); if (b) b.innerHTML = barraConf(R.plano.conferencias);
+    glPronto(gl => gl.getSource('lotes').setData(R.geo)); recLista(); recPintar();
+  }
+  async function recAuditar(lid, res) {
+    const est = document.getElementById('v-rcest'), bt = document.getElementById('v-rcok'), off = OFF(), eu = quemSou(); if (!est || !res) return;
+    const obs = document.getElementById('v-rcobs').value.replace(/\s+/g, ' ').trim(), min = ((R.cfg && R.cfg.conferencia_obs) || { min: 5 }).min;
+    const diz = (t, cor) => { const e2 = document.getElementById('v-rcest'); if (e2 && R.lid === lid) { e2.textContent = t; e2.style.color = cor || ''; } };          // só na ficha deste lote: a pessoa pode ter aberto outro
+    if (res !== 'aprovado' && obs.length < min) return diz('Diga o que foi encontrado (pelo menos ' + min + ' caracteres).', '#b23b00');
+    const c = { resultado: res, observacao: obs }; if (R.vigia != null && R.pos) Object.assign(c, R.pos);          // a posição vai junto só com "Minha posição" ligada
+    diz('Salvando…'); bt.disabled = true;
+    // a chave vai também no envio com rede: se a resposta se perder, o reenvio (pela fila) leva a mesma chave e o servidor não grava duas vezes
+    const chave = off ? off.uuid() : null;
+    const agora = () => new Date().toLocaleTimeString('pt-BR'), comPos = c.lat != null ? ' (com a posição do aparelho)' : '';
+    const fim = (texto, cor, k) => {
+      recConfAplicar(lid, Object.assign({ resultado: res, observacao: obs || null, em: new Date().toISOString(), por_email: eu, sem_sinal: false, desatualizada: false }, k));
+      recConfTela(); if (R.lid === lid) { recLote(lid, false); diz(texto, cor); }
+      copiaGravar(false).catch(() => {});
+    };
+    const guardar = async porque => {
+      const it = await off.filaPor(eu, V.ibge, R.plano, lid, c, 'auditoria'); await off.filaMudar(it.id, { chave });
+      fim('Guardada no aparelho às ' + agora() + comPos + ': ' + porque, '#8a5a00', { sem_sinal: true }); await filaTela(); return it;
+    };
+    try {
+      // sem rede, ou com envios à espera: a conferência entra na fila, para chegar ao servidor na ordem em que foi feita
+      if (off && eu && (R.fonte === 'aparelho' || (await off.filaDe(eu)).some(x => x.estado === 'pendente'))) {
+        const it = await guardar('será enviada quando a rede voltar.'), r = await filaEnviarAgora();
+        if (r && r.itens.some(x => x.id === it.id)) diz('Enviada às ' + agora() + comPos + '.', '#1f6f43');
+        return;
+      }
+      const r = await apiRec('POST', '/plano/' + R.plano.id + '/lote/' + lid + '/auditoria', chave ? Object.assign({ chave }, c) : c);
+      fim('Conferência registrada às ' + agora() + comPos + '.', '#1f6f43', { em: r.em, por_email: r.por_email });
+    } catch (e) {
+      let dito = false;
+      if (off && eu && (e.status === 0 || e.status === 401)) try { await guardar(e.status === 0 ? 'sem conexão; será enviada quando a rede voltar.' : 'a sessão encerrou; entre de novo para enviar.'); dito = true; } catch (_) {}
+      if (!dito) { diz('Não foi registrada: ' + e.message, '#b23b00'); const b2 = document.getElementById('v-rcok'); if (b2 && R.lid === lid) b2.disabled = false; }
+      if (e.status === 401) setTimeout(srvInicio, 1500);
+    }
+  }
+  /** as conferências já registradas no lote (precisa de rede); abre e fecha */
+  async function recConfLista(lid) {
+    const q = document.getElementById('v-rchl'); if (!q) return;
+    if (q.firstChild) { q.innerHTML = ''; return; }
+    q.innerHTML = '<div class="aviso">Carregando…</div>';
+    try {
+      const j = await apiRec('GET', '/plano/' + R.plano.id + '/lote/' + lid + '/auditorias'); if (R.lid !== lid || !q.isConnected) return;
+      q.innerHTML = j.itens.length ? j.itens.map(a => '<div class="hist" data-vrch="' + a.id + '" style="border-left:5px solid ' + conf(a.resultado).cor + ';padding-left:8px;margin-top:6px"><b>' + E(confTxt(a.resultado)) + '</b>' + (a.observacao ? ' — ' + E(a.observacao) : '') +
+          '<div class="aviso">' + quando(a.em) + ' · ' + E(a.por_email || '') + ' · o lote estava em “' + E(etapa(a.etapa_vista).nome) + '”' + (a.sem_sinal ? ' · feita sem sinal, recebida em ' + quando(a.recebido_em) : '') + (a.lat != null ? ' · com posição' : '') + '</div></div>').join('')
+        : '<div class="aviso" id="v-rchvazio">Nenhuma conferência registrada neste lote.</div>';
+    } catch (e) { if (q.isConnected) q.innerHTML = '<div id="v-rcherro" style="color:#b23b00">' + E(e.status === 0 ? 'As conferências anteriores aparecem com rede.' : e.message) + '</div>'; }
+  }
+
   /* ── Sem sinal (F145: Planalto nº 49; Nova Prata NP43) ─────────────────────────────────────────────────────────
      O plano pode ficar guardado no aparelho (recOffline.js) e abre sem rede e até com a sessão vencida, só para o
      e-mail do último login deste navegador. O que for marcado sem rede fica numa fila no aparelho, com a hora do
@@ -732,7 +856,7 @@
   async function guardados() { const off = OFF(), eu = quemSou(); if (!off || !eu) return []; try { return await off.planosDe(eu); } catch (_) { return []; } }
   function guardadosHtml(lista, titulo) {
     R.cfg = R.cfg || lista[0].cfg;
-    return '<div class="card aviso" id="v-offtit" style="color:#8a5a00">' + titulo + '</div>' + lista.map((g, i) => '<div class="card" data-voff="' + i + '" style="cursor:pointer"><b>' + E(g.plano.nome) + '</b>' + (g.plano.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') +
+    return '<div class="card aviso" id="v-offtit" style="color:#8a5a00">' + titulo + '</div>' + lista.map((g, i) => '<div class="card" data-voff="' + i + '" style="cursor:pointer"><b>' + E(g.plano.nome) + '</b>' + (g.plano.situacao === 'concluido' ? ' <span class="aviso">(concluído)</span>' : '') + (g.plano.modo_fiscal ? ' <span class="aviso" data-voffis>🔎 auditoria</span>' : '') +
       '<div class="aviso">' + (g.municipio ? E(g.municipio) + ' · ' : '') + g.plano.resumo.total + ' lote(s) · guardado em ' + quando(g.guardado_em) + '</div>' + barra(g.plano.resumo) + '</div>').join('');
   }
   function guardadosLigar(raiz, lista) { raiz.querySelectorAll('[data-voff]').forEach(c => { c.onclick = () => recGuardado(lista[+c.dataset.voff]); }); }
@@ -754,6 +878,7 @@
       if (!R.copia || !R.plano) return;
     }
     const p = Object.assign({}, R.plano); delete p.eventos; delete p.serie;          // o histórico e o gráfico são do painel
+    p.modo_fiscal = !!R.fiscal;          // a cópia abre do jeito que foi guardada: plano do recadastrador ou versão do fiscal
     await off.planoGuardar(eu, V.ibge, R.copia.municipio, R.cfg, p, R.geo, R.copia.guardado_em, R.copia.bic, R.copia.fundo);
   }
   /** no plano que veio do servidor, mostra por cima o que ainda espera o envio (o servidor ainda não sabe) */
@@ -761,6 +886,8 @@
     const off = OFF(), eu = quemSou(); if (!off || !eu) return;
     let f = []; try { f = await off.filaDe(eu); } catch (_) {}
     f.filter(x => x.estado === 'pendente' && (x.tipo || 'etapa') === 'etapa' && x.plano_id === R.plano.id).forEach(x => recAplicar(x.lote_id, x.corpo.etapa, String(x.corpo.observacao || '').trim() || null));
+    // as conferências do fiscal que esperam o envio, na ordem em que foram feitas (a última de cada lote é a que aparece)
+    f.filter(x => x.estado === 'pendente' && x.tipo === 'auditoria' && x.plano_id === R.plano.id).forEach(x => recConfAplicar(x.lote_id, { resultado: x.corpo.resultado, observacao: x.corpo.observacao || null, em: x.feito_em, por_email: eu, sem_sinal: true, desatualizada: false }));
   }
   /** o plano e o aparelho: guardar, apagar e o aviso de que a tela é a cópia guardada */
   async function offTela(msg) {
@@ -768,7 +895,8 @@
     if (!off || !eu) { el.innerHTML = ''; return; }
     const c = R.copia;
     el.innerHTML = (R.fonte === 'aparelho' ? '<div class="aviso" id="v-rsem" style="color:#8a5a00">📴 Sem conexão: este é o plano como foi guardado no aparelho' + (c && c.guardado_em ? ' em ' + quando(c.guardado_em) : '') +
-        '. O que você marcar, preencher ou fotografar fica guardado e é enviado quando a rede voltar. As fotos já enviadas, as camadas do município que não estão guardadas no aparelho e os campos do BIC com 🔒 precisam de rede.</div>' : '') +
+        (R.fiscal ? '. A conferência que você registrar fica guardada e é enviada quando a rede voltar.' : '. O que você marcar, preencher ou fotografar fica guardado e é enviado quando a rede voltar.') +
+        ' As fotos já enviadas, as camadas do município que não estão guardadas no aparelho e os campos do BIC com 🔒 precisam de rede.</div>' : '') +
       '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">' +
         (c ? '<span class="aviso" id="v-rguard">📥 Guardado no aparelho' + (c.guardado_em ? ' em ' + quando(c.guardado_em) : '') + (c.bic ? '' : ', sem o BIC') + '.</span><button class="btn btn-s" id="v-rapaga" style="padding:6px 10px;width:auto;margin:0">Apagar do aparelho</button>' +
              '<button class="btn btn-s" id="v-rbkp" style="padding:6px 10px;width:auto;margin:0">💾 Backup em ZIP</button>'
@@ -942,9 +1070,13 @@
     const el = document.getElementById('v-rfila'), off = OFF(), eu = quemSou(); if (!el) return;
     let f = []; if (off && eu) try { f = await off.filaDe(eu); } catch (_) {}
     const pend = f.filter(x => x.estado === 'pendente'), rec = f.filter(x => x.estado === 'recusado');
+    // as conferências deste plano que ainda esperam o envio: a ficha do lote aberto mostra (ou deixa de mostrar) o aviso
+    R.confPend = new Set(pend.filter(x => x.tipo === 'auditoria' && R.plano && x.plano_id === R.plano.id).map(x => x.lote_id));
+    const cp = document.getElementById('v-rcpend'); if (cp) cp.style.display = R.confPend.has(R.lid) ? '' : 'none';
     el.innerHTML = (pend.length ? '<div class="aviso" id="v-rfpend" style="color:#8a5a00;margin-top:6px">⏳ <b>' + pend.length + '</b> ' + (pend.length === 1 ? 'registro guardado' : 'registros guardados') + ' no aparelho, aguardando envio. <button class="btn btn-s" id="v-rfenv" style="padding:5px 10px;width:auto;display:inline-block;margin:0 0 0 4px">Enviar agora</button></div>' : '') +
       rec.map(x => '<div class="hist" data-vrfrec="' + x.id + '" style="border-left-color:#b23b00;margin-top:6px">Lote <b>' + x.lote_id + '</b> · ' + E(x.plano_nome || '') + ': ' + (x.tipo === 'bic' ? 'o BIC ' + (x.corpo.entidade === 'edificacao' ? 'da edificação ' + x.corpo.feicao_id : 'do lote') + ', preenchido em ' + quando(x.feito_em) + ', não foi aceito'
           : x.tipo === 'foto' ? 'a foto ' + (x.corpo.entidade === 'edificacao' ? 'da edificação ' + x.corpo.feicao_id : 'do lote') + ', tirada em ' + quando(x.feito_em) + ', não foi aceita'
+          : x.tipo === 'auditoria' ? 'a conferência <b>' + E(conf(x.corpo.resultado).nome) + '</b>, registrada em ' + quando(x.feito_em) + ', não foi aceita'
           : 'a etapa <b>' + E(nomeEtapa(x.corpo.etapa)) + '</b>, marcada em ' + quando(x.feito_em) + ', não foi aceita') + ' — ' + E(x.erro || '') + '.' +
         '<div style="display:flex;gap:6px;margin-top:4px">' + (x.conflito ? '<button class="btn btn-s" data-vrfforca="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Enviar mesmo assim</button>' : '') + '<button class="btn btn-s" data-vrfdesc="' + x.id + '" style="padding:5px 10px;width:auto;margin:0">Descartar</button></div></div>').join('') +
       (msg ? '<div class="aviso" id="v-rfmsg" style="margin-top:4px">' + E(msg) + '</div>' : '');
@@ -964,6 +1096,7 @@
     if (!pend) return null;
     if (!sessao()) { filaTela('Entre de novo para enviar o que está guardado.'); return null; }
     const r = await off.filaEnviar(eu, async it => {
+      if (it.tipo === 'auditoria') return recReq(it.ibge, 'POST', '/plano/' + it.plano_id + '/lote/' + it.lote_id + '/auditoria', Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em } }));
       if (it.tipo !== 'foto') return recReq(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id + (it.tipo === 'bic' ? '/bic' : ''), Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } }));
       const f = await off.fotoLer(it.chave);
       if (!f) throw Object.assign(new Error('a imagem desta foto não está mais guardada no aparelho'), { status: 410 });
@@ -1038,11 +1171,12 @@
       return;
     }
     if (R.bicLid !== lid || document.getElementById('v-rbic') !== box) return;       // trocou de lote ou de tela enquanto carregava
+    if (R.fiscal) d.pode_preencher = false;          // na versão do fiscal o BIC é só para olhar (também para o administrador)
     const pode = !!d.pode_preencher, bl = d.lote, be = d.edificacoes, rest = n => (n ? '<div class="aviso" data-vbrest>🔒 ' + n + (n === 1 ? ' campo restrito' : ' campos restritos') + ' ao administrador e ao técnico responsável.</div>' : '');
     let h = '<h2 style="font-size:15px">📋 BIC do lote ' + lid + '</h2>';
     if (d.aparelho) h += '<div class="aviso" id="v-rbicoff" style="color:#8a5a00">📴 BIC aberto pela cópia guardada no aparelho: o que você gravar fica guardado e é enviado quando a rede voltar. Os campos com 🔒 não aparecem sem rede.</div>';
     if (d.retirado) h += '<div class="aviso" id="v-rbic-so">Lote retirado do cadastro: só consulta.</div>';
-    else if (!pode) h += '<div class="aviso" id="v-rbic-so">Plano concluído: só consulta.</div>';
+    else if (!pode) h += '<div class="aviso" id="v-rbic-so">' + (R.fiscal ? 'Auditoria: só consulta.' : 'Plano concluído: só consulta.') + '</div>';
     if (!bl.campos.length && !be.campos.length)
       h += '<div class="aviso" id="v-rbic-vazio">' + (bl.restritos || be.restritos ? 'Os campos do BIC liberados para o aplicativo neste município são restritos ao administrador e ao técnico responsável.'
         : 'Nenhum campo do BIC foi liberado para o aplicativo neste município. Quem libera é o administrador, no SIGWEB (BIC e acesso).') + '</div>';
@@ -1193,17 +1327,18 @@
     }
     if (R.fotLid !== lid || document.getElementById('v-rfot') !== box) return;       // trocou de lote ou de tela enquanto carregava
     if (!d) d = fotosDoAparelho(lid);
+    if (R.fiscal) { d.pode_enviar = false; d.fotos.forEach(f => { f.pode_excluir = false; }); }          // na versão do fiscal as fotos são só para olhar
     const fila = await fotosNaFila(lid);
     if (R.fotLid !== lid || document.getElementById('v-rfot') !== box) return;
     const ed = id => d.edificacoes.find(x => x.id === id), alvo = f => (f.entidade === 'edificacao' ? (ed(Number(f.feicao_id)) ? rotEdif(ed(Number(f.feicao_id))) : 'Edificação ' + f.feicao_id) : 'Lote');
     box.innerHTML = '<h2 style="font-size:15px">📷 Fotos do lote ' + lid + '</h2>' +
-      (d.aparelho ? '<div class="aviso" id="v-rfotsem" style="color:#8a5a00">📴 Sem conexão: a foto que você tirar fica guardada no aparelho e é enviada quando a rede voltar. As fotos já enviadas aparecem com rede.</div>' : '') +
+      (d.aparelho ? '<div class="aviso" id="v-rfotsem" style="color:#8a5a00">📴 Sem conexão: ' + (R.fiscal ? '' : 'a foto que você tirar fica guardada no aparelho e é enviada quando a rede voltar. ') + 'As fotos já enviadas aparecem com rede.</div>' : '') +
       (d.pode_enviar ? '<div class="aviso">A foto vai para o cadastro do lote ou da edificação escolhida e aparece na ficha, no painel. Com “Minha posição” ligada, a posição do aparelho vai junto.</div>' +
         (d.edificacoes.length ? '<label>Foto de</label><select id="v-rfalvo"><option value="">Lote</option>' + d.edificacoes.map(e => '<option value="' + e.id + '">' + E(rotEdif(e)) + '</option>').join('') + '</select>' : '') +
         '<label>Descrição</label><input id="v-rfdesc" maxlength="300" placeholder="opcional (ex.: fachada)">' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px"><label class="btn btn-p" style="text-align:center;padding:9px;margin:0">📷 Tirar foto<input type="file" id="v-rfcam" accept="image/*" capture="environment" style="display:none"></label>' +
         '<label class="btn btn-s" style="text-align:center;padding:9px;margin:0">🖼 Da galeria<input type="file" id="v-rfgal" accept="image/*" style="display:none"></label></div>'
-        : '<div class="aviso" id="v-rfot-so">' + (R.plano.situacao === 'aberto' ? 'O lote foi retirado do cadastro: não recebe mais fotos.' : 'Plano concluído: só consulta.') + '</div>') +
+        : '<div class="aviso" id="v-rfot-so">' + (R.fiscal ? 'Auditoria: só consulta.' : R.plano.situacao === 'aberto' ? 'O lote foi retirado do cadastro: não recebe mais fotos.' : 'Plano concluído: só consulta.') + '</div>') +
       '<div class="aviso" id="v-rfest" role="status" style="min-height:16px;margin-top:6px;color:' + (erro ? '#b23b00' : '#1f6f43') + '">' + E(aviso || '') + '</div>' +
       // as fotos que ainda estão só no aparelho
       (fila.length ? '<div id="v-rfotpend">' + fila.map(x => '<div data-vrfp="' + x.id + '" style="border-top:1px solid #dde5e1;padding:8px 0"><b>' + E(alvo(x.corpo)) + '</b>' + (x.corpo.descricao ? ' · ' + E(x.corpo.descricao) : '') +
