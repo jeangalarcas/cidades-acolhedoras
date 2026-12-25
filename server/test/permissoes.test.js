@@ -13,9 +13,10 @@ test('toda camada editável do cadastro tem a sua permissão de edição', () =>
 test('recursos e o que vale sem perfil', () => {
   assert.deepStrictEqual(P.SEM_PERFIL, ['pesquisa', 'arquivos', 'auditoria']);
   assert.deepStrictEqual(P.TODOS.slice(0, 6), ['pesquisa', 'arquivos', 'arquivos_gravar', 'auditoria', 'equipes', 'configuracao']);
-  assert.strictEqual(P.TODOS.length, 6 + Object.keys(P.CAMADAS_EDICAO).length + 7);
-  assert.deepStrictEqual(P.TODOS.slice(-7), ['imagens360', 'imagens360_gravar', 'maquetes_gravar', 'bim_gravar', 'locacionais', 'locacionais_decidir', 'recadastramento_fiscal']);
+  assert.strictEqual(P.TODOS.length, 6 + Object.keys(P.CAMADAS_EDICAO).length + 8);
+  assert.deepStrictEqual(P.TODOS.slice(-7), ['imagens360_gravar', 'maquetes_gravar', 'bim_gravar', 'locacionais', 'locacionais_decidir', 'recadastramento_fiscal', 'camadas_gravar']);
   assert.ok(!P.SEM_PERFIL.includes('recadastramento_fiscal'));          // fiscal do recadastramento só com a permissão no perfil (F145, NP50)
+  assert.ok(!P.SEM_PERFIL.includes('camadas_gravar'));                  // gravar camadas do município só com a permissão no perfil (F035)
 });
 
 test('administrador pode tudo sem ler o banco; sem usuário, nada', async () => {

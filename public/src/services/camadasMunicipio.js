@@ -1,0 +1,307 @@
+/**
+ * SGA — Camadas vetoriais do município (F035: Luiziana nº 48 a 51, Treze de Maio nº 67 a 70) (src/services/camadasMunicipio.js)
+ *
+ * Janela "Camadas do município" (botão no grupo GIS da barra do mapa):
+ *   - lista as camadas gravadas do município (nome, descrição, tipo, feições, quem atualizou);
+ *   - importa um arquivo GeoJSON (ou Shapefile .zip, lido por FerramentasMapa.lerArquivo) como camada nova, em partes;
+ *   - exporta a camada inteira em GeoJSON; altera as propriedades (nome e descrição); exclui, com motivo;
+ *   - liga a camada no mapa: ela entra também em "Camadas e estilos", com estilo, rótulos e os outros formatos de exportação.
+ * Servidor: /api/camadas (server/routes/camadasVetoriais.js). Importar, alterar e excluir pedem a permissão "camadas_gravar".
+ * Camada de até 5.000 feições vem inteira; maior, vem a área do mapa e recarrega quando o mapa para.
+ */
+window.CamadasMunicipio = {
+  _cfg: null,          // a lista do servidor: { pode_gravar, limites, camadas }
+  _ibge: null,         // município a que _cfg e _no pertencem
+  _no: {},             // camadas ligadas no mapa: id → { camada (L.geoJSON), d (linha da lista), tudo, cortou, erro, ctrl }
+  _ouvindo: null, _t: null, _linha: null, _enviando: false,
+  TUDO_ATE: 5000, MAX_BYTES: 6 * 1024 * 1024, COR: '#b3541e',
+  TIPOS: { ponto: 'pontos', linha: 'linhas', poligono: 'polígonos', mista: 'mista' },
+
+  esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); },
+  num(v) { return Number(v).toLocaleString('pt-BR'); },
+  _mapa() { return (window.CamadasMapa && CamadasMapa._map) || (window.CadastroMapa && CadastroMapa._map) || null; },
+  _api() { return (window.CadastroMapa && CadastroMapa._API) || (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com'; },
+  _cab() { return (window.Auth && Auth.headers) ? Auth.headers() : {}; },
+  _logado() { return !!(window.Auth && Auth.token && Auth.token()); },
+  _ibgeAtual() { const i = window.SGA && SGA.config && SGA.config.codIBGE; return /^\d{7}$/.test(String(i)) ? String(i) : null; },
+  _url(caminho) { return this._api() + '/api/camadas/' + this._ibge + caminho; },
+  async _req(metodo, caminho, corpo) {
+    const r = await fetch(this._url(caminho), { method: metodo, headers: Object.assign(corpo ? { 'Content-Type': 'application/json' } : {}, this._cab()), body: corpo ? JSON.stringify(corpo) : undefined });
+    let j = null; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) { const e = new Error((j && j.erro) || ('erro ' + r.status)); e.status = r.status; throw e; }
+    return j;
+  },
+  /** nome do arquivo exportado: o mesmo do servidor (sem acentos nem sinais) */
+  nomeArquivo(nome) {
+    return (String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'camada') + '.geojson';
+  },
+
+  /* ── município e lista ────────────────────────────────────────────────── */
+  /** trocou de município: o que estava ligado no mapa sai, e a lista é esquecida */
+  _sincronizar() {
+    const i = this._ibgeAtual();
+    if (i === this._ibge) return;
+    Object.keys(this._no).forEach(id => this.desligar(+id));
+    this._ibge = i; this._cfg = null;
+  },
+  async listar() {
+    this._sincronizar();
+    if (!this._ibge) throw new Error('Abra um município.');
+    const ib = this._ibge, j = await this._req('GET', '');
+    if (ib === this._ibge) this._cfg = j;
+    return this._cfg;
+  },
+  _dados(id) { return (this._cfg && this._cfg.camadas.find(c => c.id === id)) || null; },
+
+  /* ── no mapa ──────────────────────────────────────────────────────────── */
+  /** as camadas ligadas, para a lista de "Camadas e estilos" (camadasMapa.js) */
+  paraPainel() { return Object.keys(this._no).map(id => ({ id: +id, nome: this._no[id].d.nome + ' (município)', camada: this._no[id].camada })); },
+  noMapa(id) { const n = this._no[id], m = this._mapa(); return !!(n && m && m.hasLayer(n.camada)); },
+  desligar(id) {
+    const n = this._no[id]; if (!n) return;
+    if (n.ctrl) n.ctrl.abort();
+    const m = this._mapa(); if (m && m.hasLayer(n.camada)) m.removeLayer(n.camada);
+    delete this._no[id];
+    if (window.CamadasMapa && CamadasMapa._agendar && CamadasMapa._map) CamadasMapa._agendar();
+  },
+  async ligar(id) {
+    const d = this._dados(id), m = this._mapa(); if (!d || !m) return;
+    this.desligar(id);
+    const E = x => this.esc(x), cor = this.COR;
+    const camada = L.geoJSON(null, {
+      style: { color: cor, weight: 2, fillOpacity: 0.15 },
+      pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5, color: cor, weight: 2, fillOpacity: 0.6 }),
+      onEachFeature: (f, l) => {
+        const pr = f.properties || {}, cs = d.campos || [];
+        // os atributos na ordem em que apareceram no arquivo (o banco guarda o JSON em outra ordem)
+        const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).slice(0, 40).map(k => '<tr><td style="color:#777;padding-right:6px">' + E(k) + '</td><td>' + E(pr[k]) + '</td></tr>').join('');
+        l.bindPopup('<b>' + E(d.nome) + '</b>' + (linhas ? '<table class="cmu-pop" style="font-size:11px;margin-top:4px">' + linhas + '</table>' : ''), { maxWidth: 340 });
+      },
+    });
+    this._no[id] = { camada, d, tudo: d.n_feicoes <= this.TUDO_ATE, cortou: false, erro: null, ctrl: null };
+    camada.addTo(m);
+    this._ouvir();
+    await this._carregar(id);
+  },
+  /** busca as feições: a camada inteira, ou só a área do mapa quando ela é grande */
+  async _carregar(id) {
+    const n = this._no[id], m = this._mapa(); if (!n || !m) return;
+    if (n.ctrl) n.ctrl.abort();
+    const ctrl = n.ctrl = new AbortController();
+    let q = '';
+    if (!n.tudo) {
+      const b = m.getBounds().pad(0.1);
+      q = '?bbox=' + [Math.max(-180, b.getWest()), Math.max(-90, b.getSouth()), Math.min(180, b.getEast()), Math.min(90, b.getNorth())].map(v => v.toFixed(6)).join(',');
+    }
+    try {
+      const r = await fetch(this._url('/camada/' + id + '/feicoes' + q), { headers: this._cab(), signal: ctrl.signal });
+      let j = null; try { j = await r.json(); } catch (_) {}
+      if (!r.ok) throw new Error((j && j.erro) || ('erro ' + r.status));
+      if (this._no[id] !== n || n.ctrl !== ctrl) return;                 // desligada ou recarregada enquanto esperava
+      n.camada.clearLayers(); n.camada.addData(j);
+      n.cortou = !!j.cortou; n.erro = null;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      if (this._no[id] === n) n.erro = e.message;
+    } finally { if (n.ctrl === ctrl) n.ctrl = null; }
+    if (window.CamadasMapa && CamadasMapa._agendar && CamadasMapa._map) CamadasMapa._agendar();     // legenda e estilo escolhido
+    this._situacao(id);
+  },
+  /** quando o mapa para: confere o município e recarrega as camadas grandes para a área nova */
+  _ouvir() {
+    const m = this._mapa(); if (!m || this._ouvindo === m) return;
+    this._ouvindo = m;
+    m.on('moveend', () => {
+      clearTimeout(this._t);
+      this._t = setTimeout(() => {
+        this._sincronizar();          // se o município mudou, nada do anterior fica ligado
+        Object.keys(this._no).forEach(id => { const n = this._no[id]; if (!n.tudo && m.hasLayer(n.camada)) this._carregar(+id); });
+      }, 400);
+    });
+  },
+  irAte(id) {
+    const d = this._dados(id), m = this._mapa(); if (!d || !d.area || !m) return;
+    const j = document.getElementById('cmu-janela'); if (j) j.remove();
+    m.fitBounds([[d.area[1], d.area[0]], [d.area[3], d.area[2]]], { maxZoom: 17 });
+  },
+
+  /* ── exportar ─────────────────────────────────────────────────────────── */
+  async exportar(id) {
+    const d = this._dados(id); if (!d) return;
+    this._msgLinha(id, 'Preparando o arquivo…');
+    try {
+      const r = await fetch(this._url('/camada/' + id + '/exportar'), { headers: this._cab() });
+      if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || ('erro ' + r.status)); }
+      const blob = await r.blob(), a = document.createElement('a'), u = URL.createObjectURL(blob);
+      a.href = u; a.download = this.nomeArquivo(d.nome); document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 30000);
+      this._msgLinha(id, 'Arquivo ' + a.download + ' baixado (' + this.num(d.n_feicoes) + (d.n_feicoes === 1 ? ' feição' : ' feições') + ', SIRGAS 2000 em graus).');
+    } catch (e) { this._msgLinha(id, 'Não foi possível exportar: ' + e.message, true); }
+  },
+
+  /* ── importar ─────────────────────────────────────────────────────────── */
+  /** separa as feições em partes: até `porChamada` feições e cerca de 6 MB cada */
+  _partes(fs, porChamada) {
+    const partes = []; let at = [], bytes = 0;
+    fs.forEach(f => {
+      const t = JSON.stringify(f).length;
+      if (at.length && (at.length >= porChamada || bytes + t > this.MAX_BYTES)) { partes.push(at); at = []; bytes = 0; }
+      at.push(f); bytes += t;
+    });
+    if (at.length) partes.push(at);
+    return partes;
+  },
+  async importar() {
+    if (this._enviando) return;
+    const el = id => document.getElementById(id), msg = (t, erro) => { const m = el('cmuf-msg'); if (m) { m.textContent = t; m.className = erro ? 'err' : ''; } };
+    const nome = el('cmuf-nome').value.trim(), desc = el('cmuf-desc').value.trim(), arq = el('cmuf-arq').files[0];
+    if (!arq) return msg('Escolha o arquivo (GeoJSON ou Shapefile em .zip).', true);
+    if (nome.length < 2) return msg('Dê um nome à camada (de 2 a 120 caracteres).', true);
+    if (!window.FerramentasMapa || !FerramentasMapa.lerArquivo) return msg('O leitor de arquivos do mapa não está disponível nesta página.', true);
+    const lim = this._cfg.limites, ib = this._ibge;
+    this._enviando = true; el('cmuf-enviar').disabled = true;
+    let criada = null, gravadas = 0; const recusadas = [];
+    try {
+      msg('Lendo o arquivo…');
+      let lido;
+      try { lido = await FerramentasMapa.lerArquivo(arq); } catch (e) { throw new Error('não foi possível ler ' + arq.name + ': ' + e.message); }
+      const fs = ((lido.gj && lido.gj.features) || []).map(f => ({ type: 'Feature', geometry: (f && f.geometry) || null, properties: (f && f.properties) || null }));
+      if (!fs.length) throw new Error('nenhuma feição no arquivo');
+      if (fs.length > lim.feicoes) throw new Error('o arquivo tem ' + this.num(fs.length) + ' feições; o limite por camada é ' + this.num(lim.feicoes));
+      criada = await this._req('POST', '', { nome, descricao: desc, arquivo: arq.name });
+      const partes = this._partes(fs, lim.por_chamada); let feitas = 0;
+      for (const p of partes) {
+        msg('Enviando: ' + this.num(feitas) + ' de ' + this.num(fs.length) + ' feições…');
+        if (ib !== this._ibge) throw new Error('o município foi trocado durante o envio');
+        const r = await this._req('POST', '/camada/' + criada.id + '/feicoes', { feicoes: p });
+        gravadas += r.gravadas; r.recusadas.forEach(x => recusadas.push({ n: feitas + x.i + 1, motivo: x.motivo }));
+        feitas += p.length;
+      }
+      this._resultado = { id: criada.id, nome: criada.nome, gravadas, total: fs.length, recusadas, src: lido.src, parou: null };
+    } catch (e) {
+      if (!criada) { this._enviando = false; el('cmuf-enviar').disabled = false; return msg('Não foi possível importar: ' + e.message, true); }
+      this._resultado = { id: criada.id, nome: criada.nome, gravadas, total: null, recusadas, src: null, parou: e.message };
+    }
+    this._enviando = false;
+    if (ib !== this._ibge) return;
+    try { await this.listar(); } catch (_) {}
+    this._linha = null; this._pintar();
+    if (this._resultado && this._resultado.gravadas && this._dados(this._resultado.id)) this.ligar(this._resultado.id).then(() => this._pintar());
+  },
+
+  /* ── alterar propriedades e excluir ───────────────────────────────────── */
+  async gravarPropriedades(id) {
+    const nome = document.getElementById('cmup-nome').value.trim(), descricao = document.getElementById('cmup-desc').value.trim();
+    if (nome.length < 2) return this._msgLinha(id, 'O nome da camada tem de 2 a 120 caracteres.', true);
+    try {
+      const r = await this._req('PUT', '/camada/' + id, { nome, descricao });
+      if (this._no[id]) this._no[id].d = Object.assign({}, this._no[id].d, r);
+      await this.listar(); this._linha = null; this._pintar();
+      if (window.CamadasMapa && CamadasMapa._agendar && CamadasMapa._map) CamadasMapa._agendar();
+      this._msgLinha(id, 'Propriedades gravadas.');
+    } catch (e) { this._msgLinha(id, 'Não foi possível gravar: ' + e.message, true); }
+  },
+  async excluir(id) {
+    const motivo = document.getElementById('cmux-motivo').value.trim();
+    if (motivo.length < 5) return this._msgLinha(id, 'Informe o motivo da exclusão (de 5 a 300 caracteres).', true);
+    try {
+      const r = await this._req('DELETE', '/camada/' + id, { motivo });
+      this.desligar(id);
+      await this.listar(); this._linha = null; this._resultado = null; this._pintar();
+      const m = document.getElementById('cmu-geral'); if (m) m.textContent = 'Camada "' + r.nome + '" excluída (' + this.num(r.feicoes_apagadas) + (r.feicoes_apagadas === 1 ? ' feição apagada' : ' feições apagadas') + ').';
+    } catch (e) { this._msgLinha(id, 'Não foi possível excluir: ' + e.message, true); }
+  },
+
+  /* ── janela ───────────────────────────────────────────────────────────── */
+  _css() {
+    if (document.getElementById('cmu-css')) return;
+    const s = document.createElement('style'); s.id = 'cmu-css';
+    s.textContent = ['#cmu-folha table{border-collapse:collapse;width:100%;font-size:12px}', '#cmu-folha th,#cmu-folha td{border-bottom:1px solid #dde3e0;padding:5px 6px;text-align:left;vertical-align:top}',
+      '#cmu-folha th{font-size:11px;color:#445}', '#cmu-folha td.bt{white-space:nowrap}', '#cmu-folha td.bt .cdt-b{margin:1px 3px 1px 0}', '#cmu-folha .err{color:#b23b00}',
+      '#cmu-folha .cmu-sub{background:#f6f8f7}', '#cmu-folha .cmu-sub input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;width:100%;box-sizing:border-box}',
+      '#cmu-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0}', '#cmu-folha .lin label{display:flex;flex-direction:column;font-size:11px;color:#445;flex:1;min-width:180px;gap:2px}',
+      '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}',
+      '#cmu-form{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin-top:12px;background:#fbfcfb}', '#cmu-form input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px}',
+      '#cmu-res{border:1px solid #cfe3d6;background:#f2faf5;border-radius:6px;padding:6px 9px;margin:8px 0;font-size:12px}', '#cmu-res.parou{border-color:#f0c36d;background:#fff4e0}', '#cmu-res ul{margin:4px 0 0 18px;padding:0}'].join('\n');
+    document.head.appendChild(s);
+  },
+  async abrir() {
+    if (window.CadastroMapa && CadastroMapa._css) CadastroMapa._css();
+    this._css();
+    let d = document.getElementById('cmu-janela'); if (d) d.remove();
+    d = document.createElement('div'); d.id = 'cmu-janela'; d.className = 'cdt-modal'; document.body.appendChild(d);
+    d.innerHTML = '<div class="cdt-jan"><div class="cdt-barra"><b>📥 Camadas do município</b><span style="flex:1"></span><button class="cdt-b" id="cmu-fechar">Fechar</button></div><div class="cdt-folha" id="cmu-folha"><div class="cdt-nota">Carregando…</div></div></div>';
+    d.querySelector('#cmu-fechar').onclick = () => d.remove();
+    const folha = d.querySelector('#cmu-folha'), aviso = t => { folha.innerHTML = '<div class="cdt-aviso">' + this.esc(t) + '</div>'; };
+    this._sincronizar();
+    if (!this._logado()) return aviso('Entre com seu usuário para ver as camadas do município.');
+    try { await this.listar(); }
+    catch (e) { return aviso(e.status === 503 ? 'As camadas vetoriais do município ainda não foram habilitadas neste ambiente.' : e.message); }
+    this._linha = null; this._resultado = null;
+    this._pintar();
+  },
+  _msgLinha(id, texto, erro) {
+    const m = document.querySelector('#cmu-folha [data-msg="' + id + '"]'); if (!m) return;
+    m.textContent = texto; m.className = erro ? 'err' : 'cdt-cinza';
+  },
+  /** o que dizer da camada ligada: carregando por área, cortada, com erro */
+  _situacao(id) {
+    const n = this._no[id], m = document.querySelector('#cmu-folha [data-sit="' + id + '"]'); if (!m) return;
+    m.textContent = !n ? '' : n.erro ? 'não carregou: ' + n.erro : n.cortou ? 'há mais de 20.000 feições nesta área: aproxime o mapa' : !n.tudo ? 'camada grande: o mapa mostra a área visível' : '';
+    m.className = n && n.erro ? 'err' : 'cdt-cinza';
+  },
+  _pintar() {
+    const folha = document.querySelector('#cmu-janela #cmu-folha'); if (!folha || !this._cfg) return;
+    const E = x => this.esc(x), cfg = this._cfg, grava = !!cfg.pode_gravar, cs = cfg.camadas, L_ = this._linha, R = this._resultado;
+    const data = v => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+    let h = '<div class="cdt-nota">Camadas vetoriais gravadas para este município. Ligue uma camada para vê-la no mapa; ligada, ela entra também em “Camadas e estilos”, onde dá para mudar o estilo, pôr rótulos e exportar em KML, Shapefile, DXF, XLSX ou CSV.</div>';
+    h += '<div id="cmu-geral" class="cdt-cinza"></div>';
+    if (R) {
+      h += '<div id="cmu-res"' + (R.parou ? ' class="parou"' : '') + '>' + (R.parou
+        ? '<b>O envio parou:</b> ' + E(R.parou) + '. A camada “' + E(R.nome) + '” ficou com ' + this.num(R.gravadas) + (R.gravadas === 1 ? ' feição' : ' feições') + ': exclua e importe de novo para tê-la inteira.'
+        : '<b>Camada “' + E(R.nome) + '” importada:</b> ' + this.num(R.gravadas) + ' de ' + this.num(R.total) + (R.total === 1 ? ' feição gravada' : ' feições gravadas') + (R.src ? ' · sistema de referência: ' + E(R.src) : '') + '.') +
+        (R.recusadas.length ? '<div>' + this.num(R.recusadas.length) + (R.recusadas.length === 1 ? ' recusada' : ' recusadas') + ' (pela ordem no arquivo):<ul>' + R.recusadas.slice(0, 20).map(x => '<li>nº ' + x.n + ': ' + E(x.motivo) + '</li>').join('') +
+          (R.recusadas.length > 20 ? '<li>… e mais ' + this.num(R.recusadas.length - 20) + '</li>' : '') + '</ul></div>' : '') + '</div>';
+    }
+    h += cs.length ? '<div style="overflow-x:auto"><table><thead><tr><th>Camada</th><th>Tipo</th><th>Feições</th><th>Atualizada</th><th></th></tr></thead><tbody>' + cs.map(c => {
+      const lig = this.noMapa(c.id);
+      let l = '<tr data-linha="' + c.id + '"><td><b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
+        '<br><span data-sit="' + c.id + '"></span><span data-msg="' + c.id + '"></span></td>' +
+        '<td>' + E(this.TIPOS[c.geometria] || c.geometria) + '</td><td>' + this.num(c.n_feicoes) + '</td><td>' + E(data(c.atualizado_em)) + (c.atualizado_por_email ? '<br><span class="cdt-cinza">' + E(c.atualizado_por_email) + '</span>' : '') + '</td>' +
+        '<td class="bt"><label class="cx" style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;margin-right:6px"><input type="checkbox" data-mapa="' + c.id + '"' + (lig ? ' checked' : '') + (c.n_feicoes ? '' : ' disabled') + '> No mapa</label>' +
+        (c.area ? '<button class="cdt-b" data-ir="' + c.id + '" title="Fecha a janela e leva o mapa até a camada">Ir até</button>' : '') +
+        '<button class="cdt-b" data-exp="' + c.id + '" title="Baixa a camada inteira em GeoJSON (SIRGAS 2000, em graus)">Exportar GeoJSON</button>' +
+        (grava ? '<button class="cdt-b" data-prop="' + c.id + '">Propriedades</button><button class="cdt-b" data-exc="' + c.id + '">Excluir</button>' : '') + '</td></tr>';
+      if (L_ && L_.id === c.id && L_.modo === 'prop')
+        l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="5"><div class="lin"><label>Nome<input type="text" id="cmup-nome" maxlength="120" value="' + E(c.nome) + '"></label><label style="flex:2">Descrição<input type="text" id="cmup-desc" maxlength="1000" value="' + E(c.descricao || '') + '"></label>' +
+          '<button class="cdt-b cdt-pri" id="cmup-gravar">Gravar</button><button class="cdt-b" data-cancela="1">Cancelar</button></div></td></tr>';
+      if (L_ && L_.id === c.id && L_.modo === 'exc')
+        l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="5"><div>Excluir a camada “' + E(c.nome) + '”: as ' + this.num(c.n_feicoes) + ' feições são apagadas e não voltam; fica só o registro de que a camada existiu, com quem excluiu e o motivo.</div>' +
+          '<div class="lin"><label>Motivo da exclusão<input type="text" id="cmux-motivo" maxlength="300"></label><button class="cdt-b cdt-pri" id="cmux-excluir">Excluir a camada</button><button class="cdt-b" data-cancela="1">Cancelar</button></div></td></tr>';
+      return l;
+    }).join('') + '</tbody></table></div>' : '<div class="cdt-aviso" id="cmu-vazio">Nenhuma camada gravada para este município' + (grava ? ': importe um arquivo abaixo.' : '.') + '</div>';
+    if (grava) {
+      h += '<div id="cmu-form"><b>Nova camada por importação de arquivo</b>' +
+        '<div class="lin"><label style="flex:2">Arquivo (GeoJSON, ou Shapefile em .zip com o .prj)<input type="file" id="cmuf-arq" accept=".geojson,.json,.zip,application/geo+json,application/json,application/zip"></label></div>' +
+        '<div class="lin"><label>Nome da camada<input type="text" id="cmuf-nome" maxlength="120"></label><label style="flex:2">Descrição (opcional)<input type="text" id="cmuf-desc" maxlength="1000"></label>' +
+        '<button class="cdt-b cdt-pri" id="cmuf-enviar">Importar</button></div><div id="cmuf-msg"></div>' +
+        '<div class="cdt-nota">As coordenadas são gravadas em SIRGAS 2000 (graus). Arquivo em outro sistema é convertido quando o próprio arquivo diz qual é (o .prj do Shapefile ou o “crs” do GeoJSON). Limites: ' +
+        this.num(cfg.limites.feicoes) + ' feições por camada, ' + this.num(cfg.limites.vertices) + ' vértices por feição e ' + this.num(cfg.limites.camadas) + ' camadas por município. A feição que não puder ser gravada é recusada com o motivo, sem impedir as demais.</div></div>';
+    } else h += '<div class="cdt-nota" id="cmu-so-leitura">Seu perfil neste município permite ver e exportar as camadas; importar, alterar e excluir pedem a permissão de gravar camadas.</div>';
+    folha.innerHTML = h;
+    cs.forEach(c => this._situacao(c.id));
+    const repinta = (id, modo) => { this._linha = modo ? { id, modo } : null; this._pintar(); };
+    folha.querySelectorAll('[data-mapa]').forEach(b => { b.onchange = () => { const id = +b.dataset.mapa; if (b.checked) this.ligar(id).then(() => this._situacao(id)); else { this.desligar(id); this._situacao(id); } }; });
+    folha.querySelectorAll('[data-ir]').forEach(b => { b.onclick = () => this.irAte(+b.dataset.ir); });
+    folha.querySelectorAll('[data-exp]').forEach(b => { b.onclick = () => this.exportar(+b.dataset.exp); });
+    folha.querySelectorAll('[data-prop]').forEach(b => { b.onclick = () => repinta(+b.dataset.prop, 'prop'); });
+    folha.querySelectorAll('[data-exc]').forEach(b => { b.onclick = () => repinta(+b.dataset.exc, 'exc'); });
+    folha.querySelectorAll('[data-cancela]').forEach(b => { b.onclick = () => repinta(null, null); });
+    const g = folha.querySelector('#cmup-gravar'); if (g) g.onclick = () => this.gravarPropriedades(L_.id);
+    const x = folha.querySelector('#cmux-excluir'); if (x) x.onclick = () => this.excluir(L_.id);
+    if (!grava) return;
+    const arq = folha.querySelector('#cmuf-arq'), nome = folha.querySelector('#cmuf-nome');
+    arq.onchange = () => { if (arq.files[0] && !nome.value.trim()) nome.value = arq.files[0].name.replace(/\.(geojson|json|zip)$/i, '').replace(/[_]+/g, ' ').slice(0, 120); };
+    folha.querySelector('#cmuf-enviar').onclick = () => this.importar();
+  },
+};
