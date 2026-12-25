@@ -47,3 +47,12 @@ test('conflito: só quando o lote foi alterado depois da hora da marcação', ()
   assert.strictEqual(O.conflito(new Date('2026-12-24T12:00:00.001Z'), f), true);
   assert.strictEqual(O.conflito('2026-12-25T00:00:00Z', f), true);
 });
+
+test('conferirChave: a chave do envio com rede é opcional; quando vem, tem de ser um UUID', () => {
+  const k = '3f2b8c1e-5a7d-4e9b-8c2f-1a2b3c4d5e6f';
+  assert.strictEqual(O.conferirChave(undefined), null); assert.strictEqual(O.conferirChave(null), null);
+  assert.strictEqual(O.conferirChave(''), null); assert.strictEqual(O.conferirChave('   '), null);          // campo vazio do formulário conta como não informado
+  assert.strictEqual(O.conferirChave(k), k); assert.strictEqual(O.conferirChave(' ' + k.toUpperCase() + ' '), k);
+  for (const ruim of ['abc', k + '0', k.slice(1), '3f2b8c1e-5a7d-0e9b-8c2f-1a2b3c4d5e6f', '3f2b8c1e-5a7d-4e9b-7c2f-1a2b3c4d5e6f', 0, 123, {}])
+    assert.throws(() => O.conferirChave(ruim), e => e.status === 400 && e.message === 'chave do envio inválida', String(ruim));
+});

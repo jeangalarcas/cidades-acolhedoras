@@ -46,6 +46,7 @@
  *          dessa hora, a resposta é 409 com { conflito: true } e só `forcar` grava por cima
  *   POST   …/plano/:id/lote/:lid/fotos aceita offline_chave e offline_feito_em (foto tirada sem rede): a hora da foto é a do aparelho e
  *          a mesma chave não guarda a foto duas vezes (não há conflito: a foto só acrescenta)
+ *          e aceita chave (foto enviada com rede): se a resposta se perde e o aplicativo reenvia pela fila, a mesma chave não guarda de novo
  *   GET    /api/recadastramento/:ibge/plano/:id/bic-pacote   admin ou o recadastrador · o BIC do plano inteiro para guardar no aparelho,
  *          SEM os campos sensíveis (dado pessoal não fica guardado no aparelho); traz também as edificações de cada lote
  *
@@ -596,13 +597,15 @@ router.post('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, (req, res, next) =>
   const lid = idDe(req.params.lid), c = req.body || {}, arq = req.file, email = quem(req);
   // foto tirada sem sinal e enviada depois (F145): a chave e a hora do aparelho vêm nos campos offline_chave e offline_feito_em
   const off = OFF.conferirOffline(F.offlineDoEnvio(c), Date.now());
+  // foto enviada com rede: o aplicativo manda a chave no campo "chave"; se a resposta se perder, o reenvio pela fila do aparelho leva a mesma chave
+  const chave = off ? off.chave : OFF.conferirChave(c.chave);
   const jaFoi = async q => {          // a mesma chave não guarda a foto duas vezes: devolve o que foi respondido da primeira vez
-    const ja = await q(`SELECT plano_id, lote_id, tipo, resultado FROM rec_offline_envios WHERE chave = $1`, [off.chave]);
+    const ja = await q(`SELECT plano_id, lote_id, tipo, resultado FROM rec_offline_envios WHERE chave = $1`, [chave]);
     if (!ja.rows[0]) return null;
     if (Number(ja.rows[0].plano_id) !== id || Number(ja.rows[0].lote_id) !== lid || ja.rows[0].tipo !== 'foto') throw erroHttp(409, 'a chave deste envio já foi usada em outro lote');
     return Object.assign({}, ja.rows[0].resultado, { repetido: true });
   };
-  if (off) { const r0 = await jaFoi(db.query.bind(db)); if (r0) return res.json(r0); }
+  if (chave) { const r0 = await jaFoi(db.query.bind(db)); if (r0) return res.json(r0); }
   if (!arq || !arq.buffer || !arq.buffer.length) throw erroHttp(400, 'nenhuma foto recebida');
   const tipo = F.conferirTipo(A.tipoDoConteudo(arq.buffer, 'foto')), alvo = B.alvoDe(c, lid), pos = R.conferirPosicao(F.posicaoDoEnvio(c)), descricao = F.descricaoDe(c.descricao);
   if (alvo.entidade === 'edificacao' && !(await db.query(`SELECT 1 ${SQL_EDIF_DO_LOTE} AND e.id = $3`, [ibge, lid, alvo.feicao_id])).rows[0]) throw erroHttp(404, 'a edificação não é deste lote');
@@ -617,7 +620,7 @@ router.post('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, (req, res, next) =>
   let r;
   try {
     r = await transacao(async q => {
-      if (off) {          // dois envios da mesma chave ao mesmo tempo: o segundo espera o primeiro e recebe a resposta dele
+      if (chave) {          // dois envios da mesma chave ao mesmo tempo: o segundo espera o primeiro e recebe a resposta dele
         await q(`SELECT 1 FROM rec_plano_lotes WHERE plano_id = $1 AND lote_id = $2 FOR UPDATE`, [id, lid]);
         const r0 = await jaFoi(q); if (r0) return r0;
       }
@@ -629,8 +632,10 @@ router.post('/:ibge/plano/:id/lote/:lid/fotos', exigirLogin, (req, res, next) =>
       const ev = await q(`INSERT INTO rec_eventos (plano_id, lote_id, tipo, observacao, lon, lat, precisao_m, por_email, em) VALUES ($1, $2, 'plano', $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now())) RETURNING id`,
         [id, lid, 'foto pelo aplicativo: ' + (alvo.entidade === 'edificacao' ? 'edificação ' + alvo.feicao_id : 'lote'), pos.lon, pos.lat, pos.precisao_m, email, em]);
       const resp = { ok: true, entidade: alvo.entidade, feicao_id: alvo.feicao_id, tamanho: arq.buffer.length, tipo, com_posicao: pos.lat != null, id: Number(f.rows[0].id), nome: a.rows[0].nome, em: f.rows[0].em };
-      if (off) await q(`INSERT INTO rec_offline_envios (cod_ibge, plano_id, lote_id, tipo, chave, feito_em, por_email, evento_id, resultado) VALUES ($1, $2, $3, 'foto', $4, $5, $6, $7, $8)`,
-        [ibge, id, lid, off.chave, off.feito_em, email, ev.rows[0].id, JSON.stringify(resp)]);
+      // o registro da chave: da foto tirada sem sinal, com a hora do aparelho e o evento (o histórico diz "sem sinal");
+      // da foto enviada com rede, com a hora do servidor e sem o evento (o histórico não a mostra como "sem sinal")
+      if (chave) await q(`INSERT INTO rec_offline_envios (cod_ibge, plano_id, lote_id, tipo, chave, feito_em, por_email, evento_id, resultado) VALUES ($1, $2, $3, 'foto', $4, COALESCE($5::timestamptz, now()), $6, $7, $8)`,
+        [ibge, id, lid, chave, off ? off.feito_em : null, email, off ? ev.rows[0].id : null, JSON.stringify(resp)]);
       return resp;
     });
   } catch (e) { await tirar(); throw e; }

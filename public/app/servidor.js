@@ -1361,13 +1361,15 @@
         if (R.vigia != null && R.pos) { corpo.lon = R.pos.lon; corpo.lat = R.pos.lat; if (R.pos.precisao_m != null) corpo.precisao_m = R.pos.precisao_m; }
       } catch (e) { diz('A foto não foi enviada: ' + e.message, true); return; }
       // sem rede (ou com a sessão vencida): a foto fica no aparelho, na fila, e segue quando a rede e o login voltarem
+      // a chave vai também no envio com rede: se a resposta se perder, a foto fica na fila com a mesma chave e o servidor não a guarda duas vezes
+      const chave = off ? off.uuid() : null;
       const guardar = async porque => {
-        await off.fotoPor(eu, V.ibge, R.plano, lid, corpo, 'image/jpeg', await b.arrayBuffer()); persistir();
+        await off.fotoPor(eu, V.ibge, R.plano, lid, corpo, 'image/jpeg', await b.arrayBuffer(), chave); persistir();
         filaTela(); if (R.fotLid === lid) recFotos(lid, 'Foto guardada no aparelho às ' + new Date().toLocaleTimeString('pt-BR') + ': ' + porque);
       };
       if (d.aparelho) { try { await guardar('será enviada quando a rede voltar.'); } catch (e) { diz('A foto não foi guardada: ' + (e.message || 'sem espaço no aparelho'), true); } return; }
       try {
-        const fd = new FormData(); fd.append('arquivo', b, 'foto.jpg'); Object.keys(corpo).forEach(k => fd.append(k, corpo[k]));
+        const fd = new FormData(); fd.append('arquivo', b, 'foto.jpg'); Object.keys(corpo).forEach(k => fd.append(k, corpo[k])); if (chave) fd.append('chave', chave);
         diz('Enviando a foto (' + kb(b.size) + ')…');
         const r = await apiRec('POST', '/plano/' + R.plano.id + '/lote/' + lid + '/fotos', fd);
         if (R.fotLid === lid) recFotos(lid, 'Foto enviada às ' + new Date().toLocaleTimeString('pt-BR') + (r.com_posicao ? ' (com a posição do aparelho).' : '.'));
