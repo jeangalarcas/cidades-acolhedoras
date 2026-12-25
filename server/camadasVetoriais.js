@@ -14,6 +14,8 @@ const MAX_CHAVE = 60, MAX_TEXTO = 2000;
 const TIPOS = { Point: 'ponto', MultiPoint: 'ponto', LineString: 'linha', MultiLineString: 'linha', Polygon: 'poligono', MultiPolygon: 'poligono' };
 const ESTADOS = ['rascunho', 'pendente', 'privado', 'publicado'];          // F036 (Luiziana nº 54, Treze de Maio nº 78)
 const ESTADOS_DO_LEITOR = ['privado', 'publicado'];                          // o que vê quem não grava camadas; sem login (consulta pública), só 'publicado'
+const ZOOM_MAX = 24;                                                         // F037: os níveis de zoom vão de 0 a 24 (o mesmo limite das colunas zoom_min e zoom_max)
+const ZOOM_CHAVES = ['zoom_min', 'zoom_max', 'zoom_fonte_min', 'zoom_fonte_max'];          // desenho (Layer) e fonte de dados (Source)
 const PROFUNDIDADE = { Point: 0, MultiPoint: 1, LineString: 1, MultiLineString: 2, Polygon: 2, MultiPolygon: 3 };      // listas dentro de listas até chegar ao par de coordenadas
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 const limpo = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
@@ -40,6 +42,42 @@ function conferirPublicacao(b) {
     out.visivel_inicial = c.visivel_inicial;
   }
   return out;
+}
+
+/** faixas de zoom da camada (F037: Luiziana nº 55 a 57; Treze de Maio nº 73, 74 e 79): a do desenho (zoom_min, zoom_max) e a da fonte de
+ *  dados (zoom_fonte_min, zoom_fonte_max). Inteiro de 0 a 24, ou null para não limitar; só o que veio no pedido entra na resposta */
+function conferirZoom(b) {
+  const c = b || {}, out = {};
+  for (const k of ZOOM_CHAVES) {
+    if (c[k] === undefined) continue;
+    if (c[k] !== null && !(Number.isInteger(c[k]) && c[k] >= 0 && c[k] <= ZOOM_MAX)) throw erroHttp(400, 'zoom inválido: número inteiro de 0 a ' + ZOOM_MAX + ', ou vazio para não limitar');
+    out[k] = c[k];
+  }
+  return out;
+}
+
+/** junta o que veio no pedido ao que está gravado e confere cada faixa: o mínimo não passa do máximo. As duas faixas não dependem uma da outra */
+function juntarZoom(atual, novo) {
+  const z = {};
+  for (const k of ZOOM_CHAVES) z[k] = novo[k] !== undefined ? novo[k] : (atual[k] == null ? null : Number(atual[k]));
+  // sem máximo não há o que comparar (e um mínimo vazio nunca é maior que nada)
+  if (z.zoom_max != null && z.zoom_min > z.zoom_max) throw erroHttp(400, 'o zoom mínimo da camada não pode ser maior que o máximo');
+  if (z.zoom_fonte_max != null && z.zoom_fonte_min > z.zoom_fonte_max) throw erroHttp(400, 'o zoom mínimo da fonte de dados não pode ser maior que o máximo');
+  return z;
+}
+
+/** a faixa da fonte de dados fica dentro do estilo da camada (estilo.fonte), como num estilo de mapa; o que não for um zoom válido vale como vazio */
+function zoomFonte(estilo) {
+  const f = (estilo && estilo.fonte) || {}, z = v => (Number.isInteger(v) && v >= 0 && v <= ZOOM_MAX ? v : null);
+  return { zoom_fonte_min: z(f.zoom_min), zoom_fonte_max: z(f.zoom_max) };
+}
+
+/** o estilo da camada com a faixa da fonte de dados trocada; o resto dele fica como está, e sem faixa a chave sai */
+function estiloComFonte(estilo, z) {
+  const e = typeof estilo === 'object' && !Array.isArray(estilo) ? Object.assign({}, estilo) : {};
+  if (z.zoom_fonte_min == null && z.zoom_fonte_max == null) delete e.fonte;
+  else e.fonte = { zoom_min: z.zoom_fonte_min, zoom_max: z.zoom_fonte_max };
+  return e;
 }
 
 /** nome do arquivo de origem (só o nome, sem pasta), ou null */
@@ -129,5 +167,5 @@ function conferirBbox(v) {
   return p;
 }
 
-module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, ESTADOS, ESTADOS_DO_LEITOR, erroHttp,
-  conferirCamada, conferirPublicacao, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
+  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };

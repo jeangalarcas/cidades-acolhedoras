@@ -8,14 +8,17 @@
  *   POST   /:ibge                              camadas_gravar · cria a camada vazia: { nome, descricao, arquivo[, estado, visivel_inicial] } (estado padrão: privado)
  *   POST   /:ibge/camada/:id/feicoes           camadas_gravar · importa até 500 feições por chamada: { feicoes: [Feature do GeoJSON, em graus] };
  *                                              o que não passa é recusado com o motivo e não impede as demais
- *   PUT    /:ibge/camada/:id                   camadas_gravar · altera as propriedades: { nome, descricao[, estado, visivel_inicial] } (nome e descrição são gravados sempre:
- *                                              descrição que não vem fica vazia; estado e visibilidade inicial que não vêm ficam como estão)
+ *   PUT    /:ibge/camada/:id                   camadas_gravar · altera as propriedades: { nome, descricao[, estado, visivel_inicial, zoom_min, zoom_max, zoom_fonte_min, zoom_fonte_max] }
+ *                                              (nome e descrição são gravados sempre: descrição que não vem fica vazia; estado, visibilidade inicial e zoom que não vêm ficam como estão)
  *   DELETE /:ibge/camada/:id                   camadas_gravar · { motivo } — apaga as feições e mantém o registro da camada, marcado como excluído
  *   GET    /:ibge/camada/:id/feicoes[?bbox=]   pesquisa ou camadas_gravar · GeoJSON das feições (até 20.000 por resposta; com bbox, só as que tocam a área)
  *   GET    /:ibge/camada/:id/exportar          pesquisa ou camadas_gravar · a camada inteira em GeoJSON (SIRGAS 2000, em graus), para baixar
  *
  * Estados de publicação (F036): rascunho e pendente só aparecem para quem grava camadas; privado, para os usuários do município com login;
  * publicado, também na consulta pública (rotas /api/publico em routes/consultaPublica.js, que usam listar e colecao daqui).
+ * Faixas de zoom (F037: Luiziana nº 55 a 57; Treze de Maio nº 73, 74 e 79): cada camada tem a faixa do desenho (zoom_min e zoom_max: em que zoom ela aparece) e a
+ * da fonte de dados (zoom_fonte_min e zoom_fonte_max, guardadas em estilo.fonte: em que zoom as feições são buscadas). Inteiros de 0 a 24, ou null para não limitar.
+ * O servidor guarda e devolve as faixas; quem desenha (o painel e a consulta pública) é que as aplica: as rotas das feições não mudam com o zoom.
  * Camada de outro município, excluída, que não existe ou que a pessoa não pode ver responde 404.
  */
 const express = require('express');
@@ -58,10 +61,10 @@ async function transacao(fn) {
   catch (e) { try { await cli.query('ROLLBACK'); } catch (_) {} throw e; }
   finally { cli.release(); }
 }
-const COLS = `c.id, c.nome, c.descricao, c.geometria, c.n_feicoes, c.campos, c.arquivo, c.estado, c.visivel_inicial, c.criado_por_email, c.criado_em, c.atualizado_por_email, c.atualizado_em`;
+const COLS = `c.id, c.nome, c.descricao, c.geometria, c.n_feicoes, c.campos, c.arquivo, c.estado, c.visivel_inicial, c.zoom_min, c.zoom_max, c.estilo, c.criado_por_email, c.criado_em, c.atualizado_por_email, c.atualizado_em`;
 const saida = r => {
   const o = { id: Number(r.id), nome: r.nome, descricao: r.descricao, geometria: r.geometria, n_feicoes: Number(r.n_feicoes), campos: r.campos || [], arquivo: r.arquivo, estado: r.estado, visivel_inicial: r.visivel_inicial,
-    criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em };
+    zoom_min: r.zoom_min, zoom_max: r.zoom_max, ...C.zoomFonte(r.estilo), criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em };
   if (r.w != null) o.area = [Number(r.w), Number(r.s), Number(r.l), Number(r.n)];
   return o;
 };
@@ -145,13 +148,18 @@ router.post('/:ibge/camada/:id/feicoes', exigirLogin, async (req, res, next) => 
 
 router.put('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) => {
   await exigir(req, ibge, 'camadas_gravar');
-  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body);
-  const { rows } = await db.query(`UPDATE cam_camadas AS c SET nome = $3, descricao = $4, atualizado_por_email = $5, atualizado_em = now(),
-                                           estado = COALESCE($6, c.estado), visivel_inicial = COALESCE($7, c.visivel_inicial)
-                                    WHERE c.cod_ibge = $1 AND c.id = $2 AND c.excluido_em IS NULL RETURNING ${COLS}`,
-    [ibge, id, d.nome, d.descricao, quem(req), p.estado === undefined ? null : p.estado, p.visivel_inicial === undefined ? null : p.visivel_inicial]);
-  if (!rows[0]) throw erroHttp(404, 'camada não encontrada');
-  res.json(saida(rows[0]));
+  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body), zn = C.conferirZoom(req.body);
+  const r = await transacao(async q => {
+    // a faixa de zoom que veio é conferida junto com a que está gravada (a linha fica travada até o fim)
+    const cam = await camadaDe(q, ibge, id, true);
+    const z = C.juntarZoom({ zoom_min: cam.zoom_min, zoom_max: cam.zoom_max, ...C.zoomFonte(cam.estilo) }, zn);
+    return (await q(`UPDATE cam_camadas AS c SET nome = $2, descricao = $3, atualizado_por_email = $4, atualizado_em = now(),
+                            estado = COALESCE($5, c.estado), visivel_inicial = COALESCE($6, c.visivel_inicial), zoom_min = $7, zoom_max = $8, estilo = $9::jsonb
+                      WHERE c.id = $1 RETURNING ${COLS}`,
+      [id, d.nome, d.descricao, quem(req), p.estado === undefined ? null : p.estado, p.visivel_inicial === undefined ? null : p.visivel_inicial,
+        z.zoom_min, z.zoom_max, JSON.stringify(C.estiloComFonte(cam.estilo, z))])).rows[0];
+  });
+  res.json(saida(r));
 }));
 
 router.delete('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) => {

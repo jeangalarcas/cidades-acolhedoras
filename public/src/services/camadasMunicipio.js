@@ -9,18 +9,23 @@
  * Publicação (F036: Luiziana nº 52 a 54; Treze de Maio nº 71, 72 e 78): cada camada tem um estado (rascunho, pendente, privado, publicado) e
  *   a marca "ligada ao abrir o mapa". Rascunho e pendente só aparecem para quem grava camadas; privado, para os usuários do município;
  *   publicado, também na consulta pública (consulta.html). A camada marcada é ligada sozinha quando o mapa do município abre.
+ * Faixas de zoom (F037: Luiziana nº 55 a 57; Treze de Maio nº 73, 74 e 79): cada camada tem a faixa do desenho (em que zoom ela aparece) e a da
+ *   fonte de dados (em que zoom as feições são buscadas no servidor), gravadas nas propriedades. Fora da faixa a camada continua ligada, mas
+ *   sem desenho e sem pedido; além do zoom máximo da fonte valem as feições buscadas para esse zoom (a área que a tela cobriria nele).
  * Servidor: /api/camadas (server/routes/camadasVetoriais.js). Importar, alterar e excluir pedem a permissão "camadas_gravar".
  * Camada de até 5.000 feições vem inteira; maior, vem a área do mapa e recarrega quando o mapa para.
  */
 window.CamadasMunicipio = {
   _cfg: null,          // a lista do servidor: { pode_gravar, limites, camadas }
   _ibge: null,         // município a que _cfg e _no pertencem
-  _no: {},             // camadas ligadas no mapa: id → { camada (L.geoJSON), d (linha da lista), tudo, cortou, erro, ctrl }
+  _no: {},             // camadas ligadas no mapa: id → { camada (L.geoJSON), d (linha da lista), tudo, cortou, erro, ctrl,
+                       //   dados (a camada pequena inteira), vista (área já buscada da grande), nivel (zoom dos dados, além do máximo da fonte) }
   _ouvindo: null, _t: null, _linha: null, _enviando: false,
   _abertoPara: null, _tentativas: 0, _relogio: null,          // município cujas camadas "ligadas ao abrir" já foram ligadas
   TUDO_ATE: 5000, MAX_BYTES: 6 * 1024 * 1024, COR: '#b3541e',
   TIPOS: { ponto: 'pontos', linha: 'linhas', poligono: 'polígonos', mista: 'mista' },
   ESTADOS: { rascunho: 'Rascunho', pendente: 'Pendente', privado: 'Privado', publicado: 'Publicado' },
+  ZOOM: [['zoom_min', 'cmup-zmin'], ['zoom_max', 'cmup-zmax'], ['zoom_fonte_min', 'cmup-fzmin'], ['zoom_fonte_max', 'cmup-fzmax']],
   QUEM_VE: { rascunho: 'só quem grava camadas', pendente: 'só quem grava camadas', privado: 'usuários do município, com login', publicado: 'todos, também na consulta pública, sem login' },
 
   esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); },
@@ -40,6 +45,20 @@ window.CamadasMunicipio = {
   /** nome do arquivo exportado: o mesmo do servidor (sem acentos nem sinais) */
   nomeArquivo(nome) {
     return (String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'camada') + '.geojson';
+  },
+
+  /* ── faixas de zoom ───────────────────────────────────────────────────── */
+  /** o que as faixas da camada fazem no zoom z: fora ('aproxime', 'afaste' ou null), de (primeiro zoom em que aparece: o maior dos dois
+   *  mínimos), ate (último: o máximo do desenho) e acima (quantos níveis o mapa está além do máximo da fonte de dados) */
+  faixa(c, z) {
+    const de = Math.max(c.zoom_min == null ? -1 : c.zoom_min, c.zoom_fonte_min == null ? -1 : c.zoom_fonte_min), ate = c.zoom_max == null ? Infinity : c.zoom_max;
+    return { fora: z < de ? 'aproxime' : z > ate ? 'afaste' : null, de, ate, acima: c.zoom_fonte_max == null ? 0 : Math.max(0, z - c.zoom_fonte_max) };
+  },
+  /** "zoom: desenho 12 a 18 · dados a partir do 10"; vazio quando a camada não tem faixa */
+  resumoZoom(c) {
+    const f = (a, b) => (a != null && b != null ? a + ' a ' + b : a != null ? 'a partir do ' + a : b != null ? 'até o ' + b : '');
+    const d = f(c.zoom_min, c.zoom_max), g = f(c.zoom_fonte_min, c.zoom_fonte_max);
+    return d || g ? 'zoom: ' + [d && 'desenho ' + d, g && 'dados ' + g].filter(Boolean).join(' · ') : '';
   },
 
   /* ── município e lista ────────────────────────────────────────────────── */
@@ -84,7 +103,7 @@ window.CamadasMunicipio = {
 
   /* ── no mapa ──────────────────────────────────────────────────────────── */
   /** as camadas ligadas, para a lista de "Camadas e estilos" (camadasMapa.js) */
-  paraPainel() { return Object.keys(this._no).map(id => ({ id: +id, nome: this._no[id].d.nome + ' (município)', camada: this._no[id].camada })); },
+  paraPainel() { return Object.keys(this._no).map(id => ({ id: +id, nome: this._no[id].d.nome + ' (município)', camada: this._no[id].camada, fora: !!this.faixa(this._no[id].d, this._mapa().getZoom()).fora })); },
   noMapa(id) { const n = this._no[id], m = this._mapa(); return !!(n && m && m.hasLayer(n.camada)); },
   desligar(id) {
     const n = this._no[id]; if (!n) return;
@@ -107,28 +126,42 @@ window.CamadasMunicipio = {
         l.bindPopup('<b>' + E(d.nome) + '</b>' + (linhas ? '<table class="cmu-pop" style="font-size:11px;margin-top:4px">' + linhas + '</table>' : ''), { maxWidth: 340 });
       },
     });
-    this._no[id] = { camada, d, tudo: d.n_feicoes <= this.TUDO_ATE, cortou: false, erro: null, ctrl: null };
+    this._no[id] = { camada, d, tudo: d.n_feicoes <= this.TUDO_ATE, cortou: false, erro: null, ctrl: null, dados: null, vista: null, nivel: null };
     camada.addTo(m);
     this._ouvir();
     await this._carregar(id);
   },
-  /** busca as feições: a camada inteira, ou só a área do mapa quando ela é grande */
+  /** põe a camada de acordo com o zoom e a área do mapa: fora da faixa, sai do desenho; dentro, busca o que falta
+   *  (a camada inteira, uma vez, ou só a área do mapa quando ela é grande) */
   async _carregar(id) {
     const n = this._no[id], m = this._mapa(); if (!n || !m) return;
+    const fx = this.faixa(n.d, m.getZoom());
+    let q = '', area = null;
+    if (fx.fora) {
+      // fora da faixa: nada é buscado e o que estava desenhado sai; a camada continua ligada
+      if (n.ctrl) n.ctrl.abort();
+      n.camada.clearLayers(); n.vista = null;
+      return;
+    }
+    if (n.tudo) {
+      if (n.ctrl || (n.dados && n.camada.getLayers().length)) return;          // a caminho, ou já desenhada
+      if (n.dados) { n.camada.addData(n.dados); return; }                      // de volta à faixa: as feições já vieram
+    } else {
+      const v = m.getBounds();
+      if (fx.acima && n.vista && n.vista.contains(v)) return;          // além do máximo da fonte valem as feições já buscadas para esta área
+      area = v.pad(0.1).pad((2 ** fx.acima - 1) / 2);                  // a área que a tela cobriria no zoom máximo da fonte
+      q = '?bbox=' + [Math.max(-180, area.getWest()), Math.max(-90, area.getSouth()), Math.min(180, area.getEast()), Math.min(90, area.getNorth())].map(x => x.toFixed(6)).join(',');
+    }
     if (n.ctrl) n.ctrl.abort();
     const ctrl = n.ctrl = new AbortController();
-    let q = '';
-    if (!n.tudo) {
-      const b = m.getBounds().pad(0.1);
-      q = '?bbox=' + [Math.max(-180, b.getWest()), Math.max(-90, b.getSouth()), Math.min(180, b.getEast()), Math.min(90, b.getNorth())].map(v => v.toFixed(6)).join(',');
-    }
     try {
       const r = await fetch(this._url('/camada/' + id + '/feicoes' + q), { headers: this._cab(), signal: ctrl.signal });
       let j = null; try { j = await r.json(); } catch (_) {}
       if (!r.ok) throw new Error((j && j.erro) || ('erro ' + r.status));
       if (this._no[id] !== n || n.ctrl !== ctrl) return;                 // desligada ou recarregada enquanto esperava
       n.camada.clearLayers(); n.camada.addData(j);
-      n.cortou = !!j.cortou; n.erro = null;
+      n.cortou = !!j.cortou; n.erro = null; n.nivel = fx.acima ? n.d.zoom_fonte_max : null;
+      if (n.tudo) n.dados = j; else n.vista = area;
     } catch (e) {
       if (e.name === 'AbortError') return;
       if (this._no[id] === n) n.erro = e.message;
@@ -136,7 +169,7 @@ window.CamadasMunicipio = {
     if (window.CamadasMapa && CamadasMapa._agendar && CamadasMapa._map) CamadasMapa._agendar();     // legenda e estilo escolhido
     this._situacao(id);
   },
-  /** quando o mapa para: confere o município e recarrega as camadas grandes para a área nova */
+  /** quando o mapa para: confere o município e põe cada camada ligada de acordo com o zoom e a área novos */
   _ouvir() {
     const m = this._mapa(); if (!m || this._ouvindo === m) return;
     this._ouvindo = m;
@@ -144,7 +177,7 @@ window.CamadasMunicipio = {
       clearTimeout(this._t);
       this._t = setTimeout(() => {
         this._sincronizar();          // se o município mudou, nada do anterior fica ligado
-        Object.keys(this._no).forEach(id => { const n = this._no[id]; if (!n.tudo && m.hasLayer(n.camada)) this._carregar(+id); });
+        Object.keys(this._no).forEach(id => { if (m.hasLayer(this._no[id].camada)) this._carregar(+id); });
       }, 400);
     });
   },
@@ -223,9 +256,15 @@ window.CamadasMunicipio = {
     const nome = document.getElementById('cmup-nome').value.trim(), descricao = document.getElementById('cmup-desc').value.trim();
     const estado = document.getElementById('cmup-estado').value, visivel_inicial = document.getElementById('cmup-vis').checked;
     if (nome.length < 2) return this._msgLinha(id, 'O nome da camada tem de 2 a 120 caracteres.', true);
+    const zoom = {};
+    for (const [k, campo] of this.ZOOM) {
+      const v = document.getElementById(campo).value.trim();
+      if (v !== '' && !/^\d+$/.test(v)) return this._msgLinha(id, 'Zoom inválido: número inteiro de 0 a 24, ou em branco para não limitar.', true);
+      zoom[k] = v === '' ? null : Number(v);
+    }
     try {
-      const r = await this._req('PUT', '/camada/' + id, { nome, descricao, estado, visivel_inicial });
-      if (this._no[id]) this._no[id].d = Object.assign({}, this._no[id].d, r);
+      const r = await this._req('PUT', '/camada/' + id, Object.assign({ nome, descricao, estado, visivel_inicial }, zoom));
+      if (this._no[id]) { this._no[id].d = Object.assign({}, this._no[id].d, r); this._carregar(id); }          // a faixa nova vale na hora
       await this.listar(); this._linha = null; this._pintar();
       if (window.CamadasMapa && CamadasMapa._agendar && CamadasMapa._map) CamadasMapa._agendar();
       this._msgLinha(id, 'Propriedades gravadas.');
@@ -251,7 +290,7 @@ window.CamadasMunicipio = {
       '#cmu-folha .cmu-publicado{background:#e3f4e8;border-color:#9fd0ad;color:#14532d}', '#cmu-folha .cmu-rascunho,#cmu-folha .cmu-pendente{background:#fff4e0;border-color:#f0c36d;color:#6b4300}', '#cmu-folha select{font:inherit;font-size:12px;padding:3px 4px}',
       '#cmu-folha .cmu-sub{background:#f6f8f7}', '#cmu-folha .cmu-sub input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;width:100%;box-sizing:border-box}',
       '#cmu-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0}', '#cmu-folha .lin label{display:flex;flex-direction:column;font-size:11px;color:#445;flex:1;min-width:180px;gap:2px}',
-      '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}',
+      '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}', '#cmu-folha .lin label.z{flex:0 0 auto;min-width:0;width:150px}',
       '#cmu-form{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin-top:12px;background:#fbfcfb}', '#cmu-form input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px}',
       '#cmu-res{border:1px solid #cfe3d6;background:#f2faf5;border-radius:6px;padding:6px 9px;margin:8px 0;font-size:12px}', '#cmu-res.parou{border-color:#f0c36d;background:#fff4e0}', '#cmu-res ul{margin:4px 0 0 18px;padding:0}'].join('\n');
     document.head.appendChild(s);
@@ -278,7 +317,11 @@ window.CamadasMunicipio = {
   /** o que dizer da camada ligada: carregando por área, cortada, com erro */
   _situacao(id) {
     const n = this._no[id], m = document.querySelector('#cmu-folha [data-sit="' + id + '"]'); if (!m) return;
-    m.textContent = !n ? '' : n.erro ? 'não carregou: ' + n.erro : n.cortou ? 'há mais de 20.000 feições nesta área: aproxime o mapa' : !n.tudo ? 'camada grande: o mapa mostra a área visível' : '';
+    const z = n && this._mapa().getZoom(), fx = n && this.faixa(n.d, z);
+    m.textContent = !n ? '' : fx.fora ? 'esta camada aparece ' + (fx.fora === 'aproxime' ? 'a partir do zoom ' + fx.de : 'até o zoom ' + fx.ate) + ' (o mapa está no ' + z + '): ' + fx.fora + ' o mapa'
+      : n.erro ? 'não carregou: ' + n.erro
+      : n.cortou ? (n.nivel != null ? 'há mais de 20.000 feições na área do zoom ' + n.nivel + ', o máximo da fonte de dados desta camada' : 'há mais de 20.000 feições nesta área: aproxime o mapa')
+      : !n.tudo ? 'camada grande: o mapa mostra a área visível' : '';
     m.className = n && n.erro ? 'err' : 'cdt-cinza';
   },
   _pintar() {
@@ -295,8 +338,9 @@ window.CamadasMunicipio = {
           (R.recusadas.length > 20 ? '<li>… e mais ' + this.num(R.recusadas.length - 20) + '</li>' : '') + '</ul></div>' : '') + '</div>';
     }
     h += cs.length ? '<div style="overflow-x:auto"><table><thead><tr><th>Camada</th><th>Tipo</th><th>Feições</th><th>Publicação</th><th>Atualizada</th><th></th></tr></thead><tbody>' + cs.map(c => {
-      const lig = this.noMapa(c.id);
+      const lig = this.noMapa(c.id), zs = this.resumoZoom(c), zv = k => (c[k] == null ? '' : c[k]);
       let l = '<tr data-linha="' + c.id + '"><td><b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
+        (zs ? '<br><span class="cdt-cinza" data-zoom="' + c.id + '">' + E(zs) + '</span>' : '') +
         '<br><span data-sit="' + c.id + '"></span><span data-msg="' + c.id + '"></span></td>' +
         '<td>' + E(this.TIPOS[c.geometria] || c.geometria) + '</td><td>' + this.num(c.n_feicoes) + '</td><td data-pub="' + c.id + '"><span class="cmu-est cmu-' + E(c.estado) + '" title="Quem vê: ' + E(this.QUEM_VE[c.estado] || '') + '">' + E(this.ESTADOS[c.estado] || c.estado) + '</span>' +
         (c.visivel_inicial ? '<br><span class="cdt-cinza">ligada ao abrir o mapa</span>' : '') + '</td><td>' + E(data(c.atualizado_em)) + (c.atualizado_por_email ? '<br><span class="cdt-cinza">' + E(c.atualizado_por_email) + '</span>' : '') + '</td>' +
@@ -306,6 +350,10 @@ window.CamadasMunicipio = {
         (grava ? '<button class="cdt-b" data-prop="' + c.id + '">Propriedades</button><button class="cdt-b" data-exc="' + c.id + '">Excluir</button>' : '') + '</td></tr>';
       if (L_ && L_.id === c.id && L_.modo === 'prop')
         l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div class="lin"><label>Nome<input type="text" id="cmup-nome" maxlength="120" value="' + E(c.nome) + '"></label><label style="flex:2">Descrição<input type="text" id="cmup-desc" maxlength="1000" value="' + E(c.descricao || '') + '"></label></div>' +
+          '<div class="lin" id="cmup-zoom">' + [['Desenho: do zoom', 'zoom_min'], ['até o zoom', 'zoom_max'], ['Dados (fonte): do zoom', 'zoom_fonte_min'], ['até o zoom', 'zoom_fonte_max']].map((x, i) =>
+            '<label class="z">' + x[0] + '<input type="text" inputmode="numeric" maxlength="4" id="' + this.ZOOM[i][1] + '" value="' + zv(x[1]) + '"></label>').join('') + '</div>' +
+          '<div class="cdt-nota" id="cmup-zoom-nota">Faixas de zoom, de 0 a 24 (em branco: sem limite). Desenho: em que zoom a camada aparece no mapa. Dados (fonte): em que zoom as feições são buscadas no servidor; ' +
+          'abaixo dela a camada não aparece e, acima, valem as feições buscadas para o zoom máximo. Zoom atual do mapa: ' + (this._mapa() ? this._mapa().getZoom() : '—') + '.</div>' +
           '<div class="lin"><label style="flex:0 0 auto;min-width:150px">Estado de publicação<select id="cmup-estado">' + Object.keys(this.ESTADOS).map(k => '<option value="' + k + '"' + (c.estado === k ? ' selected' : '') + '>' + E(this.ESTADOS[k]) + '</option>').join('') + '</select></label>' +
           '<label class="cx"><input type="checkbox" id="cmup-vis"' + (c.visivel_inicial ? ' checked' : '') + '> Ligada ao abrir o mapa</label>' +
           '<button class="cdt-b cdt-pri" id="cmup-gravar">Gravar</button><button class="cdt-b" data-cancela="1">Cancelar</button></div>' +

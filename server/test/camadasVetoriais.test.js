@@ -113,6 +113,51 @@ test('publicação: estados aceitos, visibilidade inicial e só o que veio no pe
   for (const v of ['true', 1, 0, null, 'sim']) assert.throws(() => C.conferirPublicacao({ visivel_inicial: v }), { status: 400, message: /verdadeiro ou falso/ });
 });
 
+test('faixas de zoom (F037): inteiros de 0 a 24, vazio para não limitar, e só o que veio no pedido', () => {
+  assert.strictEqual(C.ZOOM_MAX, 24);
+  for (const b of [null, undefined, 'x', {}, { nome: 'ab', zoom: 3 }]) assert.deepStrictEqual(C.conferirZoom(b), {});
+  assert.deepStrictEqual(C.conferirZoom({ zoom_min: 0, zoom_max: 24, zoom_fonte_min: 10, zoom_fonte_max: 16, outra: 1 }), { zoom_min: 0, zoom_max: 24, zoom_fonte_min: 10, zoom_fonte_max: 16 });
+  assert.deepStrictEqual(C.conferirZoom({ zoom_max: null }), { zoom_max: null });
+  assert.deepStrictEqual(C.conferirZoom({ zoom_fonte_min: null, zoom_min: 12 }), { zoom_min: 12, zoom_fonte_min: null });
+  for (const k of ['zoom_min', 'zoom_max', 'zoom_fonte_min', 'zoom_fonte_max'])
+    for (const v of [-1, 25, 12.5, '12', '', true, [12], {}, NaN, Infinity])
+      assert.throws(() => C.conferirZoom({ [k]: v }), { status: 400, message: 'zoom inválido: número inteiro de 0 a 24, ou vazio para não limitar' }, k + ' = ' + String(v));
+});
+
+test('faixas de zoom: o que veio se junta ao que está gravado, e o mínimo não passa do máximo', () => {
+  const VAZIO = { zoom_min: null, zoom_max: null, zoom_fonte_min: null, zoom_fonte_max: null };
+  assert.deepStrictEqual(C.juntarZoom({}, {}), VAZIO);
+  assert.deepStrictEqual(C.juntarZoom({ zoom_min: 12, zoom_max: 18, zoom_fonte_min: 10, zoom_fonte_max: 16 }, {}), { zoom_min: 12, zoom_max: 18, zoom_fonte_min: 10, zoom_fonte_max: 16 });
+  assert.deepStrictEqual(C.juntarZoom({ zoom_min: 12, zoom_max: 18, zoom_fonte_min: 10, zoom_fonte_max: 16 }, { zoom_max: null, zoom_fonte_min: 0 }), { zoom_min: 12, zoom_max: null, zoom_fonte_min: 0, zoom_fonte_max: 16 });
+  assert.deepStrictEqual(C.juntarZoom({ zoom_min: '12', zoom_max: undefined }, { zoom_max: 12 }), { zoom_min: 12, zoom_max: 12, zoom_fonte_min: null, zoom_fonte_max: null });       // o banco pode devolver texto; iguais valem
+  assert.deepStrictEqual(C.juntarZoom({ zoom_min: 0, zoom_fonte_max: 0 }, {}), { zoom_min: 0, zoom_max: null, zoom_fonte_min: null, zoom_fonte_max: 0 });       // zero é um zoom, não é "vazio"
+  assert.deepStrictEqual(C.juntarZoom({ zoom_min: 13, zoom_fonte_min: 9 }, {}), { zoom_min: 13, zoom_max: null, zoom_fonte_min: 9, zoom_fonte_max: null });       // só o mínimo: nada a comparar
+  assert.deepStrictEqual(C.juntarZoom({ zoom_max: 3, zoom_fonte_max: 4 }, {}), { zoom_min: null, zoom_max: 3, zoom_fonte_min: null, zoom_fonte_max: 4 });          // só o máximo
+  // as duas faixas são independentes: a dos dados pode começar depois da do desenho
+  assert.deepStrictEqual(C.juntarZoom({}, { zoom_min: 5, zoom_max: 8, zoom_fonte_min: 10, zoom_fonte_max: 12 }), { zoom_min: 5, zoom_max: 8, zoom_fonte_min: 10, zoom_fonte_max: 12 });
+  const CAM = { status: 400, message: 'o zoom mínimo da camada não pode ser maior que o máximo' }, FON = { status: 400, message: 'o zoom mínimo da fonte de dados não pode ser maior que o máximo' };
+  assert.throws(() => C.juntarZoom({}, { zoom_min: 13, zoom_max: 12 }), CAM);
+  assert.throws(() => C.juntarZoom({ zoom_max: 12 }, { zoom_min: 13 }), CAM);          // contra o que já estava gravado
+  assert.throws(() => C.juntarZoom({ zoom_min: 13 }, { zoom_max: 12 }), CAM);
+  assert.throws(() => C.juntarZoom({}, { zoom_fonte_min: 13, zoom_fonte_max: 12 }), FON);
+  assert.throws(() => C.juntarZoom({ zoom_fonte_max: 12 }, { zoom_fonte_min: 13 }), FON);
+  assert.throws(() => C.juntarZoom({ zoom_fonte_min: 1 }, { zoom_fonte_max: 0 }), FON);
+});
+
+test('faixas de zoom: a da fonte de dados fica no estilo da camada, sem mexer no resto dele', () => {
+  assert.deepStrictEqual(C.zoomFonte({ fonte: { zoom_min: 10, zoom_max: 16 }, cor: '#123' }), { zoom_fonte_min: 10, zoom_fonte_max: 16 });
+  assert.deepStrictEqual(C.zoomFonte({ fonte: { zoom_min: 0 } }), { zoom_fonte_min: 0, zoom_fonte_max: null });
+  for (const e of [null, undefined, {}, 'x', [], { fonte: null }, { fonte: 'x' }, { fonte: { zoom_min: '10', zoom_max: 12.5 } }, { fonte: { zoom_min: -1, zoom_max: 25 } }])
+    assert.deepStrictEqual(C.zoomFonte(e), { zoom_fonte_min: null, zoom_fonte_max: null }, JSON.stringify(e));
+  const antes = { cor: '#123', fonte: { zoom_min: 1, zoom_max: 2 } };
+  assert.deepStrictEqual(C.estiloComFonte(antes, { zoom_fonte_min: 10, zoom_fonte_max: null }), { cor: '#123', fonte: { zoom_min: 10, zoom_max: null } });
+  assert.deepStrictEqual(antes, { cor: '#123', fonte: { zoom_min: 1, zoom_max: 2 } });          // o objeto recebido não é alterado
+  assert.deepStrictEqual(C.estiloComFonte(antes, { zoom_fonte_min: null, zoom_fonte_max: 0 }), { cor: '#123', fonte: { zoom_min: null, zoom_max: 0 } });
+  assert.deepStrictEqual(C.estiloComFonte(antes, { zoom_fonte_min: null, zoom_fonte_max: null }), { cor: '#123' });          // sem faixa, a chave sai
+  for (const e of [null, undefined, 'x', [1]]) assert.deepStrictEqual(C.estiloComFonte(e, { zoom_fonte_min: 3, zoom_fonte_max: 4 }), { fonte: { zoom_min: 3, zoom_max: 4 } });
+  assert.deepStrictEqual(C.estiloComFonte({}, { zoom_fonte_min: null, zoom_fonte_max: null }), {});
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });

@@ -132,7 +132,7 @@ const CamadasMapa = {
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom[c._cmId] });
     });
     if (window.CamadasMunicipio) CamadasMunicipio.paraPainel().forEach(c => {     // camadas vetoriais gravadas do município (F035), enquanto ligadas
-      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['mun:' + c.id] });
+      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['mun:' + c.id] || c.fora });
     });
     if (window.CadastroMapa) CadastroMapa.camadasParaPainel().forEach(c => {     // cadastro imobiliário do município
       out.push({ id: 'cad:' + c.chave, chave: c.chave, tipo: 'cadastro', nome: c.nome, camada: c.camada, estiloPadrao: c.estilo,
