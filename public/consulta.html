@@ -33,6 +33,9 @@
     #termos .acoes { display: flex; gap: 8px; justify-content: flex-end; }
     #termos-erro { color: #b23b00; font-size: 12px; min-height: 14px; }
     #c360 { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 240px; }
+    #cvet { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 260px; max-height: 40vh; overflow: auto; }
+    #cvet label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #cvet i { display: inline-block; width: 11px; height: 11px; border: 2px solid #7c3aed; background: rgba(124,58,237,.2); flex: 0 0 auto; }
+    #cvet-msg { color: #b23b00; font-size: 12px; line-height: 15px; } .cvet-pop table { font-size: 12px; border-collapse: collapse; margin-top: 4px; } .cvet-pop th { text-align: left; color: #667; font-weight: 500; padding-right: 8px; vertical-align: top; }
     #c360 label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #c360 i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #889; }
     .ficha table { border-collapse: collapse; font-size: 12px; } .ficha th, .ficha td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #eee; vertical-align: top; } .ficha th { color: #556; font-weight: 600; }
   </style>
@@ -72,7 +75,8 @@
     const q = new URLSearchParams(location.search), m = q.get('m') || '';
     const IBGE = /^\d{7}$/.test(m) ? m : null;
     const $ = id => document.getElementById(id);
-    let info = null, mapa = null, camada = null, carregando = 0, cam360 = [], grupos360 = {};
+    let info = null, mapa = null, camada = null, carregando = 0, cam360 = [], grupos360 = {}, camVet = [], gruposVet = {};
+    const COR_VET = '#7c3aed', VET_INTEIRA = 5000;          // camada publicada de até 5.000 feições vem inteira; maior, vem a área do mapa
     const CORES360 = { terrestre: '#257de0', aerea: '#f47230' };
     const status = t => { $('status').textContent = t || ''; };
     const aviso = t => { $('aviso').textContent = t; $('aviso').style.display = 'flex'; };
@@ -145,6 +149,54 @@
       mapa.on('moveend', carregar);
       carregar();
       carregar360();
+      carregarCamadas();
+    }
+    /* camadas vetoriais que o município publicou (F036; Luiziana nº 52 a 54, Treze de Maio nº 71, 72 e 78): lista para ligar e desligar;
+       a que o município marcou "ligada ao abrir o mapa" já vem ligada. Polígonos ficam por baixo dos lotes (o clique no lote continua
+       abrindo a ficha dele); pontos e linhas, por cima */
+    async function carregarCamadas() {
+      try { camVet = (await pedir('/api/publico/' + IBGE + '/camadas')).camadas; } catch (_) { camVet = []; }
+      if (!camVet.length) return;
+      mapa.createPane('vetBaixo').style.zIndex = 390; mapa.createPane('vetAlto').style.zIndex = 450;
+      const ctl = L.control({ position: 'topleft' });
+      ctl.onAdd = () => {
+        const d = L.DomUtil.create('div'); d.id = 'cvet';
+        d.innerHTML = '<b>🗂 Camadas do município</b>' + camVet.map(c => '<label title="' + esc(c.descricao || '') + '"><input type="checkbox" data-cvet="' + c.id + '"' + (c.visivel_inicial && c.n_feicoes ? ' checked' : '') +
+          (c.n_feicoes ? '' : ' disabled') + '><i></i>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ')</label>').join('') + '<div id="cvet-msg"></div>';
+        L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+        d.querySelectorAll('[data-cvet]').forEach(b => { b.onchange = () => mostrarCamada(+b.dataset.cvet, b.checked); });
+        return d;
+      };
+      ctl.addTo(mapa);
+      camVet.filter(c => c.visivel_inicial && c.n_feicoes).forEach(c => mostrarCamada(c.id, true));
+      mapa.on('moveend', () => Object.keys(gruposVet).forEach(id => { if (gruposVet[id].porArea) buscarCamada(+id); }));
+    }
+    function mostrarCamada(id, ligar) {
+      if (gruposVet[id]) { gruposVet[id].baixo.remove(); gruposVet[id].alto.remove(); delete gruposVet[id]; }
+      if (!ligar) { $('cvet-msg').textContent = ''; return; }
+      const c = camVet.find(x => x.id === id), cs = c.campos || [];
+      const balao = (f, ly) => {
+        const pr = f.properties || {};          // os atributos na ordem do arquivo, mostrados como texto (nunca como HTML)
+        const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).slice(0, 40).map(k => '<tr><th>' + esc(k) + '</th><td>' + esc(pr[k] == null ? '—' : pr[k]) + '</td></tr>').join('');
+        ly.bindPopup('<div class="cvet-pop"><b>' + esc(c.nome) + '</b>' + (linhas ? '<table>' + linhas + '</table>' : '') + '</div>', { maxWidth: 340 });
+      };
+      const poligono = f => /Polygon/.test(f.geometry.type);
+      const baixo = L.geoJSON(null, { pane: 'vetBaixo', filter: poligono, style: { color: COR_VET, weight: 2, fillOpacity: 0.12 }, onEachFeature: balao }).addTo(mapa);
+      const alto = L.geoJSON(null, { pane: 'vetAlto', filter: f => !poligono(f), style: { color: COR_VET, weight: 3 }, onEachFeature: balao,
+        pointToLayer: (f, ll) => L.circleMarker(ll, { pane: 'vetAlto', radius: 6, color: '#fff', weight: 2, fillColor: COR_VET, fillOpacity: 1 }) }).addTo(mapa);
+      gruposVet[id] = { baixo, alto, c, porArea: c.n_feicoes > VET_INTEIRA, vez: 0 };
+      buscarCamada(id);
+    }
+    async function buscarCamada(id) {
+      const v = gruposVet[id]; if (!v) return;
+      const minha = ++v.vez; let q = '';
+      if (v.porArea) { const b = mapa.getBounds().pad(0.1); q = '?bbox=' + [Math.max(-180, b.getWest()), Math.max(-90, b.getSouth()), Math.min(180, b.getEast()), Math.min(90, b.getNorth())].map(x => x.toFixed(6)).join(','); }
+      try {
+        const j = await pedir('/api/publico/' + IBGE + '/camada/' + id + '/feicoes' + q);
+        if (gruposVet[id] !== v || minha !== v.vez) return;          // desligada ou pedida de novo enquanto esperava
+        v.baixo.clearLayers(); v.alto.clearLayers(); v.baixo.addData(j); v.alto.addData(j);
+        $('cvet-msg').textContent = j.cortou ? 'Há feições demais nesta área em “' + v.c.nome + '”: aproxime o mapa.' : '';
+      } catch (e) { if (gruposVet[id] === v && minha === v.vez) $('cvet-msg').textContent = 'Não foi possível carregar “' + v.c.nome + '”: ' + e.message; }
     }
     /* imagens 360° das camadas que o município abriu ao público (F079; Planalto nº 20) */
     async function carregar360() {

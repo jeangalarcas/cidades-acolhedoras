@@ -4,15 +4,19 @@
  *
  * /api/camadas (login):
  *   GET    /:ibge                              pesquisa ou camadas_gravar · as camadas do município, com a área que ocupam, e o que o usuário pode
- *   POST   /:ibge                              camadas_gravar · cria a camada vazia: { nome, descricao, arquivo }
+ *                                              (quem não grava camadas só recebe as de estado privado ou publicado)
+ *   POST   /:ibge                              camadas_gravar · cria a camada vazia: { nome, descricao, arquivo[, estado, visivel_inicial] } (estado padrão: privado)
  *   POST   /:ibge/camada/:id/feicoes           camadas_gravar · importa até 500 feições por chamada: { feicoes: [Feature do GeoJSON, em graus] };
  *                                              o que não passa é recusado com o motivo e não impede as demais
- *   PUT    /:ibge/camada/:id                   camadas_gravar · altera as propriedades: { nome, descricao } (as duas são gravadas: descrição que não vem fica vazia)
+ *   PUT    /:ibge/camada/:id                   camadas_gravar · altera as propriedades: { nome, descricao[, estado, visivel_inicial] } (nome e descrição são gravados sempre:
+ *                                              descrição que não vem fica vazia; estado e visibilidade inicial que não vêm ficam como estão)
  *   DELETE /:ibge/camada/:id                   camadas_gravar · { motivo } — apaga as feições e mantém o registro da camada, marcado como excluído
  *   GET    /:ibge/camada/:id/feicoes[?bbox=]   pesquisa ou camadas_gravar · GeoJSON das feições (até 20.000 por resposta; com bbox, só as que tocam a área)
  *   GET    /:ibge/camada/:id/exportar          pesquisa ou camadas_gravar · a camada inteira em GeoJSON (SIRGAS 2000, em graus), para baixar
  *
- * Camada de outro município, excluída ou que não existe responde 404.
+ * Estados de publicação (F036): rascunho e pendente só aparecem para quem grava camadas; privado, para os usuários do município com login;
+ * publicado, também na consulta pública (rotas /api/publico em routes/consultaPublica.js, que usam listar e colecao daqui).
+ * Camada de outro município, excluída, que não existe ou que a pessoa não pode ver responde 404.
  */
 const express = require('express');
 const router = express.Router();
@@ -41,47 +45,58 @@ const rota = fn => async (req, res) => {
   try { await fn(req, res, parseInt(s, 10), id); } catch (e) { falha(res, e); }
 };
 async function exigir(req, ibge, recurso) { if (!(await PERM.pode(req, ibge, recurso))) throw erroHttp(403, PERM.texto403(recurso)); }
-/** ler: quem pesquisa no município ou quem grava camadas (um perfil só com "camadas_gravar" também vê o que grava) */
-async function exigirLer(req, ibge) { if (!(await PERM.pode(req, ibge, 'pesquisa')) && !(await PERM.pode(req, ibge, 'camadas_gravar'))) throw erroHttp(403, PERM.texto403('pesquisa')); }
+/** ler: quem pesquisa no município ou quem grava camadas (um perfil só com "camadas_gravar" também vê o que grava).
+ *  Devolve os estados de publicação que a pessoa vê: null (todos) para quem grava; privado e publicado para os demais */
+async function exigirLer(req, ibge) {
+  if (await PERM.pode(req, ibge, 'camadas_gravar')) return null;
+  if (!(await PERM.pode(req, ibge, 'pesquisa'))) throw erroHttp(403, PERM.texto403('pesquisa'));
+  return C.ESTADOS_DO_LEITOR;
+}
 async function transacao(fn) {
   const cli = await db.connect();
   try { await cli.query('BEGIN'); const r = await fn(cli.query.bind(cli)); await cli.query('COMMIT'); return r; }
   catch (e) { try { await cli.query('ROLLBACK'); } catch (_) {} throw e; }
   finally { cli.release(); }
 }
-const COLS = `c.id, c.nome, c.descricao, c.geometria, c.n_feicoes, c.campos, c.arquivo, c.criado_por_email, c.criado_em, c.atualizado_por_email, c.atualizado_em`;
+const COLS = `c.id, c.nome, c.descricao, c.geometria, c.n_feicoes, c.campos, c.arquivo, c.estado, c.visivel_inicial, c.criado_por_email, c.criado_em, c.atualizado_por_email, c.atualizado_em`;
 const saida = r => {
-  const o = { id: Number(r.id), nome: r.nome, descricao: r.descricao, geometria: r.geometria, n_feicoes: Number(r.n_feicoes), campos: r.campos || [], arquivo: r.arquivo,
+  const o = { id: Number(r.id), nome: r.nome, descricao: r.descricao, geometria: r.geometria, n_feicoes: Number(r.n_feicoes), campos: r.campos || [], arquivo: r.arquivo, estado: r.estado, visivel_inicial: r.visivel_inicial,
     criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em };
   if (r.w != null) o.area = [Number(r.w), Number(r.s), Number(r.l), Number(r.n)];
   return o;
 };
-/** a camada do município, viva; senão 404 */
-async function camadaDe(q, ibge, id, travar) {
-  const r = (await q(`SELECT ${COLS} FROM cam_camadas c WHERE c.cod_ibge = $1 AND c.id = $2 AND c.excluido_em IS NULL${travar ? ' FOR UPDATE' : ''}`, [ibge, id])).rows[0];
+/** a camada do município, viva e num dos estados que a pessoa vê (estados nulo: todos); senão 404 */
+async function camadaDe(q, ibge, id, travar, estados) {
+  const r = (await q(`SELECT ${COLS} FROM cam_camadas c WHERE c.cod_ibge = $1 AND c.id = $2 AND c.excluido_em IS NULL AND ($3::text[] IS NULL OR c.estado = ANY($3))${travar ? ' FOR UPDATE' : ''}`, [ibge, id, estados || null])).rows[0];
   if (!r) throw erroHttp(404, 'camada não encontrada');
   return r;
 }
 
-router.get('/:ibge', exigirLogin, rota(async (req, res, ibge) => {
-  await exigirLer(req, ibge);
+/** as camadas vivas do município, nos estados pedidos (nulo: todos), com a área que as feições ocupam */
+async function listar(ibge, estados) {
   const { rows } = await db.query(
     `SELECT ${COLS}, a.w, a.s, a.l, a.n
        FROM cam_camadas c
        LEFT JOIN LATERAL (SELECT extensions.ST_XMin(e) AS w, extensions.ST_YMin(e) AS s, extensions.ST_XMax(e) AS l, extensions.ST_YMax(e) AS n
                             FROM (SELECT extensions.ST_Extent(f.geom) AS e FROM cam_feicoes f WHERE f.camada_id = c.id) x) a ON true
-      WHERE c.cod_ibge = $1 AND c.excluido_em IS NULL ORDER BY c.ordem, lower(c.nome), c.id`, [ibge]);
-  res.set('Cache-Control', 'no-store').json({ habilitado: true, pode_gravar: await PERM.pode(req, ibge, 'camadas_gravar'),
-    limites: { camadas: C.MAX_CAMADAS, feicoes: C.MAX_FEICOES, por_chamada: C.MAX_POR_CHAMADA, vertices: C.MAX_VERTICES }, camadas: rows.map(saida) });
+      WHERE c.cod_ibge = $1 AND c.excluido_em IS NULL AND ($2::text[] IS NULL OR c.estado = ANY($2)) ORDER BY c.ordem, lower(c.nome), c.id`, [ibge, estados || null]);
+  return rows.map(saida);
+}
+
+router.get('/:ibge', exigirLogin, rota(async (req, res, ibge) => {
+  const estados = await exigirLer(req, ibge);
+  res.set('Cache-Control', 'no-store').json({ habilitado: true, pode_gravar: estados === null, estados: C.ESTADOS,
+    limites: { camadas: C.MAX_CAMADAS, feicoes: C.MAX_FEICOES, por_chamada: C.MAX_POR_CHAMADA, vertices: C.MAX_VERTICES }, camadas: await listar(ibge, estados) });
 }));
 
 router.post('/:ibge', exigirLogin, rota(async (req, res, ibge) => {
   await exigir(req, ibge, 'camadas_gravar');
-  const d = C.conferirCamada(req.body), arquivo = C.conferirArquivo((req.body || {}).arquivo), email = quem(req);
+  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body), arquivo = C.conferirArquivo((req.body || {}).arquivo), email = quem(req);
   const n = await db.query(`SELECT count(*)::int AS n FROM cam_camadas WHERE cod_ibge = $1 AND excluido_em IS NULL`, [ibge]);
   if (n.rows[0].n >= C.MAX_CAMADAS) throw erroHttp(409, 'limite de ' + C.MAX_CAMADAS + ' camadas por município');
-  const { rows } = await db.query(`INSERT INTO cam_camadas AS c (cod_ibge, nome, descricao, arquivo, criado_por_email, atualizado_por_email) VALUES ($1, $2, $3, $4, $5, $5) RETURNING ${COLS}`,
-    [ibge, d.nome, d.descricao, arquivo, email]);
+  const { rows } = await db.query(`INSERT INTO cam_camadas AS c (cod_ibge, nome, descricao, arquivo, criado_por_email, atualizado_por_email, estado, visivel_inicial)
+                                   VALUES ($1, $2, $3, $4, $5, $5, COALESCE($6, 'privado'), COALESCE($7, false)) RETURNING ${COLS}`,
+    [ibge, d.nome, d.descricao, arquivo, email, p.estado === undefined ? null : p.estado, p.visivel_inicial === undefined ? null : p.visivel_inicial]);
   res.status(201).json(saida(rows[0]));
 }));
 
@@ -130,9 +145,11 @@ router.post('/:ibge/camada/:id/feicoes', exigirLogin, async (req, res, next) => 
 
 router.put('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) => {
   await exigir(req, ibge, 'camadas_gravar');
-  const d = C.conferirCamada(req.body);
-  const { rows } = await db.query(`UPDATE cam_camadas AS c SET nome = $3, descricao = $4, atualizado_por_email = $5, atualizado_em = now()
-                                    WHERE c.cod_ibge = $1 AND c.id = $2 AND c.excluido_em IS NULL RETURNING ${COLS}`, [ibge, id, d.nome, d.descricao, quem(req)]);
+  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body);
+  const { rows } = await db.query(`UPDATE cam_camadas AS c SET nome = $3, descricao = $4, atualizado_por_email = $5, atualizado_em = now(),
+                                           estado = COALESCE($6, c.estado), visivel_inicial = COALESCE($7, c.visivel_inicial)
+                                    WHERE c.cod_ibge = $1 AND c.id = $2 AND c.excluido_em IS NULL RETURNING ${COLS}`,
+    [ibge, id, d.nome, d.descricao, quem(req), p.estado === undefined ? null : p.estado, p.visivel_inicial === undefined ? null : p.visivel_inicial]);
   if (!rows[0]) throw erroHttp(404, 'camada não encontrada');
   res.json(saida(rows[0]));
 }));
@@ -150,8 +167,8 @@ router.delete('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) 
 }));
 
 /** GeoJSON das feições da camada (8 casas, cerca de 1 mm; sem "crs" dentro de cada geometria); com área, só as que a tocam */
-async function colecao(ibge, id, bbox, limite) {
-  await camadaDe(db.query.bind(db), ibge, id, false);
+async function colecao(ibge, id, bbox, limite, estados) {
+  await camadaDe(db.query.bind(db), ibge, id, false, estados);
   const par = [id], onde = [];
   if (bbox) { par.push(bbox[0], bbox[1], bbox[2], bbox[3]); onde.push(`f.geom OPERATOR(extensions.&&) extensions.ST_MakeEnvelope($2, $3, $4, $5, 4674)`); }
   par.push(limite + 1);
@@ -161,17 +178,18 @@ async function colecao(ibge, id, bbox, limite) {
 }
 
 router.get('/:ibge/camada/:id/feicoes', exigirLogin, rota(async (req, res, ibge, id) => {
-  await exigirLer(req, ibge);
-  const c = await colecao(ibge, id, C.conferirBbox(req.query.bbox), MAX_RESPOSTA);
+  const estados = await exigirLer(req, ibge);
+  const c = await colecao(ibge, id, C.conferirBbox(req.query.bbox), MAX_RESPOSTA, estados);
   res.set('Cache-Control', 'no-store').json({ type: 'FeatureCollection', cortou: c.cortou, features: c.features });
 }));
 
 router.get('/:ibge/camada/:id/exportar', exigirLogin, rota(async (req, res, ibge, id) => {
-  await exigirLer(req, ibge);
-  const cam = await camadaDe(db.query.bind(db), ibge, id, false);
-  const c = await colecao(ibge, id, null, C.MAX_FEICOES);
+  const estados = await exigirLer(req, ibge);
+  const cam = await camadaDe(db.query.bind(db), ibge, id, false, estados);
+  const c = await colecao(ibge, id, null, C.MAX_FEICOES, estados);
   res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'application/geo+json; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + C.nomeArquivo(cam.nome) + '"' })
     .send(JSON.stringify({ type: 'FeatureCollection', name: cam.nome, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::4674' } }, features: c.features.map(f => ({ type: 'Feature', properties: f.properties, geometry: f.geometry })) }));
 }));
 
 module.exports = router;
+module.exports._h = { listar, colecao };          // a consulta pública serve as camadas publicadas (routes/consultaPublica.js)
