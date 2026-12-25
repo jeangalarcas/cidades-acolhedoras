@@ -131,6 +131,9 @@ window.Recadastramento = {
         '<label style="flex:1;min-width:240px">Descrição <input type="text" id="rec-pdesc" maxlength="1000" style="width:100%" value="' + E(d.descricao || '') + '"' + ro + '></label></div>' +
       (adm ? '<div class="sa-estado" id="rec-pest" role="status" aria-live="polite"></div>' : '') + '<div id="rec-pconf"></div></div>' +
       '<div class="rec-cx"><b>Andamento</b>' + this._barra(d.resumo) + this._grafico(d.serie, d.resumo.total) + '</div>' +
+      // conferência do fiscal (F145, NP50): o resultado mais recente de cada lote, registrado pelo aplicativo
+      (d.conferencias && d.conferencias.conferidos ? '<div class="rec-cx" id="rec-pconfs"><b>Conferência do fiscal</b> <span class="cdt-cinza">(' + d.conferencias.conferidos + ' de ' + d.conferencias.total + ' lotes conferidos; vale a mais recente de cada lote)</span><div class="rec-lin">' +
+        (this._cfg.conferencias || []).map(k => '<span><i class="rec-cor" style="background:' + k.cor + '"></i>' + E(k.sinal + ' ' + k.nome) + ' <b>' + (k.id === 'sem' ? d.conferencias.sem : d.conferencias.por_resultado[k.id] || 0) + '</b></span>').join('') + '</div></div>' : '') +
       '<div class="rec-cx"><div class="rec-lin"><b>Lotes do plano</b><select id="rec-pfil"><option value="">todas as etapas</option>' + this._cfg.etapas.map(e => '<option value="' + e.id + '">' + E(e.nome) + '</option>').join('') + '</select>' +
         '<input type="text" id="rec-pbusca" placeholder="inscrição ou código" style="width:170px"><span style="flex:1"></span>' +
         (adm && ab ? '<button class="cdt-b" id="rec-pclique">＋ Incluir lotes pelo clique no mapa</button>' + (n ? '<button class="cdt-b" id="rec-pcons">＋ Incluir os ' + n + ' lotes da última consulta</button>' : '') : '') + '</div>' +
@@ -187,6 +190,14 @@ window.Recadastramento = {
     }
   },
 
+  /** a conferência mais recente do fiscal num lote: sinal e nome do resultado, a observação, quando e quem */
+  _conferencia(k) {
+    if (!k) return '';
+    const c = (this._cfg.conferencias || []).find(y => y.id === k.resultado) || { sinal: '', nome: k.resultado, cor: '#999' };
+    return '<i class="rec-cor" style="background:' + c.cor + '"></i>' + this.esc(c.sinal + ' ' + c.nome) + (k.observacao ? ' — ' + this.esc(k.observacao) : '') +
+      ' <span class="cdt-cinza">' + new Date(k.em).toLocaleString('pt-BR') + ' · ' + this.esc(k.por_email || '') + (k.sem_sinal ? ' · sem sinal' : '') + '</span>' +
+      (k.desatualizada ? ' <span class="rec-err" title="a etapa ou a observação do lote mudou depois desta conferência">(o lote mudou depois)</span>' : '');
+  },
   /** tabela de lotes: etapa e observação gravam ao mudar (o recadastrador e o administrador, com o plano aberto) */
   _lotes() {
     const d = this._d, el = document.getElementById('rec-plotes'); if (!el || !d) return;
@@ -194,11 +205,12 @@ window.Recadastramento = {
     const pode = d.pode_marcar, adm = this._cfg.admin && d.situacao === 'aberto';
     const l = d.lotes.filter(x => (!fil || x.etapa === fil) && (!b || (String(x.inscricao || '') + ' ' + String(x.cod_lote || '') + ' ' + x.lote_id).toLowerCase().includes(b)));
     const vis = l.slice(0, 300);
-    el.innerHTML = '<table class="rec-t" id="rec-tl"><thead><tr><th>Lote</th><th>Inscrição</th><th>Código</th><th>Etapa</th><th>Observação</th><th>Atualizado</th><th></th></tr></thead><tbody>' +
+    el.innerHTML = '<table class="rec-t" id="rec-tl"><thead><tr><th>Lote</th><th>Inscrição</th><th>Código</th><th>Etapa</th><th>Observação</th><th>Atualizado</th><th>Conferência do fiscal</th><th></th></tr></thead><tbody>' +
       vis.map(x => '<tr data-lid="' + x.lote_id + '"><td>' + x.lote_id + (x.retirado ? ' <span class="rec-err" title="o lote saiu do cadastro">(retirado do cadastro)</span>' : '') + '</td><td>' + E(x.inscricao || '—') + '</td><td>' + E(x.cod_lote || '—') + '</td>' +
         '<td><i class="rec-cor" style="background:' + this._etapa(x.etapa).cor + '"></i>' + (pode ? '<select data-k="etapa">' + this._cfg.etapas.map(e => '<option value="' + e.id + '"' + (e.id === x.etapa ? ' selected' : '') + '>' + E(e.nome) + '</option>').join('') + '</select>' : E(this._etapa(x.etapa).nome)) + '</td>' +
         '<td>' + (pode ? '<input type="text" data-k="obs" maxlength="500" style="width:180px" value="' + E(x.observacao || '') + '">' : E(x.observacao || '')) + '</td>' +
         '<td class="cdt-cinza">' + (x.atualizado_por_email ? new Date(x.atualizado_em).toLocaleString('pt-BR') + ' · ' + E(x.atualizado_por_email) : '') + ' <span data-k="est"></span></td>' +
+        '<td data-k="conf">' + this._conferencia(x.conferencia) + '</td>' +
         '<td style="white-space:nowrap">' + (x.lat != null ? '<button class="cdt-b" data-rver title="Ver no mapa">📍</button>' : '') + (adm ? ' <button class="cdt-b" data-rtirar title="Tirar do plano">Tirar</button>' : '') + '</td></tr>').join('') + '</tbody></table>' +
       (l.length > vis.length ? '<div class="cdt-nota">Mostrando 300 de ' + l.length + ' lotes: use o filtro ou a busca.</div>' : '') + (l.length ? '' : '<div class="cdt-nota">Nenhum lote com este filtro.</div>');
     el.querySelectorAll('tr[data-lid]').forEach(tr => {
@@ -208,6 +220,7 @@ window.Recadastramento = {
         est.textContent = 'Salvando…'; est.className = '';
         try { const r = await this._req('PUT', '/plano/' + d.id + '/lote/' + lid, c); Object.assign(x, { etapa: c.etapa, observacao: c.observacao.trim() || null });
           est.textContent = r.nada ? '' : 'Salvo às ' + new Date().toLocaleTimeString('pt-BR'); est.className = 'rec-ok';
+          if (!r.nada && x.conferencia) { x.conferencia.desatualizada = true; tr.querySelector('[data-k="conf"]').innerHTML = this._conferencia(x.conferencia); }          // a conferência do fiscal falava do lote como estava antes
           tr.querySelector('.rec-cor').style.background = this._etapa(c.etapa).cor; this._pintarLote(lid, c.etapa); }
         catch (e) { est.textContent = 'Não foi salvo: ' + e.message; est.className = 'rec-err'; }
       };

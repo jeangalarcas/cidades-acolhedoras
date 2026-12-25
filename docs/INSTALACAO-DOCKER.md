@@ -112,7 +112,7 @@ Guarde as cópias fora do servidor.
 
 Ambiente de teste: Ubuntu 24.04, Docker Engine 29.10.1, Docker Compose v5.8.1. Imagens `postgis/postgis:17-3.5` (PostgreSQL 17.5, PostGIS 3.5.2), `node:24-alpine` (Node.js 24.24.0) e `nginx:stable-alpine` (Nginx 1.30.9). O teste `t_docker.py` sobe este `docker-compose.yml` sem mudança e confere:
 
-- todas as migrações de `docker/banco/ordem.txt` aplicadas na criação (49 no teste de 24/12/2026, com a do envio adiado do recadastramento), PostGIS no esquema `extensions`, e nenhuma migração aplicada de novo quando os contêineres são recriados;
+- todas as migrações de `docker/banco/ordem.txt` aplicadas na criação (50 no teste de 24/12/2026, com a da conferência do fiscal no recadastramento), PostGIS no esquema `extensions`, e nenhuma migração aplicada de novo quando os contêineres são recriados;
 - a API sem usuário root e saudável;
 - os endereços trocados no painel;
 - `/api/` pelo Nginx, com o IP do navegador na auditoria (um `X-Forwarded-For` falso mandado pelo navegador é ignorado);
