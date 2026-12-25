@@ -232,6 +232,8 @@ window.NuvemPontos = {
       },
       render(gl, args) {
         if (!self._renderer) return;
+        // modo globo (F056): enquanto o mapa é esfera (abaixo do zoom 12) a matriz é a do globo; os pontos, postos no plano, não são desenhados nem lidos
+        if (args.defaultProjectionData.projectionTransition > 0) return;
         const m = args.defaultProjectionData.mainMatrix, chave = Array.prototype.join.call(m, ',');
         self._M = Float64Array.from(m);
         if (chave !== self._mAnt) { self._mAnt = chave; self._agendar(); }

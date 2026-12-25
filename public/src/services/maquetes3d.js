@@ -69,6 +69,8 @@ window.Maquetes3D = {
       },
       render(gl, args) {
         const T = self._T; if (!self._renderer) return;
+        // modo globo (F056): enquanto o mapa é esfera (abaixo do zoom 12) a matriz é a do globo, não a do plano em que a peça foi posta
+        if (args.defaultProjectionData.projectionTransition > 0) return;
         const principal = new T.Matrix4().fromArray(args.defaultProjectionData.mainMatrix);
         for (const e of self._els.values()) {
           if (!e.cena || !e.d.visivel || !self._ligadas.has(e.d.maquete_id)) continue;
