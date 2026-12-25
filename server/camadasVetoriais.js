@@ -11,6 +11,7 @@ const MAX_POR_CHAMADA = 500;       // feições por envio (a importação manda 
 const MAX_VERTICES = 20000;        // vértices por feição (o mesmo da importação para o cadastro)
 const MAX_CAMPOS = 80;             // atributos por feição
 const MAX_CHAVE = 60, MAX_TEXTO = 2000;
+const MAX_NOME_CAMPO = 80;         // nome de apresentação de um campo (F038)
 const TIPOS = { Point: 'ponto', MultiPoint: 'ponto', LineString: 'linha', MultiLineString: 'linha', Polygon: 'poligono', MultiPolygon: 'poligono' };
 const ESTADOS = ['rascunho', 'pendente', 'privado', 'publicado'];          // F036 (Luiziana nº 54, Treze de Maio nº 78)
 const ESTADOS_DO_LEITOR = ['privado', 'publicado'];                          // o que vê quem não grava camadas; sem login (consulta pública), só 'publicado'
@@ -78,6 +79,45 @@ function estiloComFonte(estilo, z) {
   if (z.zoom_fonte_min == null && z.zoom_fonte_max == null) delete e.fonte;
   else e.fonte = { zoom_min: z.zoom_fonte_min, zoom_max: z.zoom_fonte_max };
   return e;
+}
+
+/** nomes de apresentação dos campos (F038: Luiziana nº 60): { chave do campo: nome }. As chaves são as da camada e não mudam;
+ *  nome vazio ou nulo tira o nome daquele campo. Devolve a lista nova inteira, ou undefined quando não veio no pedido (fica como está) */
+function conferirNomes(v, campos) {
+  if (v === undefined) return undefined;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw erroHttp(400, 'os nomes de apresentação vêm como { chave do campo: nome }');
+  const out = {};
+  for (const k of Object.keys(v)) {
+    if (!campos.includes(k)) throw erroHttp(400, 'campo desconhecido nesta camada: ' + limpo(k, MAX_CHAVE));
+    if (v[k] == null) continue;
+    const n = typeof v[k] === 'string' ? limpo(v[k], MAX_NOME_CAMPO + 1) : null;
+    if (n == null || n.length > MAX_NOME_CAMPO) throw erroHttp(400, 'o nome de apresentação é um texto de até ' + MAX_NOME_CAMPO + ' caracteres');
+    if (n) out[k] = n;
+  }
+  return out;
+}
+
+/** os nomes de apresentação ficam no estilo da camada (estilo.nomes); o que não for texto com conteúdo não vale */
+function nomesDe(estilo) {
+  const n = estilo && estilo.nomes, out = {};
+  if (n && typeof n === 'object' && !Array.isArray(n)) for (const k of Object.keys(n)) if (typeof n[k] === 'string' && n[k]) out[k] = n[k];
+  return out;
+}
+
+/** o estilo da camada com os nomes de apresentação trocados; o resto dele fica como está, e sem nomes a chave sai */
+function estiloComNomes(estilo, nomes) {
+  const e = typeof estilo === 'object' && !Array.isArray(estilo) ? Object.assign({}, estilo) : {};
+  if (Object.keys(nomes).length) e.nomes = nomes; else delete e.nomes;
+  return e;
+}
+
+/** edição dos atributos de uma feição (F038: Luiziana nº 58, Treze de Maio nº 75): só as chaves que vieram mudam, e têm de ser campos
+ *  da camada; os valores são tratados como na importação. Devolve { propriedades (as da feição, já alteradas), mudou } */
+function alterarPropriedades(atuais, novas, campos) {
+  if (!novas || typeof novas !== 'object' || Array.isArray(novas) || !Object.keys(novas).length) throw erroHttp(400, 'informe os atributos a alterar: { chave do campo: valor }');
+  for (const k of Object.keys(novas)) if (!campos.includes(k)) throw erroHttp(400, 'campo desconhecido nesta camada: ' + limpo(k, MAX_CHAVE));
+  const propriedades = Object.assign({}, atuais, conferirPropriedades(novas).valores);
+  return { propriedades, mudou: JSON.stringify(propriedades) !== JSON.stringify(atuais) };
 }
 
 /** nome do arquivo de origem (só o nome, sem pasta), ou null */
@@ -168,4 +208,4 @@ function conferirBbox(v) {
 }
 
 module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
-  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
