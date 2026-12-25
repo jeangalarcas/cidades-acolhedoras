@@ -6,6 +6,8 @@
  *   POST /:ibge/aceite          { versao } → { chave }  (a chave fica no navegador e vai no cabeçalho X-Aceite-Termos)
  *   GET  /:ibge/lotes?bbox=     contornos dos lotes da área (sem atributos: a ficha pública diz o que é aberto)   — exige aceite
  *   GET  /:ibge/busca?q=        pesquisa só pelos campos públicos do lote                                          — exige aceite
+ *   GET  /:ibge/camadas         camadas vetoriais do município em estado "publicado" (F036), sem quem criou ou alterou      — exige aceite
+ *   GET  /:ibge/camada/:id/feicoes[?bbox=]  feições de uma camada publicada (até 5.000 por resposta)                      — exige aceite
  *   A ficha pública do lote e da edificação (/api/cadastro/:ibge/publico/lote|edificacao/:id, PR #63) também exige o aceite.
  *   Anexos, fotos e documentos nunca são públicos (F019), então a consulta pública não serve imagens nem documentos.
  * Administração (/api/cadastro, permissão "configuração" do perfil, ou administrador):
@@ -21,6 +23,8 @@ const T = require('../termos');
 const PERM = require('../permissoes');
 const PUB = require('../publicoCadastro');
 const AUD = require('../auditoria');
+const CV = require('../camadasVetoriais');
+const CAM = require('./camadasVetoriais')._h;
 
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 const ibgeDe = req => { const s = String(req.params.ibge || ''); if (!/^\d{7}$/.test(s)) throw erroHttp(400, 'código IBGE inválido'); return parseInt(s, 10); };
@@ -34,7 +38,7 @@ const rota = fn => async (req, res) => {
 };
 const limite = (req, tipo, n) => require('./solicitacoes').h.limite(req, 'consulta-' + tipo, n);
 const FRONT = () => (process.env.SGA_FRONT_URL || 'https://cidades-acolhedoras.vercel.app').replace(/\/$/, '');
-const MAX_GRAU = 0.03, MAX_LOTES = 3000, TEXTO_MIN = 20, TEXTO_MAX = 20000;
+const MAX_GRAU = 0.03, MAX_LOTES = 3000, TEXTO_MIN = 20, TEXTO_MAX = 20000, MAX_FEICOES_CAMADA = 5000;
 const caixas = new Map();      // área ocupada pelos lotes do município (10 minutos)
 async function caixa(ibge) {
   const c = caixas.get(ibge); if (c && c.ate > Date.now()) return c.v;
@@ -88,6 +92,20 @@ publico.get('/:ibge/busca', T.exigirAceite, rota(async (req, res, ibge) => {
                                      FROM cad_lotes WHERE cod_ibge = $1 AND (${cond}) ORDER BY ${porInsc ? 'inscricao' : 'cod_lote'}, id LIMIT 10`, [ibge, q.replace(/[%_]/g, '') + '%']);
   res.json({ lotes: rows.map(l => Object.assign({ id: Number(l.id), centro: [Number(l.x), Number(l.y)] }, PUB.filtrar({ inscricao: l.inscricao, cod_lote: l.cod_lote }, pub))) });
 }));
+/* camadas vetoriais publicadas (F036; Luiziana nº 52 a 54, Treze de Maio nº 71, 72 e 78): só o estado "publicado" sai daqui */
+publico.get('/:ibge/camadas', T.exigirAceite, rota(async (req, res, ibge) => {
+  limite(req, 'camadas', 300);
+  const cs = await CAM.listar(ibge, ['publicado']);
+  res.set('Cache-Control', 'no-store').json({ camadas: cs.map(c => ({ id: c.id, nome: c.nome, descricao: c.descricao, geometria: c.geometria, n_feicoes: c.n_feicoes, campos: c.campos,
+    visivel_inicial: c.visivel_inicial, area: c.area || null })) });
+}));
+publico.get('/:ibge/camada/:id/feicoes', T.exigirAceite, rota(async (req, res, ibge) => {
+  if (!/^[1-9]\d{0,14}$/.test(String(req.params.id))) throw erroHttp(400, 'camada inválida');
+  const bbox = CV.conferirBbox(req.query.bbox);
+  limite(req, 'feicoes', 600);
+  const c = await CAM.colecao(ibge, Number(req.params.id), bbox, MAX_FEICOES_CAMADA, ['publicado']);
+  res.set('Cache-Control', 'no-store').json({ type: 'FeatureCollection', cortou: c.cortou, features: c.features });
+}));
 
 admin.get('/:ibge/termos', PERM.exigirPermissao('configuracao'), rota(async (req, res, ibge) => {
   const s = await T.situacao(ibge);
@@ -124,4 +142,4 @@ admin.put('/:ibge/consulta-publica', PERM.exigirPermissao('configuracao'), rota(
 
 module.exports = publico;
 module.exports.admin = admin;
-module.exports._t = { MAX_GRAU, MAX_LOTES, TEXTO_MIN, TEXTO_MAX };
+module.exports._t = { MAX_GRAU, MAX_LOTES, TEXTO_MIN, TEXTO_MAX, MAX_FEICOES_CAMADA };

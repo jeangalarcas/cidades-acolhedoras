@@ -12,6 +12,8 @@ const MAX_VERTICES = 20000;        // vértices por feição (o mesmo da importa
 const MAX_CAMPOS = 80;             // atributos por feição
 const MAX_CHAVE = 60, MAX_TEXTO = 2000;
 const TIPOS = { Point: 'ponto', MultiPoint: 'ponto', LineString: 'linha', MultiLineString: 'linha', Polygon: 'poligono', MultiPolygon: 'poligono' };
+const ESTADOS = ['rascunho', 'pendente', 'privado', 'publicado'];          // F036 (Luiziana nº 54, Treze de Maio nº 78)
+const ESTADOS_DO_LEITOR = ['privado', 'publicado'];                          // o que vê quem não grava camadas; sem login (consulta pública), só 'publicado'
 const PROFUNDIDADE = { Point: 0, MultiPoint: 1, LineString: 1, MultiLineString: 2, Polygon: 2, MultiPolygon: 3 };      // listas dentro de listas até chegar ao par de coordenadas
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 const limpo = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
@@ -24,6 +26,20 @@ function conferirCamada(b) {
   const d = String(c.descricao == null ? '' : c.descricao).trim();
   if (d.length > 1000) throw erroHttp(400, 'a descrição tem até 1.000 caracteres');
   return { nome, descricao: d || null };
+}
+
+/** publicação da camada (F036): estado e "ligada ao abrir o mapa"; só o que veio no pedido entra na resposta (o que não veio fica como está) */
+function conferirPublicacao(b) {
+  const c = b && typeof b === 'object' ? b : {}, out = {};
+  if (c.estado !== undefined) {
+    if (!ESTADOS.includes(c.estado)) throw erroHttp(400, 'estado de publicação inválido (' + ESTADOS.join(', ') + ')');
+    out.estado = c.estado;
+  }
+  if (c.visivel_inicial !== undefined) {
+    if (typeof c.visivel_inicial !== 'boolean') throw erroHttp(400, 'informe se a camada começa ligada no mapa: verdadeiro ou falso');
+    out.visivel_inicial = c.visivel_inicial;
+  }
+  return out;
 }
 
 /** nome do arquivo de origem (só o nome, sem pasta), ou null */
@@ -113,5 +129,5 @@ function conferirBbox(v) {
   return p;
 }
 
-module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, erroHttp,
-  conferirCamada, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, ESTADOS, ESTADOS_DO_LEITOR, erroHttp,
+  conferirCamada, conferirPublicacao, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };

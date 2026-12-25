@@ -102,6 +102,17 @@ test('motivo da exclusão, nome do arquivo exportado e área', () => {
     assert.throws(() => C.conferirBbox(b), { status: 400, message: /área inválida/ }, b);
 });
 
+test('publicação: estados aceitos, visibilidade inicial e só o que veio no pedido', () => {
+  assert.deepStrictEqual(C.ESTADOS, ['rascunho', 'pendente', 'privado', 'publicado']);
+  assert.deepStrictEqual(C.ESTADOS_DO_LEITOR, ['privado', 'publicado']);
+  for (const b of [null, undefined, 'x', {}, { nome: 'ab' }]) assert.deepStrictEqual(C.conferirPublicacao(b), {});
+  for (const e of C.ESTADOS) assert.deepStrictEqual(C.conferirPublicacao({ estado: e }), { estado: e });
+  assert.deepStrictEqual(C.conferirPublicacao({ visivel_inicial: true }), { visivel_inicial: true });
+  assert.deepStrictEqual(C.conferirPublicacao({ visivel_inicial: false, estado: 'publicado', outra: 1 }), { estado: 'publicado', visivel_inicial: false });
+  for (const e of ['Publicado', 'publico', '', null, 1, ['publicado']]) assert.throws(() => C.conferirPublicacao({ estado: e }), { status: 400, message: /estado de publicação inválido \(rascunho, pendente, privado, publicado\)/ });
+  for (const v of ['true', 1, 0, null, 'sim']) assert.throws(() => C.conferirPublicacao({ visivel_inicial: v }), { status: 400, message: /verdadeiro ou falso/ });
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });
