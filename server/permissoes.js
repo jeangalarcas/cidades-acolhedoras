@@ -28,6 +28,7 @@ const RECURSOS = Object.assign({
   locacionais: 'Ver as consultas locacionais da REDESIM (lista, mapa e análise)',                               // F139 (Planalto nº 180 a 191)
   locacionais_decidir: 'Deferir ou indeferir as consultas locacionais em análise, registrar consulta e vincular o lote',
   recadastramento_fiscal: 'Auditar o recadastramento: ver os planos de todos os recadastradores e registrar a conferência de cada lote',   // F145 (Nova Prata NP50)
+  camadas_gravar: 'Criar camadas vetoriais do município por importação de arquivo, alterar as propriedades e excluir',   // F035 (Luiziana nº 48 a 51)
 });
 const TODOS = Object.keys(RECURSOS);
 const SEM_PERFIL = ['pesquisa', 'arquivos', 'auditoria'];   // o que todo usuário logado já podia antes dos perfis

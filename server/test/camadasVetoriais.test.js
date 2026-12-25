@@ -1,0 +1,107 @@
+// Camadas vetoriais do município (F035: Luiziana nº 48 a 51, Treze de Maio nº 67 a 70) — regras, sem banco e sem rede
+const test = require('node:test');
+const assert = require('node:assert');
+const C = require('../camadasVetoriais');
+
+test('propriedades da camada: nome de 2 a 120, descrição até 1.000', () => {
+  assert.deepStrictEqual(C.conferirCamada({ nome: '  Rede   de água \n', descricao: '  trechos  ' }), { nome: 'Rede de água', descricao: 'trechos' });
+  assert.deepStrictEqual(C.conferirCamada({ nome: 'ab' }), { nome: 'ab', descricao: null });
+  assert.strictEqual(C.conferirCamada({ nome: 'x'.repeat(120), descricao: 'd'.repeat(1000) }).descricao.length, 1000);
+  assert.strictEqual(C.conferirCamada({ nome: 'ab', descricao: '   ' }).descricao, null);
+  for (const c of [null, undefined, 'texto', [], {}, { nome: 'a' }, { nome: ' a ' }, { nome: 'x'.repeat(121) }]) assert.throws(() => C.conferirCamada(c), { status: 400, message: /2 a 120/ });
+  assert.throws(() => C.conferirCamada({ nome: 'ab', descricao: 'd'.repeat(1001) }), { status: 400, message: /1\.000/ });
+});
+
+test('arquivo de origem: só o nome, sem pasta, até 200', () => {
+  assert.strictEqual(C.conferirArquivo('C:\\dados\\rede.geojson'), 'rede.geojson');
+  assert.strictEqual(C.conferirArquivo('/tmp/a/b/rede.zip'), 'rede.zip');
+  assert.strictEqual(C.conferirArquivo('  rede  agua.geojson '), 'rede agua.geojson');
+  assert.strictEqual(C.conferirArquivo(null), null);
+  assert.strictEqual(C.conferirArquivo('pasta/'), null);
+  assert.strictEqual(C.conferirArquivo('y'.repeat(300)).length, 200);
+});
+
+test('feição: tipos aceitos, coordenadas em graus e limite de vértices', () => {
+  const p = C.conferirFeicao({ type: 'Feature', geometry: { type: 'Point', coordinates: [-51.4, -29.2, 700] }, properties: { a: 1 } });
+  assert.deepStrictEqual(p, { geo: '{"type":"Point","coordinates":[-51.4,-29.2]}', tipo: 'ponto', propriedades: { a: 1 } });          // a altitude sai
+  // só o tipo e as coordenadas seguem para o banco: "bbox", "crs" e o que mais vier na geometria ficam de fora
+  assert.strictEqual(C.conferirFeicao({ geometry: { type: 'LineString', bbox: [0, 0, 1, 1], crs: { x: 1 }, coordinates: [[-51, -29, 5, 'm'], [-51.1, -29.1]] } }).geo, '{"type":"LineString","coordinates":[[-51,-29],[-51.1,-29.1]]}');
+  const tipos = { Point: [[-51, -29], 'ponto'], MultiPoint: [[[-51, -29]], 'ponto'], LineString: [[[-51, -29], [-51.1, -29.1]], 'linha'], MultiLineString: [[[[-51, -29], [-51.1, -29.1]]], 'linha'],
+    Polygon: [[[[-51, -29], [-51.1, -29], [-51.1, -29.1], [-51, -29]]], 'poligono'], MultiPolygon: [[[[[-51, -29], [-51.1, -29], [-51.1, -29.1], [-51, -29]]]], 'poligono'] };
+  for (const t of Object.keys(tipos)) assert.strictEqual(C.conferirFeicao({ geometry: { type: t, coordinates: tipos[t][0] } }).tipo, tipos[t][1]);
+  assert.deepStrictEqual(C.conferirFeicao({ geometry: { type: 'Point', coordinates: [-180, 90] } }).propriedades, {});
+  for (const f of [null, undefined, 'x', [], 7]) assert.deepStrictEqual(C.conferirFeicao(f), { erro: 'feição vazia' });
+  for (const f of [{}, { geometry: null }, { geometry: 'x' }]) assert.deepStrictEqual(C.conferirFeicao(f), { erro: 'feição sem geometria' });
+  assert.deepStrictEqual(C.conferirFeicao({ geometry: { type: 'GeometryCollection', geometries: [] } }), { erro: 'tipo de geometria não aceito: GeometryCollection' });
+  assert.match(C.conferirFeicao({ geometry: { type: 'Circulo'.repeat(20), coordinates: [] } }).erro, /^tipo de geometria não aceito: .{40}$/);
+  for (const co of [[-180.01, 0], [180.01, 0], [0, -90.01], [0, 90.01], [1], [], ['a', 2], [1, 'a'], ['1', 2], [1, '2'], [NaN, 2], [1, NaN], [Infinity, 2], [1, Infinity], [null, 2], [1, null], [[1, 2]], 'x', null, undefined, 7, {}])
+    assert.match(C.conferirFeicao({ geometry: { type: 'Point', coordinates: co } }).erro, /malformadas ou fora da faixa/, JSON.stringify(co));
+  assert.match(C.conferirFeicao({ geometry: { type: 'LineString', coordinates: [[-51, -29], [500000, 6700000]] } }).erro, /fora da faixa/);      // arquivo em metros (UTM) não entra
+  assert.deepStrictEqual(C.conferirFeicao({ geometry: { type: 'LineString', coordinates: [] } }), { erro: 'geometria sem vértices' });
+  assert.deepStrictEqual(C.conferirFeicao({ geometry: { type: 'MultiPolygon', coordinates: [[[]], []] } }), { erro: 'geometria sem vértices' });
+  // as listas têm de ter a profundidade do tipo: um a mais ou um a menos é arquivo malformado
+  const par = [-51, -29], ERRADAS = { Point: [[par]], MultiPoint: [par, [[par]]], LineString: [par, [[par, par]]], MultiLineString: [[par, par], [[[par, par]]]], Polygon: [[par, par], [[[par, par]]]], MultiPolygon: [[[par, par]], [[[[par, par]]]]] };
+  for (const t of Object.keys(ERRADAS)) for (const co of ERRADAS[t]) assert.match(C.conferirFeicao({ geometry: { type: t, coordinates: co } }).erro, /malformadas/, t + ' ' + JSON.stringify(co));
+  const linha = n => ({ geometry: { type: 'LineString', coordinates: Array.from({ length: n }, (_, i) => [-51 + i * 1e-6, -29]) } });
+  assert.strictEqual(C.conferirFeicao(linha(C.MAX_VERTICES)).tipo, 'linha');
+  assert.deepStrictEqual(C.conferirFeicao(linha(C.MAX_VERTICES + 1)), { erro: 'mais de 20.000 vértices na feição' });
+});
+
+test('atributos: valores simples ficam, listas e objetos viram texto, limites de quantidade e tamanho', () => {
+  assert.deepStrictEqual(C.conferirPropriedades(null), { valores: {} });
+  assert.deepStrictEqual(C.conferirPropriedades(undefined), { valores: {} });
+  assert.deepStrictEqual(C.conferirPropriedades({ a: 1, b: 'x', c: true, d: false, e: null, f: [1, 2], g: { h: 1 }, i: NaN, j: 0, k: '' }).valores,
+    { a: 1, b: 'x', c: true, d: false, e: null, f: '[1,2]', g: '{"h":1}', i: null, j: 0, k: '' });
+  assert.deepStrictEqual(C.conferirPropriedades({ '  nome   do campo ': 1, '   ': 2 }).valores, { 'nome do campo': 1 });
+  assert.strictEqual(Object.keys(C.conferirPropriedades({ ['c'.repeat(90)]: 1 }).valores)[0].length, 60);
+  assert.strictEqual(C.conferirPropriedades({ t: 'z'.repeat(C.MAX_TEXTO + 5) }).valores.t.length, C.MAX_TEXTO);
+  assert.strictEqual(C.conferirPropriedades({ t: Array(3000).fill(1) }).valores.t.length, C.MAX_TEXTO);
+  for (const p of ['texto', 7, [1], true]) assert.deepStrictEqual(C.conferirPropriedades(p), { erro: 'os atributos da feição não são um objeto' });
+  const muitos = n => Object.fromEntries(Array.from({ length: n }, (_, i) => ['c' + i, i]));
+  assert.strictEqual(Object.keys(C.conferirPropriedades(muitos(C.MAX_CAMPOS)).valores).length, 80);
+  assert.deepStrictEqual(C.conferirPropriedades(muitos(C.MAX_CAMPOS + 1)), { erro: 'mais de 80 atributos na feição' });
+  // um atributo do arquivo chamado "erro" não é confundido com recusa
+  assert.deepStrictEqual(C.conferirFeicao({ geometry: { type: 'Point', coordinates: [-51, -29] }, properties: { erro: 'campo do arquivo' } }).propriedades, { erro: 'campo do arquivo' });
+  assert.deepStrictEqual(C.conferirFeicao({ geometry: { type: 'Point', coordinates: [-51, -29] }, properties: [1] }), { erro: 'os atributos da feição não são um objeto' });
+});
+
+test('tipo da camada pelas contagens e lista de campos sem repetir', () => {
+  assert.strictEqual(C.geometriaDe({ ponto: 3, linha: 0, poligono: 0 }), 'ponto');
+  assert.strictEqual(C.geometriaDe({ ponto: 0, linha: 2, poligono: 0 }), 'linha');
+  assert.strictEqual(C.geometriaDe({ poligono: 1 }), 'poligono');
+  assert.strictEqual(C.geometriaDe({ ponto: 1, poligono: 1 }), 'mista');
+  assert.strictEqual(C.geometriaDe({ ponto: 0, linha: 0, poligono: 0 }), 'mista');
+  assert.strictEqual(C.geometriaDe({ mista: 4, outro: 2 }), 'mista');
+  assert.strictEqual(C.geometriaDe(null), 'mista');
+  assert.strictEqual(C.geometriaDe({ linha: 1, outro: 9 }), 'linha');
+  assert.strictEqual(C.geometriaDe({ ponto: 1, linha: 1, poligono: 1 }), 'mista');
+  assert.deepStrictEqual(C.juntarCampos(['a'], [{ b: 1, a: 2 }, null, { c: 3, b: 4 }]), ['a', 'b', 'c']);
+  assert.deepStrictEqual(C.juntarCampos(null, [{ z: 1 }, { a: 1 }]), ['z', 'a']);
+  assert.deepStrictEqual(C.juntarCampos(['a', 7, null, 'b'], []), ['a', 'b']);
+  const cheio = Array.from({ length: C.MAX_CAMPOS }, (_, i) => 'c' + i);
+  assert.deepStrictEqual(C.juntarCampos(cheio, [{ novo: 1 }]), cheio);
+  assert.strictEqual(C.juntarCampos(cheio.slice(0, 79), [{ n1: 1, n2: 2 }]).length, 80);
+  assert.strictEqual(C.juntarCampos(cheio.concat(['a', 'b']), []).length, 80);
+});
+
+test('motivo da exclusão, nome do arquivo exportado e área', () => {
+  assert.strictEqual(C.conferirMotivo('  camada   errada '), 'camada errada');
+  assert.strictEqual(C.conferirMotivo('m'.repeat(300)).length, 300);
+  for (const m of [null, undefined, '', 'abcd', '  abcd  ', 'm'.repeat(301)]) assert.throws(() => C.conferirMotivo(m), { status: 400, message: /5 a 300/ });
+  assert.strictEqual(C.nomeArquivo('Rede de Água (2026)'), 'Rede_de_Agua_2026.geojson');
+  assert.strictEqual(C.nomeArquivo('ção'), 'cao.geojson');
+  assert.strictEqual(C.nomeArquivo('!!!'), 'camada.geojson');
+  assert.strictEqual(C.nomeArquivo(null), 'camada.geojson');
+  assert.strictEqual(C.nomeArquivo('n'.repeat(90)), 'n'.repeat(60) + '.geojson');
+  assert.strictEqual(C.nomeArquivo('a"b\r\nc/d'), 'a_b_c_d.geojson');                       // nada que quebre o cabeçalho do download
+  assert.strictEqual(C.conferirBbox(undefined), null);
+  assert.strictEqual(C.conferirBbox(''), null);
+  assert.deepStrictEqual(C.conferirBbox('-51.5,-29.3,-51.4,-29.2'), [-51.5, -29.3, -51.4, -29.2]);
+  assert.deepStrictEqual(C.conferirBbox('-180,-90,180,90'), [-180, -90, 180, 90]);
+  for (const b of ['1,2,3', '1,2,3,4,5', 'a,2,3,4', '-51,-29,-52,-28', '-51,-29,-51,-28', '-51,-28,-50,-29', '-51,-28,-50,-28', '-181,0,1,1', '0,0,181,1', '0,-91,1,1', '0,0,1,91'])
+    assert.throws(() => C.conferirBbox(b), { status: 400, message: /área inválida/ }, b);
+});
+
+test('limites publicados', () => {
+  assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
+});

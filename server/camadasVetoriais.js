@@ -1,0 +1,117 @@
+/**
+ * SGA — Camadas vetoriais do município (F035: Luiziana nº 48 a 51, Treze de Maio nº 67 a 70) — regras.
+ *
+ * Uma camada é criada pela importação de um arquivo (GeoJSON; o painel também lê Shapefile .zip e o converte), fica gravada no
+ * PostGIS (tabelas da migração 2026-12-25_camadas_vetoriais.sql), pode ter as propriedades alteradas (nome e descrição),
+ * ser exportada e ser excluída. Os limites abaixo são escolha técnica, para caber no banco e no navegador; não vêm dos editais.
+ */
+const MAX_CAMADAS = 200;           // camadas por município
+const MAX_FEICOES = 50000;         // feições por camada
+const MAX_POR_CHAMADA = 500;       // feições por envio (a importação manda o arquivo em partes)
+const MAX_VERTICES = 20000;        // vértices por feição (o mesmo da importação para o cadastro)
+const MAX_CAMPOS = 80;             // atributos por feição
+const MAX_CHAVE = 60, MAX_TEXTO = 2000;
+const TIPOS = { Point: 'ponto', MultiPoint: 'ponto', LineString: 'linha', MultiLineString: 'linha', Polygon: 'poligono', MultiPolygon: 'poligono' };
+const PROFUNDIDADE = { Point: 0, MultiPoint: 1, LineString: 1, MultiLineString: 2, Polygon: 2, MultiPolygon: 3 };      // listas dentro de listas até chegar ao par de coordenadas
+const erroHttp = (status, message) => Object.assign(new Error(message), { status });
+const limpo = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** propriedades da camada: nome (2 a 120) e descrição (até 1.000) */
+function conferirCamada(b) {
+  const c = b && typeof b === 'object' ? b : {};
+  const nome = limpo(c.nome, 200);
+  if (nome.length < 2 || nome.length > 120) throw erroHttp(400, 'o nome da camada tem de 2 a 120 caracteres');
+  const d = String(c.descricao == null ? '' : c.descricao).trim();
+  if (d.length > 1000) throw erroHttp(400, 'a descrição tem até 1.000 caracteres');
+  return { nome, descricao: d || null };
+}
+
+/** nome do arquivo de origem (só o nome, sem pasta), ou null */
+function conferirArquivo(v) {
+  const s = limpo(v, 400).split(/[\\/]/).pop();
+  return s ? s.slice(0, 200) : null;
+}
+
+/** copia as coordenadas só com longitude e latitude (a altitude e o que mais vier saem) e conta os vértices: { co, n };
+ *  null quando algo não é coordenada em graus ou as listas não têm a profundidade do tipo */
+function limparCoordenadas(co, prof) {
+  if (!Array.isArray(co)) return null;
+  if (prof === 0) {
+    const [x, y] = co;
+    return typeof x === 'number' && typeof y === 'number' && x >= -180 && x <= 180 && y >= -90 && y <= 90 ? { co: [x, y], n: 1 } : null;
+  }
+  const out = []; let n = 0;
+  for (const p of co) { const r = limparCoordenadas(p, prof - 1); if (!r) return null; out.push(r.co); n += r.n; }
+  return { co: out, n };
+}
+
+/** atributos da feição: valores simples ficam como estão; listas e objetos viram texto JSON; texto cortado em MAX_TEXTO.
+ *  Devolve { valores } ou { erro } (um atributo do arquivo pode se chamar "erro": por isso os valores vêm à parte) */
+function conferirPropriedades(p) {
+  if (p == null) return { valores: {} };
+  if (typeof p !== 'object' || Array.isArray(p)) return { erro: 'os atributos da feição não são um objeto' };
+  const chaves = Object.keys(p);
+  if (chaves.length > MAX_CAMPOS) return { erro: 'mais de ' + MAX_CAMPOS + ' atributos na feição' };
+  const out = {};
+  for (const k0 of chaves) {
+    const k = limpo(k0, MAX_CHAVE); if (!k) continue;
+    const v = p[k0];
+    if (v == null) out[k] = null;
+    else if (typeof v === 'boolean') out[k] = v;
+    else if (typeof v === 'number') out[k] = Number.isFinite(v) ? v : null;
+    else out[k] = (typeof v === 'string' ? v : JSON.stringify(v)).slice(0, MAX_TEXTO);
+  }
+  return { valores: out };
+}
+
+/** uma feição do GeoJSON: { geo (texto para o PostGIS), tipo, propriedades } ou { erro } */
+function conferirFeicao(f) {
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return { erro: 'feição vazia' };
+  const g = f.geometry;
+  if (!g || typeof g !== 'object') return { erro: 'feição sem geometria' };
+  const tipo = TIPOS[g.type];
+  if (!tipo) return { erro: 'tipo de geometria não aceito: ' + limpo(g.type, 40) };
+  const c = limparCoordenadas(g.coordinates, PROFUNDIDADE[g.type]);
+  if (!c) return { erro: 'coordenadas malformadas ou fora da faixa (em graus: longitude de -180 a 180, latitude de -90 a 90)' };
+  if (c.n === 0) return { erro: 'geometria sem vértices' };
+  if (c.n > MAX_VERTICES) return { erro: 'mais de ' + MAX_VERTICES.toLocaleString('pt-BR') + ' vértices na feição' };
+  const p = conferirPropriedades(f.properties);
+  if (p.erro) return { erro: p.erro };
+  return { geo: JSON.stringify({ type: g.type, coordinates: c.co }), tipo, propriedades: p.valores };
+}
+
+/** tipo de geometria da camada pelas contagens por tipo ({ ponto: n, linha: n, poligono: n }): um só tipo, ou "mista" */
+function geometriaDe(contagens) {
+  const com = ['ponto', 'linha', 'poligono'].filter(k => contagens && contagens[k] > 0);
+  return com.length === 1 ? com[0] : 'mista';
+}
+
+/** junta os nomes de atributos novos à lista da camada, na ordem em que aparecem, sem repetir (até MAX_CAMPOS) */
+function juntarCampos(atuais, feicoes) {
+  const out = Array.isArray(atuais) ? atuais.filter(k => typeof k === 'string').slice(0, MAX_CAMPOS) : [], tem = new Set(out);
+  for (const p of feicoes) for (const k of Object.keys(p || {})) { if (out.length >= MAX_CAMPOS) return out; if (!tem.has(k)) { tem.add(k); out.push(k); } }
+  return out;
+}
+
+/** motivo da exclusão: obrigatório (5 a 300) */
+function conferirMotivo(v) {
+  const m = limpo(v, 400);
+  if (m.length < 5 || m.length > 300) throw erroHttp(400, 'informe o motivo da exclusão (de 5 a 300 caracteres)');
+  return m;
+}
+
+/** nome do arquivo de exportação: sem acentos nem sinais */
+function nomeArquivo(nome) {
+  return (String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'camada') + '.geojson';
+}
+
+/** bbox=oeste,sul,leste,norte em graus → [w, s, l, n], ou null quando não veio; malformado lança 400 */
+function conferirBbox(v) {
+  if (v == null || v === '') return null;
+  const p = String(v).split(',').map(Number);
+  if (p.length !== 4 || p.some(x => !Number.isFinite(x)) || p[0] >= p[2] || p[1] >= p[3] || p[0] < -180 || p[2] > 180 || p[1] < -90 || p[3] > 90) throw erroHttp(400, 'área inválida (bbox=oeste,sul,leste,norte)');
+  return p;
+}
+
+module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, erroHttp,
+  conferirCamada, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };

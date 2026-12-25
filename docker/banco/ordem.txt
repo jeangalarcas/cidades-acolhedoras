@@ -51,3 +51,4 @@
 2026-12-23_recadastramento_fotos.sql
 2026-12-24_recadastramento_offline.sql
 2026-12-24_recadastramento_auditoria.sql
+2026-12-25_camadas_vetoriais.sql

@@ -12,6 +12,7 @@ const jsonPadrao = express.json();
 app.use((req, res, next) =>
   ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer)|mesclagem\/(conferir|gravar|desfazer))\/?$/.test(req.path)) ||
    (req.method === 'POST' && /^\/api\/rural\/\d+\/imoveis\/importar\/?$/.test(req.path)) ||
+   (req.method === 'POST' && /^\/api\/camadas\/\d+\/camada\/\d+\/feicoes\/?$/.test(req.path)) ||
    (/^(POST|PUT)$/.test(req.method) && /^\/api\/processo\/\d+\/(fluxos|fluxo\/\d+)\/?$/.test(req.path)) ||
    (req.method === 'PUT' && /^\/api\/cadastro\/\d+\/zoneamento\/atividades\/?$/.test(req.path))) ? next() : jsonPadrao(req, res, next));
 
@@ -56,6 +57,7 @@ app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
 app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (ortofotos, WMS, GeoTIFF) do município
+app.use('/api/camadas', require('./routes/camadasVetoriais'));   // camadas vetoriais do município: importar, exportar, excluir e alterar propriedades (F035)
 app.use('/api/pgv',          require('./routes/pgv'));         // planta genérica de valores: amostras, polos, cálculo e modelos salvos
 app.use('/api/pgv',          require('./routes/pgvParametros')); // etapa 2: CUB, depreciação, homogeneização, configuração e simulação de IPTU
 app.use('/api/pgv',          require('./routes/pgvAvaliacao'));  // etapa 4: avaliação de imóvel pelas amostras num perímetro de interesse
