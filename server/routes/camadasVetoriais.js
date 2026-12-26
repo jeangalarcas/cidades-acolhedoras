@@ -306,4 +306,5 @@ router.delete('/:ibge/camada/:id/registro/:rid', exigirLogin, rota(async (req, r
 }));
 
 module.exports = router;
-module.exports._h = { listar, colecao };          // a consulta pública serve as camadas publicadas (routes/consultaPublica.js)
+// a consulta pública serve as camadas publicadas (routes/consultaPublica.js); as pastas das camadas usam os mesmos auxiliares (routes/camadasPastas.js)
+module.exports._h = { listar, colecao, idDe, quem, exigir, exigirLer, transacao };
