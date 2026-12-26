@@ -486,69 +486,17 @@ window.CamadasMunicipio = {
 
   /* ── ordem de sobreposição ────────────────────────────────────────────── */
   // F040 (Luiziana nº 68; Treze de Maio nº 80): a ordem da lista é a do desenho, com a primeira por cima. Muda arrastando a linha pela alça (mouse, caneta ou
-  // toque) ou pelos botões ▲ e ▼; em pastas, camadas e pastas também mudam de nível. Cada mudança é gravada na hora, para todos.
+  // toque) ou pelos botões ▲ e ▼; em pastas, camadas e pastas também mudam de nível (arvoreOrdem.js). Cada mudança é gravada na hora, para todos.
   _arvs: {},          // as duas árvores, como foram pintadas: vetorial e base
-  _arr: null,         // o arraste em andamento
   _gravandoOrdem: false,
-  /** o que a linha da tabela mostra: { t: árvore, oque: 'camada' | 'pasta', id }; nulo nas demais linhas */
-  _item(tr) {
-    const d = tr.dataset, id = +(d.pasta || d.linha || d.base);
-    return id ? { t: this._arvs[tr.closest('#cmu-tab-base') ? 'base' : 'vetorial'], oque: d.pasta ? 'pasta' : 'camada', id } : null;
-  },
-  /** a pasta em que o item está (nulo: na raiz, ou em lista simples) */
-  _lugar(it) { return it.oque === 'pasta' ? it.t.pastas.find(p => p.id === it.id).pai_id : it.t.arv ? it.t.da[it.id] || null : null; },
-  /** os números dos itens do mesmo tipo no lugar `pai`, na ordem da lista */
-  _irmaos(it, pai) { return (it.oque === 'pasta' ? it.t.pastas.filter(p => p.pai_id === pai) : it.t.camadas.filter(c => !it.t.arv || (it.t.da[c.id] || null) === pai)).map(x => x.id); },
-  /** onde o item cairia no ponto (x, y) da tela: { pai, antes, tr, marca }; nulo se não pode ou se já está ali */
-  _destino(it, tabela, x, y) {
-    const el = document.elementFromPoint(x, y), tr = el && el.closest('tr'); if (!tr || tr.closest('table') !== tabela) return null;
-    const raiz = tr.classList.contains('cmu-raiz'), a = raiz ? null : this._item(tr); if (!raiz && !a) return null;
-    const seguinte = (l, id) => { const i = l.indexOf(id); return i + 1 < l.length ? l[i + 1] : null; };
-    let d = { pai: null, antes: null, tr, marca: 'cmu-dentro' };
-    if (a) {
-      const r = tr.getBoundingClientRect(), f = (y - r.top) / r.height;
-      if (a.oque === it.oque && (it.oque === 'camada' || f < 0.25 || f > 0.75)) {          // vizinho: antes ou depois dele
-        if (a.id === it.id) return null;
-        d.pai = this._lugar(a);
-        d = f < 0.5 ? Object.assign(d, { antes: a.id, marca: 'cmu-antes' }) : Object.assign(d, { antes: seguinte(this._irmaos(it, d.pai).filter(i => i !== it.id), a.id), marca: 'cmu-depois' });
-      } else if (a.oque === 'pasta') d.pai = a.id;          // dentro da pasta, no fim
-      else { d.pai = this._lugar(a); d.tr = tabela.querySelector(d.pai == null ? '.cmu-raiz' : 'tr[data-pasta="' + d.pai + '"]'); }          // pasta sobre uma camada: a pasta em que ela está
-    }
-    if (it.oque === 'pasta') for (let p = d.pai; p != null; p = it.t.pastas.find(q => q.id === p).pai_id) if (p === it.id) return null;
-    const pai = this._lugar(it);
-    return d.pai === pai && d.antes === seguinte(this._irmaos(it, pai), it.id) ? null : d;
-  },
-  /** a pessoa pegou a alça de uma linha: acompanha o ponteiro até soltar (grava), apertar Esc ou a linha sair da tela (desiste) */
+  /** a árvore de uma linha: a tabela das base ou a das vetoriais */
+  _arvDe(tr) { return this._arvs[tr.closest('#cmu-tab-base') ? 'base' : 'vetorial']; },
   _pegar(ev, alca) {
-    if (ev.button || this._arr) return;
-    ev.preventDefault();
-    const tr = alca.closest('tr'), tabela = tr.closest('table'), folha = tr.closest('#cmu-folha'), raiz = tabela.querySelector('.cmu-raiz'), it = this._item(tr);
-    let x = ev.clientX, y = ev.clientY, d = null, relogio = null;
-    const marcar = novo => { if (d) d.tr.classList.remove(d.marca); d = novo; if (d) d.tr.classList.add(d.marca); };
-    const tecla = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fim(false); } };
-    const fim = soltou => {
-      if (!this._arr) return;
-      this._arr = null; clearInterval(relogio); document.removeEventListener('keydown', tecla, true);
-      const vai = soltou && d; marcar(null); tr.classList.remove('cmu-vai'); if (raiz) raiz.hidden = true;
-      if (vai) this._gravarOrdem(it, vai.pai, vai.antes);
-    };
-    this._arr = it; tr.classList.add('cmu-vai'); if (raiz) raiz.hidden = this._lugar(it) == null && it.oque === 'camada';
-    alca.setPointerCapture(ev.pointerId);
-    alca.onpointermove = e => { if (this._arr !== it) return; x = e.clientX; y = e.clientY; marcar(this._destino(it, tabela, x, y)); };
-    alca.onpointerup = () => fim(true); alca.onpointercancel = () => fim(false);
-    document.addEventListener('keydown', tecla, true);
-    // perto da borda de cima ou de baixo, a janela rola
-    relogio = setInterval(() => {
-      if (!alca.isConnected) return fim(false);
-      const r = folha.getBoundingClientRect(), v = y < r.top + 40 ? -14 : y > r.bottom - 40 ? 14 : 0;
-      if (v) { folha.scrollTop += v; marcar(this._destino(it, tabela, x, y)); }
-    }, 40);
+    const tr = alca.closest('tr');
+    ArvoreOrdem.pegar(ev, alca, { arvore: this._arvDe(tr), sel: 'tr', area: tr.closest('table'), rolagem: tr.closest('#cmu-folha'), soltar: (it, pai, antes) => this._gravarOrdem(it, pai, antes) });
   },
   /** ▲ (d = −1) ou ▼ (d = 1): uma posição entre os itens do mesmo lugar */
-  _passo(it, d) {
-    const pai = this._lugar(it), l = this._irmaos(it, pai), j = l.indexOf(it.id) + d;
-    this._gravarOrdem(it, pai, d < 0 ? l[j] : j + 1 < l.length ? l[j + 1] : null, d);
-  },
+  _passo(tr, d) { const it = ArvoreOrdem.item(this._arvDe(tr), tr), p = ArvoreOrdem.passo(it, d); this._gravarOrdem(it, p.pai, p.antes, d); },
   /** grava e lê de novo; `foco`: o botão que a pessoa usou continua com o foco (na ponta, o outro) */
   async _gravarOrdem(it, pai, antes, foco) {
     if (this._gravandoOrdem) return;
@@ -660,7 +608,7 @@ window.CamadasMunicipio = {
     }
     const linha = (c, nivel) => {
       const lig = this.noMapa(c.id), zs = this.resumoZoom(c), zv = k => (c[k] == null ? '' : c[k]);
-      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(this._irmaos({ t: vet, oque: 'camada' }, vet.da[c.id] || null), c.id) + '<b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
+      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(ArvoreOrdem.irmaos({ t: vet, oque: 'camada' }, vet.da[c.id] || null), c.id) + '<b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
         (zs ? '<br><span class="cdt-cinza" data-zoom="' + c.id + '">' + E(zs) + '</span>' : '') +
         '<br><span data-sit="' + c.id + '"></span><span data-msg="' + c.id + '"></span></td>' +
         '<td>' + E(this.TIPOS[c.geometria] || c.geometria) + '</td><td>' + this.num(c.n_feicoes) + '</td><td data-pub="' + c.id + '"><span class="cmu-est cmu-' + E(c.estado) + '" title="Quem vê: ' + E(this.QUEM_VE[c.estado] || '') + '">' + E(this.ESTADOS[c.estado] || c.estado) + '</span>' +
@@ -689,7 +637,7 @@ window.CamadasMunicipio = {
       return l;
     };
     // uma camada base na lista: ligar, desligar e ajustar é no painel "Camadas e estilos"
-    const linhaBase = (c, nivel) => '<tr data-base="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(this._irmaos({ t: bas, oque: 'camada' }, bas.da[c.id] || null), c.id) + '<b>' + E(c.nome) + '</b></td><td>' + E(c.grupo) + '</td><td>' + (c.ativo ? '' : '<span class="cdt-cinza">desativada</span>') + '</td>' +
+    const linhaBase = (c, nivel) => '<tr data-base="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(ArvoreOrdem.irmaos({ t: bas, oque: 'camada' }, bas.da[c.id] || null), c.id) + '<b>' + E(c.nome) + '</b></td><td>' + E(c.grupo) + '</td><td>' + (c.ativo ? '' : '<span class="cdt-cinza">desativada</span>') + '</td>' +
       '<td class="bt">' + (grava && arv ? '<button class="cdt-b" data-cbase="' + c.id + '" title="Põe a camada base numa pasta, ou tira da pasta">Pasta</button>' : '') + '</td></tr>' + (A && A.modo === 'base' && A.id === c.id ? formPasta(bas) : '');
     // as duas árvores, separadas: a das camadas vetoriais e a das camadas base (Luiziana nº 64; Treze de Maio nº 77)
     const daDe = P => { const da = {}; if (P) P.camadas.forEach(x => { da[x.id] = x.pasta_id; }); return da; };
@@ -702,7 +650,7 @@ window.CamadasMunicipio = {
       const tem = p => dentro(p.id).length > 0 || t.pastas.some(f => f.pai_id === p.id && tem(f));
       const desce = (pai, nivel) => t.pastas.filter(p => p.pai_id === pai && (grava || tem(p))).map(p => {
         const n = dentro(p.id).length, fechada = this._fechadas[p.id];
-        return '<tr class="cmu-pasta" data-pasta="' + p.id + '"><td colspan="' + t.cols + '" style="padding-left:' + (6 + 18 * nivel) + 'px">' + ordem(this._irmaos({ t, oque: 'pasta' }, pai), p.id) + '<button class="cmu-abre" data-abre="' + p.id + '" title="Recolher ou abrir a pasta">' + (fechada ? '▸' : '▾') +
+        return '<tr class="cmu-pasta" data-pasta="' + p.id + '"><td colspan="' + t.cols + '" style="padding-left:' + (6 + 18 * nivel) + 'px">' + ordem(ArvoreOrdem.irmaos({ t, oque: 'pasta' }, pai), p.id) + '<button class="cmu-abre" data-abre="' + p.id + '" title="Recolher ou abrir a pasta">' + (fechada ? '▸' : '▾') +
           '</button> 📁 <b>' + E(p.nome) + '</b> <span class="cdt-cinza cmu-n">' + (n ? n + (n === 1 ? ' camada' : ' camadas') : 'sem camadas') + '</span>' +
           (grava ? ' <span class="bt">' + [['pnova', '＋ Subpasta'], ['pren', 'Renomear'], ['pmov', 'Mover'], ['pexc', 'Excluir']].map(x => '<button class="cdt-b" data-' + x[0] + '="' + p.id + '">' + x[1] + '</button>').join('') + '</span>' : '') + '</td></tr>' +
           (minha && A.id === p.id ? formPasta(t) : '') + (fechada ? '' : desce(p.id, nivel + 1) + dentro(p.id).map(c => t.linha(c, nivel + 1)).join(''));
@@ -727,7 +675,7 @@ window.CamadasMunicipio = {
     } else h += '<div class="cdt-nota" id="cmu-so-leitura">Seu perfil neste município permite ver e exportar as camadas; importar, alterar e excluir pedem a permissão de gravar camadas.</div>';
     folha.innerHTML = h;
     folha.querySelectorAll('.cmu-alca').forEach(e => { e.onpointerdown = ev => this._pegar(ev, e); });
-    folha.querySelectorAll('[data-passo]').forEach(b => { b.onclick = () => this._passo(this._item(b.closest('tr')), +b.dataset.passo); });
+    folha.querySelectorAll('[data-passo]').forEach(b => { b.onclick = () => this._passo(b.closest('tr'), +b.dataset.passo); });
     cs.forEach(c => this._situacao(c.id));
     const repinta = (id, modo) => { this._linha = modo ? { id, modo } : null; this._pintar(); };
     folha.querySelectorAll('[data-mapa]').forEach(b => { b.onchange = () => { const id = +b.dataset.mapa; if (b.checked) this.ligar(id).then(() => this._situacao(id)); else { this.desligar(id); this._situacao(id); } }; });
