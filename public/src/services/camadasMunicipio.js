@@ -219,7 +219,12 @@ window.CamadasMunicipio = {
     const ib = this._ibge, j = await this._req('GET', '');
     if (!j || !Array.isArray(j.camadas)) throw new Error('resposta inesperada do servidor');          // por exemplo, um intermediário que responde outra coisa
     j.camadas.forEach(c => { if (!c.nomes_campos) c.nomes_campos = {}; });          // servidor de antes dos nomes de apresentação (a tela e a API são publicadas em momentos diferentes)
-    if (ib === this._ibge) this._cfg = j;
+    if (ib === this._ibge) {
+      const ids = x => x.camadas.map(c => c.id), antes = this._cfg ? ids(this._cfg) : [], agora = ids(j);
+      this._cfg = j;
+      // só quando a ordem gravada mudou: a troca feita por ▲▼ em "Camadas e estilos" é da pessoa e não se desfaz a cada leitura (F040)
+      if (window.CamadasMapa && CamadasMapa._map && antes.filter(i => agora.includes(i)).join() !== agora.filter(i => antes.includes(i)).join()) CamadasMapa.ordenarMunicipio(agora);
+    }
     return this._cfg;
   },
   _dados(id) { return (this._cfg && this._cfg.camadas.find(c => c.id === id)) || null; },
@@ -266,10 +271,16 @@ window.CamadasMunicipio = {
       pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5, color: cor, weight: 2, fillOpacity: 0.6 }),
       onEachFeature: (f, l) => { l.bindPopup(() => this._balao(id, l), { maxWidth: 340 }); },          // montado ao abrir: vale o nome e o valor do momento
     });
+    if (window.CamadasMapa) CamadasMapa.entrarMunicipio(id, this._cfg.camadas.map(c => c.id));
     this._no[id] = { camada, d, tudo: d.n_feicoes <= this.TUDO_ATE, cortou: false, erro: null, ctrl: null, dados: null, vista: null, nivel: null };
     camada.addTo(m);
     this._ouvir();
     await this._carregar(id);
+  },
+  /** as feições que chegam são desenhadas por cima de tudo: as camadas que cobrem esta voltam para cima dela */
+  _desenhar(id, dados) {
+    this._no[id].camada.addData(dados);
+    if (window.CamadasMapa && CamadasMapa._map) CamadasMapa._reordenar('mun:' + id);
   },
   /** põe a camada de acordo com o zoom e a área do mapa: fora da faixa, sai do desenho; dentro, busca o que falta
    *  (a camada inteira, uma vez, ou só a área do mapa quando ela é grande) */
@@ -285,7 +296,7 @@ window.CamadasMunicipio = {
     }
     if (n.tudo) {
       if (n.ctrl || (n.dados && n.camada.getLayers().length)) return;          // a caminho, ou já desenhada
-      if (n.dados) { n.camada.addData(n.dados); return; }                      // de volta à faixa: as feições já vieram
+      if (n.dados) { this._desenhar(id, n.dados); return; }                      // de volta à faixa: as feições já vieram
     } else {
       const v = m.getBounds();
       if (fx.acima && n.vista && n.vista.contains(v)) return;          // além do máximo da fonte valem as feições já buscadas para esta área
@@ -299,7 +310,7 @@ window.CamadasMunicipio = {
       let j = null; try { j = await r.json(); } catch (_) {}
       if (!r.ok) throw new Error((j && j.erro) || ('erro ' + r.status));
       if (this._no[id] !== n || n.ctrl !== ctrl) return;                 // desligada ou recarregada enquanto esperava
-      n.camada.clearLayers(); n.camada.addData(j);
+      n.camada.clearLayers(); this._desenhar(id, j);
       n.cortou = !!j.cortou; n.erro = null; n.nivel = fx.acima ? n.d.zoom_fonte_max : null;
       if (n.tudo) n.dados = j; else n.vista = area;
     } catch (e) {
@@ -433,7 +444,7 @@ window.CamadasMunicipio = {
   },
   /** depois de uma mudança: lê de novo, repinta a janela e atualiza as camadas base no painel "Camadas e estilos" */
   async _pastasMudaram() {
-    this._pacao = null; await this._lerPastas(); this._pintar();
+    this._pacao = null; await Promise.all([this._lerPastas(), this.listar().catch(() => null)]); this._pintar();          // a ordem das camadas acompanha a árvore
     if (window.CamadasBase) CamadasBase.lerPastas();
   },
   /** "Redes / Água": o nome da pasta depois do das pastas de cima */
@@ -473,6 +484,86 @@ window.CamadasMunicipio = {
     await this._pastasMudaram();
   },
 
+  /* ── ordem de sobreposição ────────────────────────────────────────────── */
+  // F040 (Luiziana nº 68; Treze de Maio nº 80): a ordem da lista é a do desenho, com a primeira por cima. Muda arrastando a linha pela alça (mouse, caneta ou
+  // toque) ou pelos botões ▲ e ▼; em pastas, camadas e pastas também mudam de nível. Cada mudança é gravada na hora, para todos.
+  _arvs: {},          // as duas árvores, como foram pintadas: vetorial e base
+  _arr: null,         // o arraste em andamento
+  _gravandoOrdem: false,
+  /** o que a linha da tabela mostra: { t: árvore, oque: 'camada' | 'pasta', id }; nulo nas demais linhas */
+  _item(tr) {
+    const d = tr.dataset, id = +(d.pasta || d.linha || d.base);
+    return id ? { t: this._arvs[tr.closest('#cmu-tab-base') ? 'base' : 'vetorial'], oque: d.pasta ? 'pasta' : 'camada', id } : null;
+  },
+  /** a pasta em que o item está (nulo: na raiz, ou em lista simples) */
+  _lugar(it) { return it.oque === 'pasta' ? it.t.pastas.find(p => p.id === it.id).pai_id : it.t.arv ? it.t.da[it.id] || null : null; },
+  /** os números dos itens do mesmo tipo no lugar `pai`, na ordem da lista */
+  _irmaos(it, pai) { return (it.oque === 'pasta' ? it.t.pastas.filter(p => p.pai_id === pai) : it.t.camadas.filter(c => !it.t.arv || (it.t.da[c.id] || null) === pai)).map(x => x.id); },
+  /** onde o item cairia no ponto (x, y) da tela: { pai, antes, tr, marca }; nulo se não pode ou se já está ali */
+  _destino(it, tabela, x, y) {
+    const el = document.elementFromPoint(x, y), tr = el && el.closest('tr'); if (!tr || tr.closest('table') !== tabela) return null;
+    const raiz = tr.classList.contains('cmu-raiz'), a = raiz ? null : this._item(tr); if (!raiz && !a) return null;
+    const seguinte = (l, id) => { const i = l.indexOf(id); return i + 1 < l.length ? l[i + 1] : null; };
+    let d = { pai: null, antes: null, tr, marca: 'cmu-dentro' };
+    if (a) {
+      const r = tr.getBoundingClientRect(), f = (y - r.top) / r.height;
+      if (a.oque === it.oque && (it.oque === 'camada' || f < 0.25 || f > 0.75)) {          // vizinho: antes ou depois dele
+        if (a.id === it.id) return null;
+        d.pai = this._lugar(a);
+        d = f < 0.5 ? Object.assign(d, { antes: a.id, marca: 'cmu-antes' }) : Object.assign(d, { antes: seguinte(this._irmaos(it, d.pai).filter(i => i !== it.id), a.id), marca: 'cmu-depois' });
+      } else if (a.oque === 'pasta') d.pai = a.id;          // dentro da pasta, no fim
+      else { d.pai = this._lugar(a); d.tr = tabela.querySelector(d.pai == null ? '.cmu-raiz' : 'tr[data-pasta="' + d.pai + '"]'); }          // pasta sobre uma camada: a pasta em que ela está
+    }
+    if (it.oque === 'pasta') for (let p = d.pai; p != null; p = it.t.pastas.find(q => q.id === p).pai_id) if (p === it.id) return null;
+    const pai = this._lugar(it);
+    return d.pai === pai && d.antes === seguinte(this._irmaos(it, pai), it.id) ? null : d;
+  },
+  /** a pessoa pegou a alça de uma linha: acompanha o ponteiro até soltar (grava), apertar Esc ou a linha sair da tela (desiste) */
+  _pegar(ev, alca) {
+    if (ev.button || this._arr) return;
+    ev.preventDefault();
+    const tr = alca.closest('tr'), tabela = tr.closest('table'), folha = tr.closest('#cmu-folha'), raiz = tabela.querySelector('.cmu-raiz'), it = this._item(tr);
+    let x = ev.clientX, y = ev.clientY, d = null, relogio = null;
+    const marcar = novo => { if (d) d.tr.classList.remove(d.marca); d = novo; if (d) d.tr.classList.add(d.marca); };
+    const tecla = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fim(false); } };
+    const fim = soltou => {
+      if (!this._arr) return;
+      this._arr = null; clearInterval(relogio); document.removeEventListener('keydown', tecla, true);
+      const vai = soltou && d; marcar(null); tr.classList.remove('cmu-vai'); if (raiz) raiz.hidden = true;
+      if (vai) this._gravarOrdem(it, vai.pai, vai.antes);
+    };
+    this._arr = it; tr.classList.add('cmu-vai'); if (raiz) raiz.hidden = this._lugar(it) == null && it.oque === 'camada';
+    alca.setPointerCapture(ev.pointerId);
+    alca.onpointermove = e => { if (this._arr !== it) return; x = e.clientX; y = e.clientY; marcar(this._destino(it, tabela, x, y)); };
+    alca.onpointerup = () => fim(true); alca.onpointercancel = () => fim(false);
+    document.addEventListener('keydown', tecla, true);
+    // perto da borda de cima ou de baixo, a janela rola
+    relogio = setInterval(() => {
+      if (!alca.isConnected) return fim(false);
+      const r = folha.getBoundingClientRect(), v = y < r.top + 40 ? -14 : y > r.bottom - 40 ? 14 : 0;
+      if (v) { folha.scrollTop += v; marcar(this._destino(it, tabela, x, y)); }
+    }, 40);
+  },
+  /** ▲ (d = −1) ou ▼ (d = 1): uma posição entre os itens do mesmo lugar */
+  _passo(it, d) {
+    const pai = this._lugar(it), l = this._irmaos(it, pai), j = l.indexOf(it.id) + d;
+    this._gravarOrdem(it, pai, d < 0 ? l[j] : j + 1 < l.length ? l[j + 1] : null, d);
+  },
+  /** grava e lê de novo; `foco`: o botão que a pessoa usou continua com o foco (na ponta, o outro) */
+  async _gravarOrdem(it, pai, antes, foco) {
+    if (this._gravandoOrdem) return;
+    this._gravandoOrdem = true;
+    const dizer = (t, erro) => { const m = document.getElementById('cmu-ord-msg'); if (m) { m.textContent = t; m.className = erro ? 'err' : 'cdt-cinza'; } };
+    dizer('Gravando a ordem…');
+    let falha = null;
+    try { await this._req('PUT', '/ordem', Object.assign({ tipo: it.t.tipo, [it.oque]: it.id, antes }, it.t.arv ? { pasta_id: pai } : {})); } catch (e) { falha = e.message; }
+    try { await this._pastasMudaram(); } finally { this._gravandoOrdem = false; }
+    dizer(falha ? 'Não foi possível mudar a ordem: ' + falha : 'Ordem gravada.', falha);
+    if (!foco) return;
+    const linha = '#cmu-folha tr[data-' + (it.oque === 'pasta' ? 'pasta' : it.t.tipo === 'base' ? 'base' : 'linha') + '="' + it.id + '"] ', b = p => document.querySelector(linha + '[data-passo="' + p + '"]:not(:disabled)');
+    const alvo = b(foco) || b(-foco); if (alvo) alvo.focus();
+  },
+
   /* ── janela ───────────────────────────────────────────────────────────── */
   _css() {
     if (document.getElementById('cmu-css')) return;
@@ -492,6 +583,8 @@ window.CamadasMunicipio = {
       '.cmurg-item[hidden]{display:none}', '.cmurg-item small{color:#667}', '#cmurg-rotulo{font-size:14px;font-weight:600;margin:6px 0}', '#cmurg-dados{border-collapse:collapse;width:100%;font-size:12px}',
       '#cmurg-dados th,#cmurg-dados td{border-bottom:1px solid #dde3e0;padding:4px 6px;text-align:left;vertical-align:top}', '#cmurg-dados th{color:#445;width:34%}',
       '#cmu-folha .cmu-pasta td{background:#eef3f0}', '#cmu-folha .cmu-abre{border:0;background:none;color:#223;cursor:pointer;font-size:12px;padding:0 4px}', '#cmu-folha .cmu-pasta .bt{margin-left:8px}', '#cmu-folha h4{margin:14px 0 4px;font-size:13px}',
+      '#cmu-tab-vet td:first-child{min-width:190px}', '#cmu-folha .cmu-ord{white-space:nowrap;margin-right:4px}', '#cmu-folha .cmu-alca{display:inline-block;padding:2px 6px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;color:#556;font-size:15px}', '#cmu-folha .cmu-ord button{border:0;background:none;color:#445;cursor:pointer;font-size:11px;padding:3px}', '#cmu-folha .cmu-ord button:disabled{color:#c5ccc8;cursor:default}',
+      '#cmu-folha tr.cmu-vai td{opacity:.45}', '#cmu-folha tr.cmu-antes td{box-shadow:inset 0 3px 0 #1f6e4a}', '#cmu-folha tr.cmu-depois td{box-shadow:inset 0 -3px 0 #1f6e4a}', '#cmu-folha tr.cmu-dentro td{background:#cfe8d9}', '#cmu-folha .cmu-raiz td{border:1px dashed #1f6e4a;color:#1f6e4a;text-align:center}', '#cmu-ord-msg:empty{display:none}', '#cmu-ord-msg{position:sticky;top:-26px;background:#fff;padding:3px 0;font-size:12px;z-index:1}',
       '#cmu-form{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin-top:12px;background:#fbfcfb}', '#cmu-form input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px}',
       '#cmu-res{border:1px solid #cfe3d6;background:#f2faf5;border-radius:6px;padding:6px 9px;margin:8px 0;font-size:12px}', '#cmu-res.parou{border-color:#f0c36d;background:#fff4e0}', '#cmu-res ul{margin:4px 0 0 18px;padding:0}'].join('\n');
     document.head.appendChild(s);
@@ -536,6 +629,11 @@ window.CamadasMunicipio = {
     if (PS && grava) h += '<div class="lin" id="cmu-apres"><span>Apresentação das camadas:</span>' + [['lista', 'Lista simples'], ['pastas', 'Pastas e subpastas']].map(x =>
       '<label class="cx"><input type="radio" name="cmu-modo" value="' + x[0] + '"' + (PS.modo === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>').join('') +
       (arv ? '<button class="cdt-b" id="cmu-pasta-nova">＋ Nova pasta</button>' : '') + '<span id="cmu-apres-msg"></span></div>';
+    // com um formulário aberto, sem ordem: gravar repinta a janela e o que foi digitado se perderia
+    const ord = grava && !!PS && !A && !L_, ordem = (irmaos, id) => (!ord ? '' : '<span class="cmu-ord"><span class="cmu-alca" title="Arraste para mudar de lugar" aria-hidden="true">⠿</span>' + [[-1, '▲', 'Mais para cima', 0], [1, '▼', 'Mais para baixo', irmaos.length - 1]].map(x =>
+      '<button data-passo="' + x[0] + '" title="' + x[2] + '" aria-label="' + x[2] + '"' + (irmaos.indexOf(id) === x[3] ? ' disabled' : '') + '>' + x[1] + '</button>').join('') + '</span>');
+    if (ord) h += '<div class="cdt-nota" id="cmu-ord-nota">Ordem: arraste pelo ⠿, ou use ▲ e ▼. A camada de cima cobre as de baixo no mapa; a mudança é gravada na hora e vale para todos.</div>';
+    h += '<div id="cmu-ord-msg" role="status" aria-live="polite"></div>';
     /** o formulário da ação aberta numa pasta (nova, renomear, mover, excluir) ou numa camada (a pasta dela), na árvore t (vetoriais ou base) */
     const formPasta = t => {
       const p = t.pastas.find(x => x.id === A.id), c = t.camadas.find(x => x.id === A.id);
@@ -562,7 +660,7 @@ window.CamadasMunicipio = {
     }
     const linha = (c, nivel) => {
       const lig = this.noMapa(c.id), zs = this.resumoZoom(c), zv = k => (c[k] == null ? '' : c[k]);
-      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '><b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
+      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(this._irmaos({ t: vet, oque: 'camada' }, vet.da[c.id] || null), c.id) + '<b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
         (zs ? '<br><span class="cdt-cinza" data-zoom="' + c.id + '">' + E(zs) + '</span>' : '') +
         '<br><span data-sit="' + c.id + '"></span><span data-msg="' + c.id + '"></span></td>' +
         '<td>' + E(this.TIPOS[c.geometria] || c.geometria) + '</td><td>' + this.num(c.n_feicoes) + '</td><td data-pub="' + c.id + '"><span class="cmu-est cmu-' + E(c.estado) + '" title="Quem vê: ' + E(this.QUEM_VE[c.estado] || '') + '">' + E(this.ESTADOS[c.estado] || c.estado) + '</span>' +
@@ -591,11 +689,12 @@ window.CamadasMunicipio = {
       return l;
     };
     // uma camada base na lista: ligar, desligar e ajustar é no painel "Camadas e estilos"
-    const linhaBase = (c, nivel) => '<tr data-base="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '><b>' + E(c.nome) + '</b></td><td>' + E(c.grupo) + '</td><td>' + (c.ativo ? '' : '<span class="cdt-cinza">desativada</span>') + '</td>' +
+    const linhaBase = (c, nivel) => '<tr data-base="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(this._irmaos({ t: bas, oque: 'camada' }, bas.da[c.id] || null), c.id) + '<b>' + E(c.nome) + '</b></td><td>' + E(c.grupo) + '</td><td>' + (c.ativo ? '' : '<span class="cdt-cinza">desativada</span>') + '</td>' +
       '<td class="bt">' + (grava && arv ? '<button class="cdt-b" data-cbase="' + c.id + '" title="Põe a camada base numa pasta, ou tira da pasta">Pasta</button>' : '') + '</td></tr>' + (A && A.modo === 'base' && A.id === c.id ? formPasta(bas) : '');
     // as duas árvores, separadas: a das camadas vetoriais e a das camadas base (Luiziana nº 64; Treze de Maio nº 77)
     const daDe = P => { const da = {}; if (P) P.camadas.forEach(x => { da[x.id] = x.pasta_id; }); return da; };
-    const vet = { tipo: 'vetorial', acao: 'cam', cols: 6, pastas: PS ? PS.pastas : [], camadas: cs, da: daDe(PS), linha }, bas = { tipo: 'base', acao: 'base', cols: 4, pastas: temBase ? PB.pastas : [], camadas: temBase ? PB.camadas : [], da: daDe(PB), linha: linhaBase };
+    const vet = { tipo: 'vetorial', arv, acao: 'cam', cols: 6, pastas: PS ? PS.pastas : [], camadas: cs, da: daDe(PS), linha }, bas = { tipo: 'base', arv, acao: 'base', cols: 4, pastas: temBase ? PB.pastas : [], camadas: temBase ? PB.camadas : [], da: daDe(PB), linha: linhaBase };
+    this._arvs = { vetorial: vet, base: bas };
     const corpoDe = t => {
       if (!arv) return t.camadas.map(c => t.linha(c, 0)).join('');
       // em pastas: cada pasta, as subpastas dela e depois as camadas dela; no fim, as camadas sem pasta. Quem só lê não vê pasta sem camada
@@ -603,12 +702,13 @@ window.CamadasMunicipio = {
       const tem = p => dentro(p.id).length > 0 || t.pastas.some(f => f.pai_id === p.id && tem(f));
       const desce = (pai, nivel) => t.pastas.filter(p => p.pai_id === pai && (grava || tem(p))).map(p => {
         const n = dentro(p.id).length, fechada = this._fechadas[p.id];
-        return '<tr class="cmu-pasta" data-pasta="' + p.id + '"><td colspan="' + t.cols + '" style="padding-left:' + (6 + 18 * nivel) + 'px"><button class="cmu-abre" data-abre="' + p.id + '" title="Recolher ou abrir a pasta">' + (fechada ? '▸' : '▾') +
+        return '<tr class="cmu-pasta" data-pasta="' + p.id + '"><td colspan="' + t.cols + '" style="padding-left:' + (6 + 18 * nivel) + 'px">' + ordem(this._irmaos({ t, oque: 'pasta' }, pai), p.id) + '<button class="cmu-abre" data-abre="' + p.id + '" title="Recolher ou abrir a pasta">' + (fechada ? '▸' : '▾') +
           '</button> 📁 <b>' + E(p.nome) + '</b> <span class="cdt-cinza cmu-n">' + (n ? n + (n === 1 ? ' camada' : ' camadas') : 'sem camadas') + '</span>' +
           (grava ? ' <span class="bt">' + [['pnova', '＋ Subpasta'], ['pren', 'Renomear'], ['pmov', 'Mover'], ['pexc', 'Excluir']].map(x => '<button class="cdt-b" data-' + x[0] + '="' + p.id + '">' + x[1] + '</button>').join('') + '</span>' : '') + '</td></tr>' +
           (minha && A.id === p.id ? formPasta(t) : '') + (fechada ? '' : desce(p.id, nivel + 1) + dentro(p.id).map(c => t.linha(c, nivel + 1)).join(''));
       }).join('');
-      return (minha && A.id == null ? formPasta(t) : '') + desce(null, 0) + dentro(null).map(c => t.linha(c, 0)).join('');
+      return (minha && A.id == null ? formPasta(t) : '') + desce(null, 0) + dentro(null).map(c => t.linha(c, 0)).join('') +
+        (ord ? '<tr class="cmu-raiz" hidden><td colspan="' + t.cols + '">Solte aqui para deixar fora das pastas</td></tr>' : '');
     };
     const corpo = corpoDe(vet);
     if (temBase) h += '<h4 id="cmu-h-vet">Camadas vetoriais</h4>';
@@ -626,6 +726,8 @@ window.CamadasMunicipio = {
         this.num(cfg.limites.feicoes) + ' feições por camada, ' + this.num(cfg.limites.vertices) + ' vértices por feição e ' + this.num(cfg.limites.camadas) + ' camadas por município. A feição que não puder ser gravada é recusada com o motivo, sem impedir as demais.</div></div>';
     } else h += '<div class="cdt-nota" id="cmu-so-leitura">Seu perfil neste município permite ver e exportar as camadas; importar, alterar e excluir pedem a permissão de gravar camadas.</div>';
     folha.innerHTML = h;
+    folha.querySelectorAll('.cmu-alca').forEach(e => { e.onpointerdown = ev => this._pegar(ev, e); });
+    folha.querySelectorAll('[data-passo]').forEach(b => { b.onclick = () => this._passo(this._item(b.closest('tr')), +b.dataset.passo); });
     cs.forEach(c => this._situacao(c.id));
     const repinta = (id, modo) => { this._linha = modo ? { id, modo } : null; this._pintar(); };
     folha.querySelectorAll('[data-mapa]').forEach(b => { b.onchange = () => { const id = +b.dataset.mapa; if (b.checked) this.ligar(id).then(() => this._situacao(id)); else { this.desligar(id); this._situacao(id); } }; });

@@ -68,4 +68,32 @@ function comCamadas(pastas, com) {
   return pastas.filter(p => com.includes(p.id) || descendentes(pastas, p.id).some(d => com.includes(d)));
 }
 
-module.exports = { TIPOS, MODOS, MAX_PASTAS, MAX_NIVEIS, conferirNome, conferirTipo, conferirPai, conferirModo, nivel, descendentes, altura, conferirLugar, comCamadas };
+/* ── ordem de sobreposição (F040: Luiziana nº 68; Treze de Maio nº 80) ── a primeira da lista cobre as de baixo ── */
+/** o que muda de lugar: { oque: 'camada' | 'pasta', id } */
+function conferirItem(b) {
+  const c = b || {}, oque = c.camada === undefined ? 'pasta' : 'camada', id = c[oque];
+  if ((c.camada !== undefined && c.pasta !== undefined) || !Number.isInteger(id) || id < 1) throw erroHttp(400, 'informe a camada ou a pasta que muda de lugar');
+  return { oque, id };
+}
+/** quem fica logo abaixo do item no lugar novo, ou nulo para o fim */
+function conferirAntes(v) {
+  if (v == null) return null;
+  if (!Number.isInteger(v) || v < 1) throw erroHttp(400, 'posição inválida: o número da camada ou da pasta que fica logo abaixo, ou vazio para o fim');
+  return v;
+}
+/** a lista com o item logo antes de `antes` (nulo: no fim) */
+function mover(ids, id, antes) {
+  const r = ids.filter(x => x !== id), i = antes == null ? r.length : r.indexOf(antes);
+  if (i < 0) throw erroHttp(409, 'a lista mudou enquanto você arrastava: tente de novo');
+  r.splice(i, 0, id);
+  return r;
+}
+/** as camadas na ordem em que a árvore as mostra: em cada nível, as pastas (com o que têm dentro) e depois as camadas; no fim, as sem pasta */
+function achatar(pastas, camadas) {
+  const da = c => (pastas.some(p => p.id === c.pasta_id) ? c.pasta_id : null), out = [];
+  const desce = pai => { pastas.filter(p => p.pai_id === pai).forEach(p => desce(p.id)); camadas.forEach(c => { if (da(c) === pai) out.push(c.id); }); };
+  desce(null);
+  return out;
+}
+
+module.exports = { conferirItem, conferirAntes, mover, achatar, TIPOS, MODOS, MAX_PASTAS, MAX_NIVEIS, conferirNome, conferirTipo, conferirPai, conferirModo, nivel, descendentes, altura, conferirLugar, comCamadas };

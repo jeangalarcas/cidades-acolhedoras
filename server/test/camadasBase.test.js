@@ -65,7 +65,7 @@ const responder = async (sql, params) => {
   if (/^DELETE/.test(s)) return { rows: params[1] === 999 ? [] : [{ id: '7', nome: 'Ortofoto 2024' }] };
   return { rows: [] };
 };
-require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { query: responder } };
+require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { query: responder, connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) } };   // a transação que acerta a ordem é conferida no banco
 const USUARIOS = { 'tok-comum': { id: 'u1', email: 'operador@prefeitura.rs', app_metadata: {} }, 'tok-admin': { id: 'u2', email: 'jean@jm.eng', app_metadata: { role: 'admin' } } };
 const fetchReal = global.fetch;
 global.fetch = async (url, opts = {}) => {
@@ -91,7 +91,7 @@ test('rotas: leitura exige login; usuário comum só recebe as ativas, sem a obs
   const c = await chamar('GET', '/4307906', 'tok-comum');
   assert.strictEqual(c.status, 200); assert.strictEqual(c.corpo.admin, false);
   assert.deepStrictEqual(c.corpo.camadas.map(m => [m.id, m.nome, 'ativo' in m, 'ordem' in m, 'observacao' in m, 'criado_por_email' in m]), [[7, 'Ortofoto 2024', false, false, false, false]]);
-  assert.match(consultas[0].sql, /WHERE cod_ibge = \$1 AND ativo ORDER BY grupo, ordem, id/); assert.deepStrictEqual(consultas[0].params, [4307906]);
+  assert.match(consultas[0].sql, /WHERE cod_ibge = \$1 AND ativo ORDER BY ordem, grupo, id/); assert.deepStrictEqual(consultas[0].params, [4307906]);
   consultas.length = 0;
   const a = await chamar('GET', '/4307906', 'tok-admin');
   assert.deepStrictEqual(a.corpo.camadas.map(m => [m.id, m.ativo, m.observacao != null]), [[7, true, true], [8, false, true]]);

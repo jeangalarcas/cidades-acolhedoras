@@ -364,9 +364,24 @@ const CamadasMapa = {
     [this._ordem[i], this._ordem[j]] = [this._ordem[j], this._ordem[i]];
     this._reordenar(); this._desenhar();
   },
-  _reordenar() {
+  /** redesenha na ordem; com `acimaDe`, só as que ficam por cima dessa camada (basta quando foi ela que recebeu feições) */
+  _reordenar(acimaDe) {
     const cs = this.lista();
-    this._ordem.forEach(id => { const c = cs.find(x => x.id === id); if (c && c.ativa && c.camada.bringToFront) c.camada.bringToFront(); });
+    this._ordem.slice(this._ordem.indexOf(acimaDe) + 1).forEach(id => { const c = cs.find(x => x.id === id); if (c && c.ativa && c.camada.bringToFront) c.camada.bringToFront(); });
+  },
+  /* a ordem gravada das camadas do município (F040); `ids`: os números delas, de cima para baixo, como na janela "Camadas do município" */
+  /** a camada que vai ser ligada pela primeira vez entra logo abaixo das que a cobrem; sem nenhuma ligada antes, por cima de tudo */
+  entrarMunicipio(id, ids) {
+    if (this._ordem.includes('mun:' + id)) return;
+    const acima = ids.slice(0, ids.indexOf(id)), i = this._ordem.findIndex(x => acima.some(n => x === 'mun:' + n));
+    this._ordem.splice(i < 0 ? this._ordem.length : i, 0, 'mun:' + id);
+  },
+  /** a ordem gravada mudou: vale nos lugares que as camadas do município ocupam entre as demais, que não se mexem */
+  ordenarMunicipio(ids) {
+    const novas = ids.map(n => 'mun:' + n).filter(x => this._ordem.includes(x));
+    let i = novas.length;
+    this._ordem = this._ordem.map(x => (novas.includes(x) ? novas[--i] : x));
+    this._reordenar(); this._desenhar();
   },
   _aplicarZoom() {
     const m = this._map, z = m.getZoom();

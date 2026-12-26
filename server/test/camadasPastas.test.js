@@ -57,3 +57,20 @@ test('pastas das camadas: para a consulta pública, só as que levam a uma camad
   assert.deepStrictEqual(ids([5, 4]), [1, 4, 5]);
   assert.deepStrictEqual(ids([99]), []);
 });
+
+test('ordem das camadas: item, posição, mover na lista e a ordem da árvore', () => {
+  assert.deepStrictEqual(P.conferirItem({ camada: 3 }), { oque: 'camada', id: 3 });
+  assert.deepStrictEqual(P.conferirItem({ pasta: 4 }), { oque: 'pasta', id: 4 });
+  for (const v of [undefined, null, {}, { camada: '3' }, { camada: 0 }, { pasta: 1.5 }, { camada: 1, pasta: 2 }]) assert.throws(() => P.conferirItem(v), { status: 400, message: 'informe a camada ou a pasta que muda de lugar' });
+  assert.deepStrictEqual([undefined, null, 5].map(P.conferirAntes), [null, null, 5]);
+  for (const v of [0, '1', 1.5]) assert.throws(() => P.conferirAntes(v), { status: 400, message: 'posição inválida: o número da camada ou da pasta que fica logo abaixo, ou vazio para o fim' });
+  assert.deepStrictEqual(P.mover([1, 2, 3], 3, 1), [3, 1, 2]);
+  assert.deepStrictEqual(P.mover([1, 2, 3], 1, null), [2, 3, 1]);
+  assert.deepStrictEqual(P.mover([1, 2, 3], 1, 3), [2, 1, 3]);
+  assert.deepStrictEqual(P.mover([1, 2], 9, 2), [1, 9, 2]);          // vindo de outra pasta
+  for (const a of [9, 1]) assert.throws(() => P.mover([1, 2], 1, a), { status: 409, message: 'a lista mudou enquanto você arrastava: tente de novo' });
+  const A = [{ id: 1, pai_id: null }, { id: 2, pai_id: 1 }, { id: 3, pai_id: null }];
+  const cs = [{ id: 10, pasta_id: null }, { id: 11, pasta_id: 1 }, { id: 12, pasta_id: 3 }, { id: 13, pasta_id: 2 }, { id: 14, pasta_id: 99 }, { id: 15, pasta_id: 1 }];
+  assert.deepStrictEqual(P.achatar(A, cs), [13, 11, 15, 12, 10, 14]);
+  assert.deepStrictEqual(P.achatar([], cs), [10, 11, 12, 13, 14, 15]);
+});
