@@ -63,4 +63,9 @@ function conferirLugar(pastas, id, pai) {
   if (nivel(pastas, pai) + (id == null ? 1 : altura(pastas, id)) > MAX_NIVEIS) throw erroHttp(409, 'as pastas vão até ' + MAX_NIVEIS + ' níveis');
 }
 
-module.exports = { TIPOS, MODOS, MAX_PASTAS, MAX_NIVEIS, conferirNome, conferirTipo, conferirPai, conferirModo, nivel, descendentes, altura, conferirLugar };
+/** só as pastas que levam a uma camada: as que têm camada (ids em `com`) e as de cima delas, na ordem em que vieram */
+function comCamadas(pastas, com) {
+  return pastas.filter(p => com.includes(p.id) || descendentes(pastas, p.id).some(d => com.includes(d)));
+}
+
+module.exports = { TIPOS, MODOS, MAX_PASTAS, MAX_NIVEIS, conferirNome, conferirTipo, conferirPai, conferirModo, nivel, descendentes, altura, conferirLugar, comCamadas };

@@ -47,3 +47,13 @@ test('lugar da pasta na árvore: não entra nela mesma nem numa subpasta dela, e
   assert.ok(P.nivel(VOLTA, 1) > 0 && P.altura(VOLTA, 1) > 0);
   assert.deepStrictEqual(P.descendentes(VOLTA, 1), [2]);
 });
+
+test('pastas das camadas: para a consulta pública, só as que levam a uma camada', () => {
+  const A = [{ id: 1, pai_id: null }, { id: 2, pai_id: 1 }, { id: 3, pai_id: 2 }, { id: 4, pai_id: 1 }, { id: 5, pai_id: null }];
+  const ids = com => P.comCamadas(A, com).map(p => p.id);
+  assert.deepStrictEqual(ids([]), []);
+  assert.deepStrictEqual(ids([3]), [1, 2, 3]);
+  assert.deepStrictEqual(ids([1]), [1]);
+  assert.deepStrictEqual(ids([5, 4]), [1, 4, 5]);
+  assert.deepStrictEqual(ids([99]), []);
+});
