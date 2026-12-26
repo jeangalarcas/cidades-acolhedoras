@@ -12,6 +12,8 @@
  * Faixas de zoom (F037: Luiziana nº 55 a 57; Treze de Maio nº 73, 74 e 79): cada camada tem a faixa do desenho (em que zoom ela aparece) e a da
  *   fonte de dados (em que zoom as feições são buscadas no servidor), gravadas nas propriedades. Fora da faixa a camada continua ligada, mas
  *   sem desenho e sem pedido; além do zoom máximo da fonte valem as feições buscadas para esse zoom (a área que a tela cobriria nele).
+ * Atributos (F038: Luiziana nº 58 e 60; Treze de Maio nº 75): cada campo da camada pode ter um nome de apresentação, gravado nas propriedades e mostrado
+ *   no lugar da chave (que não muda); quem grava camadas edita os atributos de uma feição pelo botão do balão dela. Tudo é mostrado como texto.
  * Servidor: /api/camadas (server/routes/camadasVetoriais.js). Importar, alterar e excluir pedem a permissão "camadas_gravar".
  * Camada de até 5.000 feições vem inteira; maior, vem a área do mapa e recarrega quando o mapa para.
  */
@@ -61,6 +63,53 @@ window.CamadasMunicipio = {
     return d || g ? 'zoom: ' + [d && 'desenho ' + d, g && 'dados ' + g].filter(Boolean).join(' · ') : '';
   },
 
+  /* ── atributos ────────────────────────────────────────────────────────── */
+  /** o valor de um atributo a partir do texto digitado: vazio vira "sem valor"; quando o valor de antes era número ou sim/não e o texto
+   *  serve, o tipo continua; no resto, texto */
+  valorDe(texto, antes) {
+    const t = String(texto).trim();
+    if (t === '') return null;
+    if (typeof antes === 'number' && /^-?\d+([.,]\d+)?$/.test(t)) return Number(t.replace(',', '.'));
+    if (typeof antes === 'boolean' && /^(true|sim|false|n[aã]o)$/i.test(t)) return /^(true|sim)$/i.test(t);
+    return t;
+  },
+  /** o conteúdo do balão da feição: os atributos na ordem dos campos da camada, com o nome de apresentação no lugar da chave */
+  _balao(id, l) {
+    const d = this._no[id].d, E = x => this.esc(x), pr = l.feature.properties || {}, cs = d.campos || [], nm = d.nomes_campos;
+    // os atributos na ordem em que apareceram no arquivo (o banco guarda o JSON em outra ordem)
+    const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).slice(0, 40).map(k =>
+      '<tr><td style="color:#777;padding-right:6px" title="' + E(k) + '">' + E(nm[k] || k) + '</td><td>' + E(pr[k]) + '</td></tr>').join('');
+    const div = document.createElement('div');
+    div.innerHTML = '<b>' + E(d.nome) + '</b>' + (linhas ? '<table class="cmu-pop" style="font-size:11px;margin-top:4px">' + linhas + '</table>' : '') +
+      (this._cfg.pode_gravar && cs.length ? '<div style="margin-top:6px"><button class="cdt-b" data-cmu-editar="1">✏ Editar atributos</button></div>' : '');
+    const b = div.querySelector('[data-cmu-editar]'); if (b) b.onclick = () => this.editar(id, l);
+    return div;
+  },
+  /** janela para alterar os atributos de uma feição: um campo por campo da camada; só o que mudou vai ao servidor */
+  editar(id, l) {
+    const d = this._no[id].d, E = x => this.esc(x), f = l.feature, pr = f.properties || {}, nm = d.nomes_campos;
+    if (window.CadastroMapa && CadastroMapa._css) CadastroMapa._css();
+    this._css(); this._mapa().closePopup();
+    let j = document.getElementById('cmu-feicao'); if (j) j.remove();
+    j = document.createElement('div'); j.id = 'cmu-feicao'; j.className = 'cdt-modal'; document.body.appendChild(j);
+    j.innerHTML = '<div class="cdt-jan" style="max-width:560px"><div class="cdt-barra"><b>✏ Atributos da feição</b><span style="flex:1"></span><button class="cdt-b" id="cmuat-cancelar">Cancelar</button></div>' +
+      '<div class="cdt-folha" id="cmuat-folha"><div class="cdt-nota" id="cmuat-nota">Camada “' + E(d.nome) + '” · feição nº ' + E(f.id) + '. Em branco, o atributo fica sem valor. Número e sim/não continuam do tipo que eram quando o texto digitado serve.</div>' +
+      d.campos.map(k => '<label>' + E(nm[k] || k) + '<small>' + (nm[k] ? E(k) : '') + '</small><input type="text" maxlength="2000" data-at="' + E(k) + '" value="' + E(pr[k]) + '"></label>').join('') +
+      '<div style="margin-top:10px"><button class="cdt-b cdt-pri" id="cmuat-gravar">Gravar</button> <span id="cmuat-msg"></span></div></div></div>';
+    const msg = (t, erro) => { const e = j.querySelector('#cmuat-msg'); e.textContent = t; e.className = erro ? 'err' : 'cdt-cinza'; };
+    j.querySelector('#cmuat-cancelar').onclick = () => j.remove();
+    j.querySelector('#cmuat-gravar').onclick = async () => {
+      const muda = {};
+      j.querySelectorAll('[data-at]').forEach(i => { const k = i.dataset.at, v = this.valorDe(i.value, pr[k]); if (v !== (pr[k] == null ? null : pr[k])) muda[k] = v; });
+      if (!Object.keys(muda).length) return msg('Nada foi alterado.');
+      try {
+        const r = await this._req('PUT', '/camada/' + id + '/feicao/' + f.id, { propriedades: muda });
+        f.properties = r.propriedades;          // a feição guardada da camada pequena é este mesmo objeto: o valor novo vale também quando ela volta ao desenho
+        j.remove(); l.openPopup();
+      } catch (e) { msg('Não foi possível gravar: ' + e.message, true); }
+    };
+  },
+
   /* ── município e lista ────────────────────────────────────────────────── */
   /** trocou de município: o que estava ligado no mapa sai, e a lista é esquecida */
   _sincronizar() {
@@ -74,6 +123,7 @@ window.CamadasMunicipio = {
     if (!this._ibge) throw new Error('Abra um município.');
     const ib = this._ibge, j = await this._req('GET', '');
     if (!j || !Array.isArray(j.camadas)) throw new Error('resposta inesperada do servidor');          // por exemplo, um intermediário que responde outra coisa
+    j.camadas.forEach(c => { if (!c.nomes_campos) c.nomes_campos = {}; });          // servidor de antes dos nomes de apresentação (a tela e a API são publicadas em momentos diferentes)
     if (ib === this._ibge) this._cfg = j;
     return this._cfg;
   },
@@ -115,16 +165,11 @@ window.CamadasMunicipio = {
   async ligar(id) {
     const d = this._dados(id), m = this._mapa(); if (!d || !m) return;
     this.desligar(id);
-    const E = x => this.esc(x), cor = this.COR;
+    const cor = this.COR;
     const camada = L.geoJSON(null, {
       style: { color: cor, weight: 2, fillOpacity: 0.15 },
       pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5, color: cor, weight: 2, fillOpacity: 0.6 }),
-      onEachFeature: (f, l) => {
-        const pr = f.properties || {}, cs = d.campos || [];
-        // os atributos na ordem em que apareceram no arquivo (o banco guarda o JSON em outra ordem)
-        const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).slice(0, 40).map(k => '<tr><td style="color:#777;padding-right:6px">' + E(k) + '</td><td>' + E(pr[k]) + '</td></tr>').join('');
-        l.bindPopup('<b>' + E(d.nome) + '</b>' + (linhas ? '<table class="cmu-pop" style="font-size:11px;margin-top:4px">' + linhas + '</table>' : ''), { maxWidth: 340 });
-      },
+      onEachFeature: (f, l) => { l.bindPopup(() => this._balao(id, l), { maxWidth: 340 }); },          // montado ao abrir: vale o nome e o valor do momento
     });
     this._no[id] = { camada, d, tudo: d.n_feicoes <= this.TUDO_ATE, cortou: false, erro: null, ctrl: null, dados: null, vista: null, nivel: null };
     camada.addTo(m);
@@ -256,14 +301,15 @@ window.CamadasMunicipio = {
     const nome = document.getElementById('cmup-nome').value.trim(), descricao = document.getElementById('cmup-desc').value.trim();
     const estado = document.getElementById('cmup-estado').value, visivel_inicial = document.getElementById('cmup-vis').checked;
     if (nome.length < 2) return this._msgLinha(id, 'O nome da camada tem de 2 a 120 caracteres.', true);
-    const zoom = {};
+    const zoom = {}, nomes_campos = {};
+    document.querySelectorAll('#cmup-nomes [data-nome]').forEach(i => { nomes_campos[i.dataset.nome] = i.value; });
     for (const [k, campo] of this.ZOOM) {
       const v = document.getElementById(campo).value.trim();
       if (v !== '' && !/^\d+$/.test(v)) return this._msgLinha(id, 'Zoom inválido: número inteiro de 0 a 24, ou em branco para não limitar.', true);
       zoom[k] = v === '' ? null : Number(v);
     }
     try {
-      const r = await this._req('PUT', '/camada/' + id, Object.assign({ nome, descricao, estado, visivel_inicial }, zoom));
+      const r = await this._req('PUT', '/camada/' + id, Object.assign({ nome, descricao, estado, visivel_inicial, nomes_campos }, zoom));
       if (this._no[id]) { this._no[id].d = Object.assign({}, this._no[id].d, r); this._carregar(id); }          // a faixa nova vale na hora
       await this.listar(); this._linha = null; this._pintar();
       if (window.CamadasMapa && CamadasMapa._agendar && CamadasMapa._map) CamadasMapa._agendar();
@@ -290,7 +336,9 @@ window.CamadasMunicipio = {
       '#cmu-folha .cmu-publicado{background:#e3f4e8;border-color:#9fd0ad;color:#14532d}', '#cmu-folha .cmu-rascunho,#cmu-folha .cmu-pendente{background:#fff4e0;border-color:#f0c36d;color:#6b4300}', '#cmu-folha select{font:inherit;font-size:12px;padding:3px 4px}',
       '#cmu-folha .cmu-sub{background:#f6f8f7}', '#cmu-folha .cmu-sub input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;width:100%;box-sizing:border-box}',
       '#cmu-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0}', '#cmu-folha .lin label{display:flex;flex-direction:column;font-size:11px;color:#445;flex:1;min-width:180px;gap:2px}',
-      '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}', '#cmu-folha .lin label.z{flex:0 0 auto;min-width:0;width:150px}',
+      '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}', '#cmu-folha .lin label.z{flex:0 0 auto;min-width:0;width:150px}', '#cmu-folha .lin label.nc{flex:0 0 auto;min-width:0;width:230px}',
+      '#cmuat-folha label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px;margin:6px 0}', '#cmuat-folha label small{color:#889}', '#cmuat-folha .err{color:#b23b00}',
+      '#cmuat-folha input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;box-sizing:border-box}',
       '#cmu-form{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin-top:12px;background:#fbfcfb}', '#cmu-form input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px}',
       '#cmu-res{border:1px solid #cfe3d6;background:#f2faf5;border-radius:6px;padding:6px 9px;margin:8px 0;font-size:12px}', '#cmu-res.parou{border-color:#f0c36d;background:#fff4e0}', '#cmu-res ul{margin:4px 0 0 18px;padding:0}'].join('\n');
     document.head.appendChild(s);
@@ -354,6 +402,8 @@ window.CamadasMunicipio = {
             '<label class="z">' + x[0] + '<input type="text" inputmode="numeric" maxlength="4" id="' + this.ZOOM[i][1] + '" value="' + zv(x[1]) + '"></label>').join('') + '</div>' +
           '<div class="cdt-nota" id="cmup-zoom-nota">Faixas de zoom, de 0 a 24 (em branco: sem limite). Desenho: em que zoom a camada aparece no mapa. Dados (fonte): em que zoom as feições são buscadas no servidor; ' +
           'abaixo dela a camada não aparece e, acima, valem as feições buscadas para o zoom máximo. Zoom atual do mapa: ' + (this._mapa() ? this._mapa().getZoom() : '—') + '.</div>' +
+          (c.campos.length ? '<div class="cdt-nota" id="cmup-nomes-nota">Nomes de apresentação dos campos: aparecem no lugar da chave, que não muda (em branco, vale a chave).</div><div class="lin" id="cmup-nomes">' +
+            c.campos.map(k => '<label class="nc">' + E(k) + '<input type="text" maxlength="80" data-nome="' + E(k) + '" value="' + E(c.nomes_campos[k] || '') + '"></label>').join('') + '</div>' : '') +
           '<div class="lin"><label style="flex:0 0 auto;min-width:150px">Estado de publicação<select id="cmup-estado">' + Object.keys(this.ESTADOS).map(k => '<option value="' + k + '"' + (c.estado === k ? ' selected' : '') + '>' + E(this.ESTADOS[k]) + '</option>').join('') + '</select></label>' +
           '<label class="cx"><input type="checkbox" id="cmup-vis"' + (c.visivel_inicial ? ' checked' : '') + '> Ligada ao abrir o mapa</label>' +
           '<button class="cdt-b cdt-pri" id="cmup-gravar">Gravar</button><button class="cdt-b" data-cancela="1">Cancelar</button></div>' +

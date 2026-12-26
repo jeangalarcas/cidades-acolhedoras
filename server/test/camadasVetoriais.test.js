@@ -158,6 +158,52 @@ test('faixas de zoom: a da fonte de dados fica no estilo da camada, sem mexer no
   assert.deepStrictEqual(C.estiloComFonte({}, { zoom_fonte_min: null, zoom_fonte_max: null }), {});
 });
 
+test('nomes de apresentação dos campos (F038): por chave da camada, sem mudar as chaves; vazio tira', () => {
+  const CAMPOS = ['nome', 'cod_uso', 'area m2'];
+  assert.strictEqual(C.conferirNomes(undefined, CAMPOS), undefined);          // não veio no pedido: fica como está
+  assert.deepStrictEqual(C.conferirNomes({}, CAMPOS), {});
+  assert.deepStrictEqual(C.conferirNomes({ cod_uso: '  Uso   do solo ', 'area m2': 'Área (m²)' }, CAMPOS), { cod_uso: 'Uso do solo', 'area m2': 'Área (m²)' });
+  assert.deepStrictEqual(C.conferirNomes({ nome: '', cod_uso: null, 'area m2': '   ' }, CAMPOS), {});
+  assert.strictEqual(C.conferirNomes({ nome: 'x'.repeat(80) }, CAMPOS).nome.length, 80);
+  const FORMA = { status: 400, message: 'os nomes de apresentação vêm como { chave do campo: nome }' };
+  for (const v of [null, 'x', 1, true, [], [['nome', 'N']]]) assert.throws(() => C.conferirNomes(v, CAMPOS), FORMA, JSON.stringify(v));
+  assert.throws(() => C.conferirNomes({ nome: 'Nome', outra: 'X' }, CAMPOS), { status: 400, message: 'campo desconhecido nesta camada: outra' });
+  assert.throws(() => C.conferirNomes({ Nome: 'X' }, CAMPOS), { status: 400, message: 'campo desconhecido nesta camada: Nome' });          // a chave é exata
+  assert.throws(() => C.conferirNomes({ ['k'.repeat(100)]: 'X' }, CAMPOS), { status: 400, message: 'campo desconhecido nesta camada: ' + 'k'.repeat(60) });
+  const TEXTO = { status: 400, message: 'o nome de apresentação é um texto de até 80 caracteres' };
+  for (const v of [1, true, {}, ['a'], 'x'.repeat(81)]) assert.throws(() => C.conferirNomes({ nome: v }, CAMPOS), TEXTO, JSON.stringify(v));
+});
+
+test('nomes de apresentação: ficam no estilo da camada, sem mexer no resto dele', () => {
+  assert.deepStrictEqual(C.nomesDe({ nomes: { a: 'A', b: 'B' }, cor: '#123' }), { a: 'A', b: 'B' });
+  for (const e of [null, undefined, {}, 'x', [], { nomes: null }, { nomes: 'x' }, { nomes: ['A'] }]) assert.deepStrictEqual(C.nomesDe(e), {}, JSON.stringify(e));
+  assert.deepStrictEqual(C.nomesDe({ nomes: { a: 'A', b: 1, c: '', d: null, e: { x: 1 } } }), { a: 'A' });          // o que não for texto com conteúdo não vale
+  const antes = { cor: '#123', fonte: { zoom_min: 1, zoom_max: 2 }, nomes: { a: 'A' } };
+  assert.deepStrictEqual(C.estiloComNomes(antes, { b: 'B' }), { cor: '#123', fonte: { zoom_min: 1, zoom_max: 2 }, nomes: { b: 'B' } });
+  assert.deepStrictEqual(antes, { cor: '#123', fonte: { zoom_min: 1, zoom_max: 2 }, nomes: { a: 'A' } });          // o objeto recebido não é alterado
+  assert.deepStrictEqual(C.estiloComNomes(antes, {}), { cor: '#123', fonte: { zoom_min: 1, zoom_max: 2 } });          // sem nomes, a chave sai
+  for (const e of [null, undefined, 'x', [1]]) assert.deepStrictEqual(C.estiloComNomes(e, { a: 'A' }), { nomes: { a: 'A' } });
+  // as duas partes do estilo convivem
+  assert.deepStrictEqual(C.estiloComFonte(C.estiloComNomes({}, { a: 'A' }), { zoom_fonte_min: 3, zoom_fonte_max: null }), { nomes: { a: 'A' }, fonte: { zoom_min: 3, zoom_max: null } });
+});
+
+test('edição de atributos da feição (F038): só as chaves que vieram, que têm de ser campos da camada', () => {
+  const CAMPOS = ['nome', 'n', 'ok', 'obs'], ATUAIS = { nome: 'Praça', n: 3, ok: true, fora: 'x' };
+  assert.deepStrictEqual(C.alterarPropriedades(ATUAIS, { nome: 'Praça Nova' }, CAMPOS), { propriedades: { nome: 'Praça Nova', n: 3, ok: true, fora: 'x' }, mudou: true });
+  assert.deepStrictEqual(ATUAIS, { nome: 'Praça', n: 3, ok: true, fora: 'x' });          // o objeto recebido não é alterado
+  assert.deepStrictEqual(C.alterarPropriedades(ATUAIS, { n: 4.5, ok: false, obs: null }, CAMPOS), { propriedades: { nome: 'Praça', n: 4.5, ok: false, fora: 'x', obs: null }, mudou: true });
+  assert.deepStrictEqual(C.alterarPropriedades(ATUAIS, { nome: 'Praça', n: 3 }, CAMPOS), { propriedades: ATUAIS, mudou: false });          // os mesmos valores: nada muda
+  assert.strictEqual(C.alterarPropriedades(ATUAIS, { n: '3' }, CAMPOS).mudou, true);          // texto "3" não é o número 3
+  assert.deepStrictEqual(C.alterarPropriedades(null, { nome: 'A' }, CAMPOS), { propriedades: { nome: 'A' }, mudou: true });
+  assert.deepStrictEqual(C.alterarPropriedades(ATUAIS, { obs: { a: 1 } }, CAMPOS).propriedades.obs, '{"a":1}');          // como na importação: lista e objeto viram texto
+  assert.strictEqual(C.alterarPropriedades(ATUAIS, { obs: 'x'.repeat(3000) }, CAMPOS).propriedades.obs.length, 2000);
+  assert.strictEqual(C.alterarPropriedades(ATUAIS, { n: Infinity }, CAMPOS).propriedades.n, null);
+  const FORMA = { status: 400, message: 'informe os atributos a alterar: { chave do campo: valor }' };
+  for (const v of [null, undefined, 'x', 1, [], [{ nome: 'A' }], {}]) assert.throws(() => C.alterarPropriedades(ATUAIS, v, CAMPOS), FORMA, JSON.stringify(v));
+  assert.throws(() => C.alterarPropriedades(ATUAIS, { nome: 'A', fora: 'y' }, CAMPOS), { status: 400, message: 'campo desconhecido nesta camada: fora' });          // está na feição, mas não é campo da camada
+  assert.throws(() => C.alterarPropriedades(ATUAIS, { Nome: 'A' }, CAMPOS), { status: 400, message: 'campo desconhecido nesta camada: Nome' });
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });

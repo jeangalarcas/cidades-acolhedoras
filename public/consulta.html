@@ -181,10 +181,10 @@
     function mostrarCamada(id, ligar) {
       if (gruposVet[id]) { gruposVet[id].baixo.remove(); gruposVet[id].alto.remove(); delete gruposVet[id]; }
       if (!ligar) { $('cvet-msg').textContent = ''; const d = document.querySelector('[data-cvz="' + id + '"]'); d.textContent = d.title = ''; return; }
-      const c = camVet.find(x => x.id === id), cs = c.campos || [];
+      const c = camVet.find(x => x.id === id), cs = c.campos || [], nm = c.nomes_campos || {};
       const balao = (f, ly) => {
         const pr = f.properties || {};          // os atributos na ordem do arquivo, mostrados como texto (nunca como HTML)
-        const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).slice(0, 40).map(k => '<tr><th>' + esc(k) + '</th><td>' + esc(pr[k] == null ? '—' : pr[k]) + '</td></tr>').join('');
+        const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).slice(0, 40).map(k => '<tr><th title="' + esc(k) + '">' + esc(nm[k] || k) + '</th><td>' + esc(pr[k] == null ? '—' : pr[k]) + '</td></tr>').join('');          // o nome de apresentação no lugar da chave (F038)
         ly.bindPopup('<div class="cvet-pop"><b>' + esc(c.nome) + '</b>' + (linhas ? '<table>' + linhas + '</table>' : '') + '</div>', { maxWidth: 340 });
       };
       const poligono = f => /Polygon/.test(f.geometry.type);
