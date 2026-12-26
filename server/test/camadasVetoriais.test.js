@@ -204,6 +204,25 @@ test('edição de atributos da feição (F038): só as chaves que vieram, que t�
   assert.throws(() => C.alterarPropriedades(ATUAIS, { Nome: 'A' }, CAMPOS), { status: 400, message: 'campo desconhecido nesta camada: Nome' });
 });
 
+test('registro vinculado a uma feição (F038, Luiziana nº 59): identificação e atributos', () => {
+  assert.deepStrictEqual(C.conferirRegistro({ rotulo: '  Unidade   101 ', dados: { ' area ': 55.3, uso: 'residencial', ok: true, vazio: null, '': 'x', lista: [1, 'a'] } }),
+    { rotulo: 'Unidade 101', dados: { area: 55.3, uso: 'residencial', ok: true, lista: '[1,"a"]' } });          // atributo sem valor não entra no registro
+  assert.deepStrictEqual(C.conferirRegistro({ rotulo: 101 }), { rotulo: '101', dados: {} });
+  assert.deepStrictEqual(C.conferirRegistro({ rotulo: 'A', dados: null }), { rotulo: 'A', dados: {} });
+  assert.strictEqual(C.conferirRegistro({ rotulo: 'x'.repeat(120) }).rotulo.length, 120);
+  assert.strictEqual(C.conferirRegistro({ rotulo: 'A', dados: { t: 'x'.repeat(3000) } }).dados.t.length, 2000);
+  assert.strictEqual(Object.keys(C.conferirRegistro({ rotulo: 'A', dados: { ['k'.repeat(70)]: 1 } }).dados)[0].length, 60);
+  const ROT = { status: 400, message: 'a identificação do registro tem de 1 a 120 caracteres' };
+  for (const v of [null, undefined, 'x', [], {}, { rotulo: '' }, { rotulo: '   ' }, { rotulo: null }, { rotulo: 'x'.repeat(121) }, { rotulo: { a: 1 } }, { rotulo: ['A'] }, { rotulo: true }])
+    assert.throws(() => C.conferirRegistro(v), ROT, JSON.stringify(v));
+  const DAD = { status: 400, message: 'os atributos do registro vêm como { chave: valor }, com até 80 chaves' };
+  const muitas = {}, oitenta = {};
+  for (let i = 0; i < 81; i++) { muitas['c' + i] = i; if (i < 80) oitenta['c' + i] = i; }
+  for (const v of ['x', 1, true, [], [{ a: 1 }], muitas]) assert.throws(() => C.conferirRegistro({ rotulo: 'A', dados: v }), DAD, JSON.stringify(v));
+  assert.strictEqual(Object.keys(C.conferirRegistro({ rotulo: 'A', dados: oitenta }).dados).length, 80);
+  assert.strictEqual(C.MAX_REGISTROS, 200);
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });

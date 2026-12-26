@@ -3,7 +3,8 @@
  *
  * Uma camada é criada pela importação de um arquivo (GeoJSON; o painel também lê Shapefile .zip e o converte), fica gravada no
  * PostGIS (tabelas da migração 2026-12-25_camadas_vetoriais.sql), pode ter as propriedades alteradas (nome e descrição),
- * ser exportada e ser excluída. Os limites abaixo são escolha técnica, para caber no banco e no navegador; não vêm dos editais.
+ * ser exportada e ser excluída. Cada feição pode ter registros de atributos vinculados (tabela da migração 2026-12-26_camadas_registros.sql).
+ * Os limites abaixo são escolha técnica, para caber no banco e no navegador; não vêm dos editais.
  */
 const MAX_CAMADAS = 200;           // camadas por município
 const MAX_FEICOES = 50000;         // feições por camada
@@ -12,6 +13,8 @@ const MAX_VERTICES = 20000;        // vértices por feição (o mesmo da importa
 const MAX_CAMPOS = 80;             // atributos por feição
 const MAX_CHAVE = 60, MAX_TEXTO = 2000;
 const MAX_NOME_CAMPO = 80;         // nome de apresentação de um campo (F038)
+const MAX_REGISTROS = 200;         // registros vinculados por feição (F038, Luiziana nº 59)
+const MAX_ROTULO = 120;            // identificação de um registro vinculado
 const TIPOS = { Point: 'ponto', MultiPoint: 'ponto', LineString: 'linha', MultiLineString: 'linha', Polygon: 'poligono', MultiPolygon: 'poligono' };
 const ESTADOS = ['rascunho', 'pendente', 'privado', 'publicado'];          // F036 (Luiziana nº 54, Treze de Maio nº 78)
 const ESTADOS_DO_LEITOR = ['privado', 'publicado'];                          // o que vê quem não grava camadas; sem login (consulta pública), só 'publicado'
@@ -174,6 +177,19 @@ function conferirFeicao(f) {
   return { geo: JSON.stringify({ type: g.type, coordinates: c.co }), tipo, propriedades: p.valores };
 }
 
+/** registro vinculado a uma feição (F038, Luiziana nº 59: "associar múltiplos registros de atributos a uma mesma feição"): a identificação
+ *  (1 a 120) e os atributos dele, tratados como os da importação; atributo sem valor não entra no registro */
+function conferirRegistro(b) {
+  const c = b || {};
+  const rotulo = typeof c.rotulo === 'string' || typeof c.rotulo === 'number' ? limpo(c.rotulo, MAX_ROTULO + 1) : '';
+  if (!rotulo || rotulo.length > MAX_ROTULO) throw erroHttp(400, 'a identificação do registro tem de 1 a ' + MAX_ROTULO + ' caracteres');
+  const p = conferirPropriedades(c.dados);
+  if (p.erro) throw erroHttp(400, 'os atributos do registro vêm como { chave: valor }, com até ' + MAX_CAMPOS + ' chaves');
+  const dados = {};
+  for (const k of Object.keys(p.valores)) if (p.valores[k] != null) dados[k] = p.valores[k];
+  return { rotulo, dados };
+}
+
 /** tipo de geometria da camada pelas contagens por tipo ({ ponto: n, linha: n, poligono: n }): um só tipo, ou "mista" */
 function geometriaDe(contagens) {
   const com = ['ponto', 'linha', 'poligono'].filter(k => contagens && contagens[k] > 0);
@@ -207,5 +223,5 @@ function conferirBbox(v) {
   return p;
 }
 
-module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
-  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, conferirArquivo, conferirPropriedades, conferirFeicao, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, MAX_REGISTROS, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
+  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };

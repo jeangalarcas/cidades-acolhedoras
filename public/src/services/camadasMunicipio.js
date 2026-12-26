@@ -81,8 +81,10 @@ window.CamadasMunicipio = {
       '<tr><td style="color:#777;padding-right:6px" title="' + E(k) + '">' + E(nm[k] || k) + '</td><td>' + E(pr[k]) + '</td></tr>').join('');
     const div = document.createElement('div');
     div.innerHTML = '<b>' + E(d.nome) + '</b>' + (linhas ? '<table class="cmu-pop" style="font-size:11px;margin-top:4px">' + linhas + '</table>' : '') +
-      (this._cfg.pode_gravar && cs.length ? '<div style="margin-top:6px"><button class="cdt-b" data-cmu-editar="1">✏ Editar atributos</button></div>' : '');
+      '<div style="margin-top:6px">' + (this._cfg.pode_gravar && cs.length ? '<button class="cdt-b" data-cmu-editar="1">✏ Editar atributos</button> ' : '') +
+      '<button class="cdt-b" data-cmu-registros="1">📋 Registros</button></div>';
     const b = div.querySelector('[data-cmu-editar]'); if (b) b.onclick = () => this.editar(id, l);
+    div.querySelector('[data-cmu-registros]').onclick = () => this.registros(id, l);
     return div;
   },
   /** janela para alterar os atributos de uma feição: um campo por campo da camada; só o que mudou vai ao servidor */
@@ -108,6 +110,92 @@ window.CamadasMunicipio = {
         j.remove(); l.openPopup();
       } catch (e) { msg('Não foi possível gravar: ' + e.message, true); }
     };
+  },
+
+  /* ── registros vinculados ─────────────────────────────────────────────── */
+  /** janela dos registros vinculados a uma feição (F038, parte 2: Luiziana nº 59): a lista com filtro, a consulta de um registro e, para quem
+   *  grava camadas, incluir, alterar e excluir. Identificação, campos e valores são sempre mostrados como texto */
+  registros(id, l) {
+    const d = this._no[id].d, E = x => this.esc(x), fid = l.feature.id, grava = this._cfg.pode_gravar, base = '/camada/' + id;
+    if (window.CadastroMapa && CadastroMapa._css) CadastroMapa._css();
+    this._css(); this._mapa().closePopup();
+    let j = document.getElementById('cmu-registros'); if (j) j.remove();
+    j = document.createElement('div'); j.id = 'cmu-registros'; j.className = 'cdt-modal'; document.body.appendChild(j);
+    j.innerHTML = '<div class="cdt-jan" style="max-width:620px"><div class="cdt-barra"><b>📋 Registros vinculados</b><span style="flex:1"></span><button class="cdt-b" id="cmurg-fechar">Fechar</button></div>' +
+      '<div class="cdt-folha" id="cmurg-folha">Carregando…</div></div>';
+    j.querySelector('#cmurg-fechar').onclick = () => j.remove();
+    const folha = j.querySelector('#cmurg-folha'), el = s => folha.querySelector(s);
+    const msg = (t, erro) => { const e = el('#cmurg-msg'); e.textContent = t; e.className = erro ? 'err' : 'cdt-cinza'; };
+    let campos = [];          // as chaves já usadas nos registros da camada: vêm com a lista e são sugeridas no formulário
+    const lista = async () => {
+      let r;
+      try { r = await this._req('GET', base + '/feicao/' + fid + '/registros'); }
+      catch (e) { folha.innerHTML = '<span id="cmurg-msg"></span>'; return msg('Não foi possível ler os registros: ' + e.message, true); }
+      campos = r.campos;
+      const rs = r.registros, n = rs.length, textos = rs.map(x => (x.rotulo + ' ' + Object.keys(x.dados).map(k => k + ' ' + x.dados[k]).join(' ')).toLowerCase());
+      folha.innerHTML = '<div class="cdt-nota" id="cmurg-nota">Camada “' + E(d.nome) + '” · feição nº ' + E(fid) + ' · ' +
+        (n ? n + (n === 1 ? ' registro vinculado' : ' registros vinculados') : 'nenhum registro vinculado') + ' (até ' + E(r.limite) + ').</div>' +
+        '<div class="lin">' + (n ? '<input type="text" id="cmurg-filtro" placeholder="Filtrar pela identificação ou pelos atributos">' : '') +
+        (grava ? '<button class="cdt-b cdt-pri" id="cmurg-novo">＋ Novo registro</button>' : '') + '</div>' +
+        '<div id="cmurg-lista">' + rs.map(x => '<button class="cmurg-item" data-rg="' + E(x.id) + '"><b>' + E(x.rotulo) + '</b><small>' +
+          E(Object.keys(x.dados).slice(0, 4).map(k => k + ': ' + x.dados[k]).join(' · ')) + '</small></button>').join('') + '</div>' +
+        '<div class="cdt-cinza" id="cmurg-vazio">' + (n ? '' : 'Nenhum registro vinculado a esta feição.') + '</div><span id="cmurg-msg"></span>';
+      const its = [...folha.querySelectorAll('.cmurg-item')];
+      if (n) el('#cmurg-filtro').oninput = ev => {
+        const t = ev.target.value.trim().toLowerCase();
+        its.forEach((b, i) => { b.hidden = !textos[i].includes(t); });
+        el('#cmurg-vazio').textContent = its.some(b => !b.hidden) ? '' : 'Nenhum registro com esse texto.';
+      };
+      // consultar um registro: a tela pede esse registro ao servidor (o que está na lista pode ter mudado)
+      its.forEach(b => { b.onclick = async () => {
+        try { ver(await this._req('GET', base + '/registro/' + b.dataset.rg)); } catch (e) { msg('Não foi possível ler o registro: ' + e.message, true); }
+      }; });
+      if (grava) el('#cmurg-novo').onclick = () => form(null);
+    };
+    const ver = x => {
+      const ks = Object.keys(x.dados);
+      folha.innerHTML = '<div class="cdt-nota" id="cmurg-nota">Registro nº ' + E(x.id) + ' da feição nº ' + E(fid) + ' · alterado por ' + E(x.atualizado_por_email) + ' em ' +
+        E(new Date(x.atualizado_em).toLocaleString('pt-BR')) + '</div><div id="cmurg-rotulo">' + E(x.rotulo) + '</div>' +
+        (ks.length ? '<table id="cmurg-dados">' + ks.map(k => '<tr><th>' + E(k) + '</th><td>' + E(x.dados[k]) + '</td></tr>').join('') + '</table>' : '<div class="cdt-cinza" id="cmurg-sem">Sem atributos.</div>') +
+        '<div class="lin"><button class="cdt-b" id="cmurg-voltar">← Lista</button>' +
+        (grava ? '<button class="cdt-b" id="cmurg-alterar">✏ Alterar</button><button class="cdt-b" id="cmurg-excluir">Excluir</button>' : '') + '<span id="cmurg-msg"></span></div>';
+      el('#cmurg-voltar').onclick = lista;
+      if (!grava) return;
+      el('#cmurg-alterar').onclick = () => form(x);
+      el('#cmurg-excluir').onclick = async ev => {
+        const b = ev.target;          // o primeiro clique só pede a confirmação, no próprio botão
+        if (!b.dataset.certo) { b.dataset.certo = '1'; b.textContent = 'Confirmar a exclusão'; return; }
+        try { await this._req('DELETE', base + '/registro/' + x.id); lista(); } catch (e) { msg('Não foi possível excluir: ' + e.message, true); }
+      };
+    };
+    /** formulário de um registro novo (x nulo) ou de um que existe: a identificação e um par (campo, valor) por linha */
+    const form = x => {
+      const dados = x ? x.dados : {}, ks = Object.keys(dados), todas = ks.concat(campos.filter(k => !ks.includes(k)));
+      const par = (k, v) => '<div class="par"><input type="text" data-k maxlength="60" placeholder="campo" value="' + E(k) + '"><input type="text" data-v maxlength="2000" placeholder="valor" value="' + E(v) + '"></div>';
+      folha.innerHTML = '<div class="cdt-nota" id="cmurg-nota">' + (x ? 'Alterar o registro nº ' + E(x.id) : 'Novo registro da feição nº ' + E(fid)) + '. Em branco, o atributo não é gravado.</div>' +
+        '<label>Identificação<input type="text" id="cmurg-rot" maxlength="120" value="' + E(x ? x.rotulo : '') + '"></label>' +
+        '<div id="cmurg-campos">' + (todas.length ? todas.map(k => par(k, ks.includes(k) ? dados[k] : '')).join('') : par('', '')) + '</div>' +
+        '<div class="lin"><button class="cdt-b" id="cmurg-mais">＋ campo</button></div>' +
+        '<div class="lin"><button class="cdt-b cdt-pri" id="cmurg-gravar">Gravar</button><button class="cdt-b" id="cmurg-cancelar">Cancelar</button><span id="cmurg-msg"></span></div>';
+      el('#cmurg-mais').onclick = () => el('#cmurg-campos').insertAdjacentHTML('beforeend', par('', ''));
+      el('#cmurg-cancelar').onclick = () => (x ? ver(x) : lista());
+      el('#cmurg-gravar').onclick = async () => {
+        const rotulo = el('#cmurg-rot').value.trim(), novos = {}, vistos = [];
+        if (!rotulo) return msg('Informe a identificação do registro.', true);
+        for (const p of folha.querySelectorAll('#cmurg-campos .par')) {
+          const k = p.querySelector('[data-k]').value.trim(), v = this.valorDe(p.querySelector('[data-v]').value, ks.includes(k) ? dados[k] : null);
+          if (v == null) continue;
+          if (!k) return msg('Há um valor sem o nome do campo.', true);
+          if (vistos.includes(k)) return msg('O campo “' + k + '” aparece duas vezes.', true);
+          vistos.push(k); novos[k] = v;
+        }
+        try {
+          const r = await this._req(x ? 'PUT' : 'POST', base + (x ? '/registro/' + x.id : '/feicao/' + fid + '/registros'), { rotulo, dados: novos });
+          if (x) ver(r); else lista();
+        } catch (e) { msg('Não foi possível gravar: ' + e.message, true); }
+      };
+    };
+    lista();
   },
 
   /* ── município e lista ────────────────────────────────────────────────── */
@@ -339,6 +427,12 @@ window.CamadasMunicipio = {
       '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}', '#cmu-folha .lin label.z{flex:0 0 auto;min-width:0;width:150px}', '#cmu-folha .lin label.nc{flex:0 0 auto;min-width:0;width:230px}',
       '#cmuat-folha label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px;margin:6px 0}', '#cmuat-folha label small{color:#889}', '#cmuat-folha .err{color:#b23b00}',
       '#cmuat-folha input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;box-sizing:border-box}',
+      '#cmurg-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}', '#cmurg-folha .err{color:#b23b00}', '#cmurg-filtro{flex:1;min-width:180px}',
+      '#cmurg-folha input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;box-sizing:border-box}',
+      '#cmurg-folha label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px;margin:6px 0}', '#cmurg-campos .par{display:flex;gap:6px;margin:4px 0}', '#cmurg-campos [data-k]{width:34%}', '#cmurg-campos [data-v]{flex:1}',
+      '.cmurg-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;font:inherit;font-size:12px;padding:6px 8px;margin:3px 0;border:1px solid #d5dbd8;border-radius:6px;background:#fbfcfb;color:#223;cursor:pointer}',
+      '.cmurg-item[hidden]{display:none}', '.cmurg-item small{color:#667}', '#cmurg-rotulo{font-size:14px;font-weight:600;margin:6px 0}', '#cmurg-dados{border-collapse:collapse;width:100%;font-size:12px}',
+      '#cmurg-dados th,#cmurg-dados td{border-bottom:1px solid #dde3e0;padding:4px 6px;text-align:left;vertical-align:top}', '#cmurg-dados th{color:#445;width:34%}',
       '#cmu-form{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin-top:12px;background:#fbfcfb}', '#cmu-form input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px}',
       '#cmu-res{border:1px solid #cfe3d6;background:#f2faf5;border-radius:6px;padding:6px 9px;margin:8px 0;font-size:12px}', '#cmu-res.parou{border-color:#f0c36d;background:#fff4e0}', '#cmu-res ul{margin:4px 0 0 18px;padding:0}'].join('\n');
     document.head.appendChild(s);

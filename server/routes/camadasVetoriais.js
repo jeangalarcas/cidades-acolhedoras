@@ -1,6 +1,7 @@
 /**
  * SGA — Camadas vetoriais do município (F035: Luiziana nº 48 a 51, Treze de Maio nº 67 a 70) · regras em server/camadasVetoriais.js ·
- * tabelas da migração 2026-12-25_camadas_vetoriais.sql (sem ela, as rotas respondem 503).
+ * tabelas da migração 2026-12-25_camadas_vetoriais.sql (sem ela, as rotas respondem 503) e, para os registros vinculados, da
+ * 2026-12-26_camadas_registros.sql (sem ela, só as rotas dos registros respondem 503).
  *
  * /api/camadas (login):
  *   GET    /:ibge                              pesquisa ou camadas_gravar · as camadas do município, com a área que ocupam, e o que o usuário pode
@@ -15,6 +16,11 @@
  *   DELETE /:ibge/camada/:id                   camadas_gravar · { motivo } — apaga as feições e mantém o registro da camada, marcado como excluído
  *   GET    /:ibge/camada/:id/feicoes[?bbox=]   pesquisa ou camadas_gravar · GeoJSON das feições (até 20.000 por resposta; com bbox, só as que tocam a área)
  *   GET    /:ibge/camada/:id/exportar          pesquisa ou camadas_gravar · a camada inteira em GeoJSON (SIRGAS 2000, em graus), para baixar
+ *   GET    /:ibge/camada/:id/feicao/:fid/registros   pesquisa ou camadas_gravar · os registros vinculados à feição, na ordem em que entraram, e as chaves já usadas nos registros da camada
+ *   POST   /:ibge/camada/:id/feicao/:fid/registros   camadas_gravar · inclui um registro: { rotulo, dados: { chave: valor } } (até 200 por feição)
+ *   GET    /:ibge/camada/:id/registro/:rid     pesquisa ou camadas_gravar · um registro
+ *   PUT    /:ibge/camada/:id/registro/:rid     camadas_gravar · { rotulo, dados } — ficam no lugar dos de antes
+ *   DELETE /:ibge/camada/:id/registro/:rid     camadas_gravar · apaga o registro
  *
  * Estados de publicação (F036): rascunho e pendente só aparecem para quem grava camadas; privado, para os usuários do município com login;
  * publicado, também na consulta pública (rotas /api/publico em routes/consultaPublica.js, que usam listar e colecao daqui).
@@ -23,6 +29,9 @@
  * O servidor guarda e devolve as faixas; quem desenha (o painel e a consulta pública) é que as aplica: as rotas das feições não mudam com o zoom.
  * Atributos (F038: Luiziana nº 58 e 60; Treze de Maio nº 75): os atributos de cada feição podem ser alterados, e cada campo da camada pode ter um nome de
  * apresentação (nomes_campos, guardado em estilo.nomes), mostrado no lugar da chave; as chaves originais não mudam (lista de campos, feições e exportação).
+ * Registros vinculados (F038, parte 2: Luiziana nº 59, "associar múltiplos registros de atributos a uma mesma feição, possibilitando listar e consultar
+ * individualmente unidades ou outros registros vinculados"): cada feição pode ter vários registros, cada um com a identificação e os atributos dele; quem vê a
+ * camada lista e consulta, quem grava camadas inclui, altera e exclui. Não saem na consulta pública nem na exportação da camada.
  * Camada de outro município, excluída, que não existe ou que a pessoa não pode ver responde 404.
  */
 const express = require('express');
@@ -41,6 +50,7 @@ const quem = req => (req.usuario && req.usuario.email ? String(req.usuario.email
 function falha(res, e) {
   if (e && e.type === 'entity.too.large') return res.status(413).json({ erro: 'envio grande demais: mande menos feições por vez' });
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
+  if (e && e.code === '42P01' && /"cam_registros"/.test(e.message || '')) return res.status(503).json({ erro: 'os registros vinculados às feições ainda não foram habilitados neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cam_/.test(e.message || '')) return res.status(503).json({ erro: 'as camadas vetoriais do município ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '23505') return res.status(409).json({ erro: 'já existe uma camada com esse nome neste município' });
   console.error('[camadas]', e && e.message);
@@ -221,6 +231,78 @@ router.get('/:ibge/camada/:id/exportar', exigirLogin, rota(async (req, res, ibge
   const c = await colecao(ibge, id, null, C.MAX_FEICOES, estados);
   res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'application/geo+json; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + C.nomeArquivo(cam.nome) + '"' })
     .send(JSON.stringify({ type: 'FeatureCollection', name: cam.nome, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::4674' } }, features: c.features.map(f => ({ type: 'Feature', properties: f.properties, geometry: f.geometry })) }));
+}));
+
+// ── registros vinculados às feições (F038, parte 2: Luiziana nº 59) ─────────────────────────────────────────────
+const RCOLS = `r.id, r.feicao_id, r.rotulo, r.dados, r.criado_por_email, r.criado_em, r.atualizado_por_email, r.atualizado_em`;
+const registro = r => ({ id: Number(r.id), feicao_id: Number(r.feicao_id), rotulo: r.rotulo, dados: r.dados, criado_por_email: r.criado_por_email, criado_em: r.criado_em,
+  atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em });
+/** o número da feição ou do registro que vem no endereço; senão 400 com a mensagem dada */
+function numero(v, mensagem) { const n = idDe(v); if (n == null) throw erroHttp(400, mensagem); return n; }
+async function feicaoDe(q, id, fid) {
+  if (!(await q(`SELECT 1 FROM cam_feicoes WHERE camada_id = $1 AND id = $2`, [id, fid])).rows[0]) throw erroHttp(404, 'feição não encontrada');
+}
+const tocar = (q, id, req) => q(`UPDATE cam_camadas SET atualizado_por_email = $2, atualizado_em = now() WHERE id = $1`, [id, quem(req)]);
+
+router.get('/:ibge/camada/:id/feicao/:fid/registros', exigirLogin, rota(async (req, res, ibge, id) => {
+  const estados = await exigirLer(req, ibge), fid = numero(req.params.fid, 'feição inválida'), q = db.query.bind(db);
+  await camadaDe(q, ibge, id, false, estados);
+  await feicaoDe(q, id, fid);
+  const { rows } = await q(`SELECT ${RCOLS} FROM cam_registros r WHERE r.feicao_id = $1 ORDER BY r.id`, [fid]);
+  // as chaves já usadas nos registros da camada, para a tela sugerir nos registros novos
+  const campos = await q(`SELECT DISTINCT k FROM cam_registros r CROSS JOIN LATERAL jsonb_object_keys(r.dados) AS k WHERE r.camada_id = $1 ORDER BY k LIMIT $2`, [id, C.MAX_CAMPOS]);
+  res.set('Cache-Control', 'no-store').json({ feicao: fid, limite: C.MAX_REGISTROS, campos: campos.rows.map(x => x.k), registros: rows.map(registro) });
+}));
+
+router.post('/:ibge/camada/:id/feicao/:fid/registros', exigirLogin, rota(async (req, res, ibge, id) => {
+  await exigir(req, ibge, 'camadas_gravar');
+  const fid = numero(req.params.fid, 'feição inválida'), d = C.conferirRegistro(req.body);
+  const r = await transacao(async q => {
+    // a linha da camada fica travada até o fim: o limite por feição vale também para dois pedidos ao mesmo tempo
+    await camadaDe(q, ibge, id, true);
+    await feicaoDe(q, id, fid);
+    const n = (await q(`SELECT count(*)::int AS n FROM cam_registros WHERE feicao_id = $1`, [fid])).rows[0].n;
+    if (n >= C.MAX_REGISTROS) throw erroHttp(409, 'limite de ' + C.MAX_REGISTROS + ' registros por feição');
+    const ins = await q(`INSERT INTO cam_registros AS r (camada_id, feicao_id, cod_ibge, rotulo, dados, criado_por_email, atualizado_por_email)
+                         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6) RETURNING ${RCOLS}`, [id, fid, ibge, d.rotulo, JSON.stringify(d.dados), quem(req)]);
+    await tocar(q, id, req);
+    return ins.rows[0];
+  });
+  res.status(201).json(registro(r));
+}));
+
+router.get('/:ibge/camada/:id/registro/:rid', exigirLogin, rota(async (req, res, ibge, id) => {
+  const estados = await exigirLer(req, ibge), rid = numero(req.params.rid, 'registro inválido'), q = db.query.bind(db);
+  await camadaDe(q, ibge, id, false, estados);
+  const r = (await q(`SELECT ${RCOLS} FROM cam_registros r WHERE r.camada_id = $1 AND r.id = $2`, [id, rid])).rows[0];
+  if (!r) throw erroHttp(404, 'registro não encontrado');
+  res.set('Cache-Control', 'no-store').json(registro(r));
+}));
+
+router.put('/:ibge/camada/:id/registro/:rid', exigirLogin, rota(async (req, res, ibge, id) => {
+  await exigir(req, ibge, 'camadas_gravar');
+  const rid = numero(req.params.rid, 'registro inválido'), d = C.conferirRegistro(req.body);
+  const r = await transacao(async q => {
+    await camadaDe(q, ibge, id, false);
+    const up = (await q(`UPDATE cam_registros AS r SET rotulo = $3, dados = $4::jsonb, atualizado_por_email = $5, atualizado_em = now()
+                          WHERE r.camada_id = $1 AND r.id = $2 RETURNING ${RCOLS}`, [id, rid, d.rotulo, JSON.stringify(d.dados), quem(req)])).rows[0];
+    if (!up) throw erroHttp(404, 'registro não encontrado');
+    await tocar(q, id, req);
+    return up;
+  });
+  res.json(registro(r));
+}));
+
+router.delete('/:ibge/camada/:id/registro/:rid', exigirLogin, rota(async (req, res, ibge, id) => {
+  await exigir(req, ibge, 'camadas_gravar');
+  const rid = numero(req.params.rid, 'registro inválido');
+  await transacao(async q => {
+    await camadaDe(q, ibge, id, false);
+    const ap = await q(`DELETE FROM cam_registros WHERE camada_id = $1 AND id = $2`, [id, rid]);
+    if (!ap.rowCount) throw erroHttp(404, 'registro não encontrado');
+    await tocar(q, id, req);
+  });
+  res.json({ excluido: rid });
 }));
 
 module.exports = router;
