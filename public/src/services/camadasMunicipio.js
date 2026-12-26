@@ -9,6 +9,8 @@
  * Publicação (F036: Luiziana nº 52 a 54; Treze de Maio nº 71, 72 e 78): cada camada tem um estado (rascunho, pendente, privado, publicado) e
  *   a marca "ligada ao abrir o mapa". Rascunho e pendente só aparecem para quem grava camadas; privado, para os usuários do município;
  *   publicado, também na consulta pública (consulta.html). A camada marcada é ligada sozinha quando o mapa do município abre.
+ * Pastas (F039: Luiziana nº 64 a 67; Treze de Maio nº 77): o município escolhe ver as camadas em lista simples ou em pastas e subpastas; quem grava
+ *   camadas cria, renomeia, move e exclui pastas e põe as camadas nelas. Excluir uma pasta não exclui camada.
  * Faixas de zoom (F037: Luiziana nº 55 a 57; Treze de Maio nº 73, 74 e 79): cada camada tem a faixa do desenho (em que zoom ela aparece) e a da
  *   fonte de dados (em que zoom as feições são buscadas no servidor), gravadas nas propriedades. Fora da faixa a camada continua ligada, mas
  *   sem desenho e sem pedido; além do zoom máximo da fonte valem as feições buscadas para esse zoom (a área que a tela cobriria nele).
@@ -23,6 +25,9 @@ window.CamadasMunicipio = {
   _no: {},             // camadas ligadas no mapa: id → { camada (L.geoJSON), d (linha da lista), tudo, cortou, erro, ctrl,
                        //   dados (a camada pequena inteira), vista (área já buscada da grande), nivel (zoom dos dados, além do máximo da fonte) }
   _ouvindo: null, _t: null, _linha: null, _enviando: false,
+  _pastas: null,       // o modo de apresentação e as pastas do município: { modo, pastas, camadas }; nulo quando o servidor não tem as pastas
+  _pacao: null,        // a ação aberta numa pasta ou numa camada: { modo, id }
+  _fechadas: {},       // pastas recolhidas na janela: id → true
   _abertoPara: null, _tentativas: 0, _relogio: null,          // município cujas camadas "ligadas ao abrir" já foram ligadas
   TUDO_ATE: 5000, MAX_BYTES: 6 * 1024 * 1024, COR: '#b3541e',
   TIPOS: { ponto: 'pontos', linha: 'linhas', poligono: 'polígonos', mista: 'mista' },
@@ -204,7 +209,7 @@ window.CamadasMunicipio = {
     const i = this._ibgeAtual();
     if (i === this._ibge) return;
     Object.keys(this._no).forEach(id => this.desligar(+id));
-    this._ibge = i; this._cfg = null;
+    this._ibge = i; this._cfg = null; this._pastas = null; this._pacao = null;
   },
   async listar() {
     this._sincronizar();
@@ -415,12 +420,58 @@ window.CamadasMunicipio = {
     } catch (e) { this._msgLinha(id, 'Não foi possível excluir: ' + e.message, true); }
   },
 
+  /* ── pastas e subpastas ───────────────────────────────────────────────── */
+  // F039 (Luiziana nº 64 a 67; Treze de Maio nº 77): o município escolhe a lista simples ou pastas e subpastas; quem grava camadas cria, renomeia,
+  // move e exclui pastas e põe as camadas nelas. Excluir uma pasta não exclui camada: o que estava nela passa para a pasta de cima.
+  /** lê o modo de apresentação e as pastas do município; sem as rotas (API de antes, ou ambiente sem a migração), fica a lista simples */
+  async _lerPastas() {
+    const ib = this._ibge; let p = null;
+    try { p = await this._req('GET', '/pastas'); } catch (_) {}
+    if (ib === this._ibge) this._pastas = p && Array.isArray(p.pastas) && Array.isArray(p.camadas) ? p : null;
+  },
+  /** "Redes / Água": o nome da pasta depois do das pastas de cima */
+  _caminho(id) {
+    const ps = this._pastas.pastas, out = [];
+    for (let p = ps.find(x => x.id === id); p && out.length < 10; p = ps.find(x => x.id === p.pai_id)) out.unshift(p.nome);
+    return out.join(' / ');
+  },
+  /** as pastas na ordem da árvore (cada uma seguida das subpastas dela); sem a pasta `fora` e o que está abaixo dela */
+  _ordemPastas(fora) {
+    const ps = this._pastas.pastas, out = [];
+    const desce = pai => ps.filter(p => p.pai_id === pai && p.id !== fora).forEach(p => { out.push(p); desce(p.id); });
+    desce(null);
+    return out;
+  },
+  async _mudarModo(modo) {
+    try { await this._req('PUT', '/apresentacao', { modo }); await this._lerPastas(); this._pacao = null; this._pintar(); }
+    catch (e) {
+      this._pintar();          // o botão volta ao modo que está valendo
+      const m = document.getElementById('cmu-apres-msg'); m.textContent = 'Não foi possível mudar a apresentação: ' + e.message; m.className = 'err';
+    }
+  },
+  /** confirma o formulário aberto: pasta nova, renomear, mover, excluir, ou a pasta de uma camada */
+  async _pastaOk() {
+    const a = this._pacao, el = id => document.getElementById(id), destino = () => +el('cmupa-dest').value || null;
+    const msg = t => { const m = el('cmupa-msg'); m.textContent = t; m.className = 'err'; };
+    try {
+      if (a.modo === 'nova' || a.modo === 'ren') {
+        const nome = el('cmupa-nome').value.trim();
+        if (!nome) return msg('Informe o nome da pasta.');
+        if (a.modo === 'nova') await this._req('POST', '/pastas', { nome, pai_id: a.id });
+        else await this._req('PUT', '/pasta/' + a.id, { nome });
+      } else if (a.modo === 'mov') await this._req('PUT', '/pasta/' + a.id, { pai_id: destino() });
+      else if (a.modo === 'exc') await this._req('DELETE', '/pasta/' + a.id);
+      else await this._req('PUT', '/camada/' + a.id + '/pasta', { pasta_id: destino() });
+    } catch (e) { return msg('Não foi possível: ' + e.message); }
+    this._pacao = null; await this._lerPastas(); this._pintar();
+  },
+
   /* ── janela ───────────────────────────────────────────────────────────── */
   _css() {
     if (document.getElementById('cmu-css')) return;
     const s = document.createElement('style'); s.id = 'cmu-css';
     s.textContent = ['#cmu-folha table{border-collapse:collapse;width:100%;font-size:12px}', '#cmu-folha th,#cmu-folha td{border-bottom:1px solid #dde3e0;padding:5px 6px;text-align:left;vertical-align:top}',
-      '#cmu-folha th{font-size:11px;color:#445}', '#cmu-folha td.bt{white-space:nowrap}', '#cmu-folha td.bt .cdt-b{margin:1px 3px 1px 0}', '#cmu-folha .err{color:#b23b00}', '#cmu-folha .cmu-est{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;border:1px solid #c9d2cd;background:#f1f4f2;color:#333}',
+      '#cmu-folha th{font-size:11px;color:#445}', '#cmu-folha td.bt{min-width:250px}', '#cmu-folha td.bt .cdt-b{margin:1px 3px 1px 0}', '#cmu-folha .err{color:#b23b00}', '#cmu-folha .cmu-est{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;border:1px solid #c9d2cd;background:#f1f4f2;color:#333}',
       '#cmu-folha .cmu-publicado{background:#e3f4e8;border-color:#9fd0ad;color:#14532d}', '#cmu-folha .cmu-rascunho,#cmu-folha .cmu-pendente{background:#fff4e0;border-color:#f0c36d;color:#6b4300}', '#cmu-folha select{font:inherit;font-size:12px;padding:3px 4px}',
       '#cmu-folha .cmu-sub{background:#f6f8f7}', '#cmu-folha .cmu-sub input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;width:100%;box-sizing:border-box}',
       '#cmu-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0}', '#cmu-folha .lin label{display:flex;flex-direction:column;font-size:11px;color:#445;flex:1;min-width:180px;gap:2px}',
@@ -433,6 +484,7 @@ window.CamadasMunicipio = {
       '.cmurg-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;font:inherit;font-size:12px;padding:6px 8px;margin:3px 0;border:1px solid #d5dbd8;border-radius:6px;background:#fbfcfb;color:#223;cursor:pointer}',
       '.cmurg-item[hidden]{display:none}', '.cmurg-item small{color:#667}', '#cmurg-rotulo{font-size:14px;font-weight:600;margin:6px 0}', '#cmurg-dados{border-collapse:collapse;width:100%;font-size:12px}',
       '#cmurg-dados th,#cmurg-dados td{border-bottom:1px solid #dde3e0;padding:4px 6px;text-align:left;vertical-align:top}', '#cmurg-dados th{color:#445;width:34%}',
+      '#cmu-folha .cmu-pasta td{background:#eef3f0}', '#cmu-folha .cmu-abre{border:0;background:none;color:#223;cursor:pointer;font-size:12px;padding:0 4px}', '#cmu-folha .cmu-pasta .bt{margin-left:8px}',
       '#cmu-form{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin-top:12px;background:#fbfcfb}', '#cmu-form input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px}',
       '#cmu-res{border:1px solid #cfe3d6;background:#f2faf5;border-radius:6px;padding:6px 9px;margin:8px 0;font-size:12px}', '#cmu-res.parou{border-color:#f0c36d;background:#fff4e0}', '#cmu-res ul{margin:4px 0 0 18px;padding:0}'].join('\n');
     document.head.appendChild(s);
@@ -449,7 +501,8 @@ window.CamadasMunicipio = {
     if (!this._logado()) return aviso('Entre com seu usuário para ver as camadas do município.');
     try { await this.listar(); }
     catch (e) { return aviso(e.status === 503 ? 'As camadas vetoriais do município ainda não foram habilitadas neste ambiente.' : e.message); }
-    this._linha = null; this._resultado = null;
+    await this._lerPastas();
+    this._linha = null; this._resultado = null; this._pacao = null;
     this._pintar();
   },
   _msgLinha(id, texto, erro) {
@@ -472,6 +525,28 @@ window.CamadasMunicipio = {
     const data = v => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
     let h = '<div class="cdt-nota">Camadas vetoriais gravadas para este município. Ligue uma camada para vê-la no mapa; ligada, ela entra também em “Camadas e estilos”, onde dá para mudar o estilo, pôr rótulos e exportar em KML, Shapefile, DXF, XLSX ou CSV.</div>';
     h += '<div id="cmu-geral" class="cdt-cinza"></div>';
+    const PS = this._pastas, arv = !!PS && PS.modo === 'pastas', A = this._pacao, da = {};
+    if (PS) PS.camadas.forEach(x => { da[x.id] = x.pasta_id; });
+    if (PS && grava) h += '<div class="lin" id="cmu-apres"><span>Apresentação das camadas:</span>' + [['lista', 'Lista simples'], ['pastas', 'Pastas e subpastas']].map(x =>
+      '<label class="cx"><input type="radio" name="cmu-modo" value="' + x[0] + '"' + (PS.modo === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>').join('') +
+      (arv ? '<button class="cdt-b" id="cmu-pasta-nova">＋ Nova pasta</button>' : '') + '<span id="cmu-apres-msg"></span></div>';
+    /** o formulário da ação aberta numa pasta (nova, renomear, mover, excluir) ou numa camada (a pasta dela) */
+    const formPasta = () => {
+      const p = PS.pastas.find(x => x.id === A.id);
+      const campo = v => '<label>Nome da pasta<input type="text" id="cmupa-nome" maxlength="80" value="' + E(v) + '"></label>';
+      const escolha = (rotulo, vazio, atual, fora) => '<label>' + rotulo + '<select id="cmupa-dest"><option value="">' + vazio + '</option>' + this._ordemPastas(fora).map(o =>
+        '<option value="' + o.id + '"' + (o.id === atual ? ' selected' : '') + '>' + E(this._caminho(o.id)) + '</option>').join('') + '</select></label>';
+      const f = {
+        nova: () => [A.id == null ? 'Nova pasta na raiz.' : 'Nova subpasta de “' + E(p.nome) + '”.', campo(''), 'Criar'],
+        ren: () => ['Renomear a pasta “' + E(p.nome) + '”.', campo(p.nome), 'Renomear'],
+        mov: () => ['Mover a pasta “' + E(p.nome) + '” para dentro de:', escolha('Destino', '(raiz)', p.pai_id, p.id), 'Mover'],
+        exc: () => ['Excluir a pasta “' + E(p.nome) + '”: ' + (p.pai_id == null ? 'as subpastas dela passam para a raiz e as camadas ficam sem pasta'
+          : 'as subpastas e as camadas dela passam para a pasta “' + E(PS.pastas.find(x => x.id === p.pai_id).nome) + '”') + '. Nenhuma camada é excluída.', '', 'Excluir a pasta'],
+        cam: () => ['Pasta da camada “' + E(cs.find(c => c.id === A.id).nome) + '”.', escolha('Pasta', '(sem pasta)', da[A.id], null), 'Gravar'],
+      }[A.modo]();
+      return '<tr class="cmu-sub" id="cmupa"><td colspan="6"><div id="cmupa-texto">' + f[0] + '</div><div class="lin">' + f[1] + '<button class="cdt-b cdt-pri" id="cmupa-ok">' + f[2] +
+        '</button><button class="cdt-b" data-pcancela="1">Cancelar</button><span id="cmupa-msg"></span></div></td></tr>';
+    };
     if (R) {
       h += '<div id="cmu-res"' + (R.parou ? ' class="parou"' : '') + '>' + (R.parou
         ? '<b>O envio parou:</b> ' + E(R.parou) + '. A camada “' + E(R.nome) + '” ficou com ' + this.num(R.gravadas) + (R.gravadas === 1 ? ' feição' : ' feições') + ': exclua e importe de novo para tê-la inteira.'
@@ -479,9 +554,9 @@ window.CamadasMunicipio = {
         (R.recusadas.length ? '<div>' + this.num(R.recusadas.length) + (R.recusadas.length === 1 ? ' recusada' : ' recusadas') + ' (pela ordem no arquivo):<ul>' + R.recusadas.slice(0, 20).map(x => '<li>nº ' + x.n + ': ' + E(x.motivo) + '</li>').join('') +
           (R.recusadas.length > 20 ? '<li>… e mais ' + this.num(R.recusadas.length - 20) + '</li>' : '') + '</ul></div>' : '') + '</div>';
     }
-    h += cs.length ? '<div style="overflow-x:auto"><table><thead><tr><th>Camada</th><th>Tipo</th><th>Feições</th><th>Publicação</th><th>Atualizada</th><th></th></tr></thead><tbody>' + cs.map(c => {
+    const linha = (c, nivel) => {
       const lig = this.noMapa(c.id), zs = this.resumoZoom(c), zv = k => (c[k] == null ? '' : c[k]);
-      let l = '<tr data-linha="' + c.id + '"><td><b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
+      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '><b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
         (zs ? '<br><span class="cdt-cinza" data-zoom="' + c.id + '">' + E(zs) + '</span>' : '') +
         '<br><span data-sit="' + c.id + '"></span><span data-msg="' + c.id + '"></span></td>' +
         '<td>' + E(this.TIPOS[c.geometria] || c.geometria) + '</td><td>' + this.num(c.n_feicoes) + '</td><td data-pub="' + c.id + '"><span class="cmu-est cmu-' + E(c.estado) + '" title="Quem vê: ' + E(this.QUEM_VE[c.estado] || '') + '">' + E(this.ESTADOS[c.estado] || c.estado) + '</span>' +
@@ -489,7 +564,9 @@ window.CamadasMunicipio = {
         '<td class="bt"><label class="cx" style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;margin-right:6px"><input type="checkbox" data-mapa="' + c.id + '"' + (lig ? ' checked' : '') + (c.n_feicoes ? '' : ' disabled') + '> No mapa</label>' +
         (c.area ? '<button class="cdt-b" data-ir="' + c.id + '" title="Fecha a janela e leva o mapa até a camada">Ir até</button>' : '') +
         '<button class="cdt-b" data-exp="' + c.id + '" title="Baixa a camada inteira em GeoJSON (SIRGAS 2000, em graus)">Exportar GeoJSON</button>' +
-        (grava ? '<button class="cdt-b" data-prop="' + c.id + '">Propriedades</button><button class="cdt-b" data-exc="' + c.id + '">Excluir</button>' : '') + '</td></tr>';
+        (grava ? '<button class="cdt-b" data-prop="' + c.id + '">Propriedades</button><button class="cdt-b" data-exc="' + c.id + '">Excluir</button>' : '') +
+        (grava && arv ? '<button class="cdt-b" data-cpasta="' + c.id + '" title="Põe a camada numa pasta, ou tira da pasta">Pasta</button>' : '') + '</td></tr>' +
+        (A && A.modo === 'cam' && A.id === c.id ? formPasta() : '');
       if (L_ && L_.id === c.id && L_.modo === 'prop')
         l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div class="lin"><label>Nome<input type="text" id="cmup-nome" maxlength="120" value="' + E(c.nome) + '"></label><label style="flex:2">Descrição<input type="text" id="cmup-desc" maxlength="1000" value="' + E(c.descricao || '') + '"></label></div>' +
           '<div class="lin" id="cmup-zoom">' + [['Desenho: do zoom', 'zoom_min'], ['até o zoom', 'zoom_max'], ['Dados (fonte): do zoom', 'zoom_fonte_min'], ['até o zoom', 'zoom_fonte_max']].map((x, i) =>
@@ -506,7 +583,24 @@ window.CamadasMunicipio = {
         l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div>Excluir a camada “' + E(c.nome) + '”: as ' + this.num(c.n_feicoes) + ' feições são apagadas e não voltam; fica só o registro de que a camada existiu, com quem excluiu e o motivo.</div>' +
           '<div class="lin"><label>Motivo da exclusão<input type="text" id="cmux-motivo" maxlength="300"></label><button class="cdt-b cdt-pri" id="cmux-excluir">Excluir a camada</button><button class="cdt-b" data-cancela="1">Cancelar</button></div></td></tr>';
       return l;
-    }).join('') + '</tbody></table></div>' : '<div class="cdt-aviso" id="cmu-vazio">Nenhuma camada gravada para este município' + (grava ? ': importe um arquivo abaixo.' : '.') + '</div>';
+    };
+    let corpo;
+    if (!arv) corpo = cs.map(c => linha(c, 0)).join('');
+    else {
+      // em pastas: cada pasta, as subpastas dela e depois as camadas dela; no fim, as camadas sem pasta. Quem só lê não vê pasta sem camada
+      const dentro = pid => cs.filter(c => (da[c.id] || null) === pid);
+      const tem = p => dentro(p.id).length > 0 || PS.pastas.some(f => f.pai_id === p.id && tem(f));
+      const desce = (pai, nivel) => PS.pastas.filter(p => p.pai_id === pai && (grava || tem(p))).map(p => {
+        const n = dentro(p.id).length, fechada = this._fechadas[p.id];
+        return '<tr class="cmu-pasta" data-pasta="' + p.id + '"><td colspan="6" style="padding-left:' + (6 + 18 * nivel) + 'px"><button class="cmu-abre" data-abre="' + p.id + '" title="Recolher ou abrir a pasta">' + (fechada ? '▸' : '▾') +
+          '</button> 📁 <b>' + E(p.nome) + '</b> <span class="cdt-cinza cmu-n">' + (n ? n + (n === 1 ? ' camada' : ' camadas') : 'sem camadas') + '</span>' +
+          (grava ? ' <span class="bt">' + [['pnova', '＋ Subpasta'], ['pren', 'Renomear'], ['pmov', 'Mover'], ['pexc', 'Excluir']].map(x => '<button class="cdt-b" data-' + x[0] + '="' + p.id + '">' + x[1] + '</button>').join('') + '</span>' : '') + '</td></tr>' +
+          (A && A.modo !== 'cam' && A.id === p.id ? formPasta() : '') + (fechada ? '' : desce(p.id, nivel + 1) + dentro(p.id).map(c => linha(c, nivel + 1)).join(''));
+      }).join('');
+      corpo = (A && A.modo === 'nova' && A.id == null ? formPasta() : '') + desce(null, 0) + dentro(null).map(c => linha(c, 0)).join('');
+    }
+    h += corpo ? '<div style="overflow-x:auto"><table><thead><tr><th>Camada</th><th>Tipo</th><th>Feições</th><th>Publicação</th><th>Atualizada</th><th></th></tr></thead><tbody>' + corpo + '</tbody></table></div>'
+      : '<div class="cdt-aviso" id="cmu-vazio">Nenhuma camada gravada para este município' + (grava ? ': importe um arquivo abaixo.' : '.') + '</div>';
     if (grava) {
       h += '<div id="cmu-form"><b>Nova camada por importação de arquivo</b>' +
         '<div class="lin"><label style="flex:2">Arquivo (GeoJSON, ou Shapefile em .zip com o .prj)<input type="file" id="cmuf-arq" accept=".geojson,.json,.zip,application/geo+json,application/json,application/zip"></label></div>' +
@@ -524,6 +618,14 @@ window.CamadasMunicipio = {
     folha.querySelectorAll('[data-prop]').forEach(b => { b.onclick = () => repinta(+b.dataset.prop, 'prop'); });
     folha.querySelectorAll('[data-exc]').forEach(b => { b.onclick = () => repinta(+b.dataset.exc, 'exc'); });
     folha.querySelectorAll('[data-cancela]').forEach(b => { b.onclick = () => repinta(null, null); });
+    // pastas: o modo de apresentação, as ações de cada pasta e a pasta de cada camada
+    const acao = (modo, id) => { this._pacao = modo ? { modo, id } : null; this._pintar(); };
+    folha.querySelectorAll('input[name=cmu-modo]').forEach(b => { b.onchange = () => this._mudarModo(b.value); });
+    const nova = folha.querySelector('#cmu-pasta-nova'); if (nova) nova.onclick = () => acao('nova', null);
+    [['pnova', 'nova'], ['pren', 'ren'], ['pmov', 'mov'], ['pexc', 'exc'], ['cpasta', 'cam']].forEach(x => folha.querySelectorAll('[data-' + x[0] + ']').forEach(b => { b.onclick = () => acao(x[1], +b.dataset[x[0]]); }));
+    folha.querySelectorAll('[data-pcancela]').forEach(b => { b.onclick = () => acao(null); });
+    folha.querySelectorAll('[data-abre]').forEach(b => { b.onclick = () => { this._fechadas[b.dataset.abre] = !this._fechadas[b.dataset.abre]; this._pintar(); }; });
+    const pok = folha.querySelector('#cmupa-ok'); if (pok) pok.onclick = () => this._pastaOk();
     const g = folha.querySelector('#cmup-gravar'); if (g) g.onclick = () => this.gravarPropriedades(L_.id);
     const est = folha.querySelector('#cmup-estado');
     if (est) {
