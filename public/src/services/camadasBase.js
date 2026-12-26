@@ -8,6 +8,8 @@
  *   • propriedades: faixa de zoom, opacidade, brilho, contraste e saturação (padrão do cadastro; cada usuário ajusta o seu);
  *   • qualquer usuário pode abrir um GeoTIFF do próprio computador (vale só nesta sessão; nada é enviado).
  * As camadas ficam logo acima do mapa de fundo e abaixo dos vetores; entram no comparador (cortina) e no PNG.
+ * Quando o município escolheu a apresentação em pastas (F039; Luiziana nº 64, Treze de Maio nº 77), o painel mostra as camadas na árvore de pastas
+ *   delas, em vez dos grupos; a regra de uma camada ligada por grupo continua. As pastas são montadas na janela "Camadas do município".
  * O servidor guarda só o endereço e as propriedades (server/routes/camadasBase.js); as imagens vêm da origem.
  * GeoTIFF: biblioteca geotiff.js (MIT), carregada só quando um arquivo é usado. Aceita graus (EPSG:4674/4326),
  * UTM sul (EPSG:31978 a 31985, 32718 a 32725) e Web Mercator (EPSG:3857), sem rotação. Arquivo grande precisa ter
@@ -21,6 +23,8 @@ window.CamadasBase = {
   TIPOS: { xyz: 'Blocos XYZ', tms: 'Blocos TMS', wms: 'WMS', geotiff: 'GeoTIFF' },
   LOCAIS: 'Arquivos deste computador',
   _lista: [], _locais: [], _lig: {}, _est: { ativas: {}, aj: {} }, _admin: false, _habilitado: false, _seqLocal: 0,
+  _pastas: null,       // { pastas, da: { id da camada: pasta } } quando o município apresenta as camadas em pastas
+  _fechadas: {},       // pastas recolhidas no painel: id → true
 
   _C() { return window.CadastroMapa; },
   _ibge() { const c = window.SGA && SGA.config && SGA.config.codIBGE; return /^\d{7}$/.test(String(c)) ? String(c) : null; },
@@ -56,7 +60,17 @@ window.CamadasBase = {
     Object.keys(this._lig).forEach(id => this._desligar(id));
     Object.keys(this._est.ativas).forEach(g => { const d = this._def(this._est.ativas[g]); if (d && d.grupo === g) this._ligar(d, true); else delete this._est.ativas[g]; });
     this._redesenhar();
+    if (this._lista.length) await this.lerPastas();
   },
+  /** o modo de apresentação do município e a árvore de pastas das camadas base; sem resposta (ou em lista simples), ficam os grupos */
+  async lerPastas() {
+    const C = this._C(), ibge = this._ibge(); let p = null;
+    try { const r = await fetch(C._API + '/api/camadas/' + ibge + '/pastas?tipo=base', { headers: C._cab() }); p = await r.json(); } catch (_) {}
+    if (ibge !== this._ibge()) return;
+    this._pastas = p && p.modo === 'pastas' && Array.isArray(p.pastas) && Array.isArray(p.camadas) ? { pastas: p.pastas, da: Object.fromEntries(p.camadas.map(c => [c.id, c.pasta_id])) } : null;
+    this._redesenhar();
+  },
+  recolher(id) { this._fechadas[id] = !this._fechadas[id]; this._redesenhar(); },
   grupos() {
     const g = [], por = {};
     this._todas().forEach(c => { if (!por[c.grupo]) { por[c.grupo] = { nome: c.grupo, camadas: [] }; g.push(por[c.grupo]); } por[c.grupo].camadas.push(c); });
@@ -277,28 +291,39 @@ window.CamadasBase = {
     const q = v => E(JSON.stringify(String(v)));
     const reg = (id, k, v) => '<label>' + this.AJ[k][2] + ' <input type="range" data-cb-aj="' + k + '" min="' + this.AJ[k][0] + '" max="' + this.AJ[k][1] + '" step="0.05" value="' + v +
       '" oninput="CamadasBase.ajustar(' + q(id) + ',\'' + k + '\',this.value)" style="width:150px"></label>';
-    const grupo = g => {
-      const at = this.ativa(g.nome), nomeR = 'cb-g-' + gs.indexOf(g);
-      const linha = c => { const lig = at && at.id === c.id;
-        return '<label style="justify-content:flex-start" title="' + E(c.atribuicao || '') + '"><input type="radio" name="' + nomeR + '" data-cb-id="' + E(c.id) + '" ' + (lig ? 'checked' : '') + ' onchange="CamadasBase.ativar(' + q(g.nome) + ',' + q(c.id) + ')"> ' +
-          E(c.nome) + ' <span class="cb-tipo">' + this.TIPOS[c.tipo] + '</span>' +
+    // a linha de uma camada: o botão de escolha do grupo (nomeR) ou, na árvore de pastas, uma caixa de marcar, com o nome do grupo ao lado
+    const linha = (c, lig, nomeR) => '<label style="justify-content:flex-start" title="' + E(c.atribuicao || '') + '"><input type="' + (nomeR ? 'radio" name="' + nomeR : 'checkbox') + '" data-cb-id="' + E(c.id) + '" ' + (lig ? 'checked' : '') +
+          ' onchange="CamadasBase.ativar(' + q(c.grupo) + ',this.checked?' + q(c.id) + ':\'\')"> <span class="cb-nome">' +
+          E(c.nome) + '</span> <span class="cb-tipo">' + this.TIPOS[c.tipo] + '</span>' + (nomeR ? '' : ' <span class="cb-tipo cb-grupo" title="Uma camada ligada por vez em cada grupo">' + E(c.grupo) + '</span>') +
           (lig && this._foraDoZoom(c) ? ' <span class="cb-fora">fora da faixa de zoom (' + c.zoom_min + ' a ' + c.zoom_max + ')</span>' : '') +
           (lig && c._semVisoes ? ' <span class="cb-fora">sem visões reduzidas: aproxime o mapa</span>' : '') + (lig && c._erro ? ' <span class="cb-fora">' + E(c._erro) + '</span>' : '') +
-          (c.local ? ' <button class="cm-b" title="Fechar o arquivo" onclick="CamadasBase.fecharArquivo(' + q(c.id) + ')">✕</button>' : '') + '</label>'; };
-      const a = at ? this.ajustes(at.id) : null;
+          (c.local ? ' <button class="cm-b" title="Fechar o arquivo" onclick="CamadasBase.fecharArquivo(' + q(c.id) + ')">✕</button>' : '') + '</label>';
+    const ajustes = at => { const a = this.ajustes(at.id);
+      return '<div class="cb-aj">' + Object.keys(this.AJ).map(k => reg(at.id, k, a[k])).join('') +
+          '<button class="cm-b" onclick="CamadasBase.padrao(' + q(at.id) + ')">Voltar ao padrão</button> ' +
+          (this._limites(at) || at.tipo === 'geotiff' ? '<button class="cm-b" onclick="CamadasBase.enquadrar(' + q(at.id) + ')">Enquadrar</button>' : '') + '</div>'; };
+    const grupo = g => {
+      const at = this.ativa(g.nome), nomeR = 'cb-g-' + gs.indexOf(g);
       return '<div class="cm-caixa" data-cb-grupo="' + E(g.nome) + '"><b>' + E(g.nome) + '</b>' +
         '<label style="justify-content:flex-start"><input type="radio" name="' + nomeR + '" data-cb-id="" ' + (at ? '' : 'checked') + ' onchange="CamadasBase.ativar(' + q(g.nome) + ',\'\')"> <i>nenhuma</i></label>' +
-        g.camadas.map(linha).join('') +
-        (at ? '<div class="cb-aj">' + Object.keys(this.AJ).map(k => reg(at.id, k, a[k])).join('') +
-          '<button class="cm-b" onclick="CamadasBase.padrao(' + q(at.id) + ')">Voltar ao padrão</button> ' +
-          (this._limites(at) || at.tipo === 'geotiff' ? '<button class="cm-b" onclick="CamadasBase.enquadrar(' + q(at.id) + ')">Enquadrar</button>' : '') + '</div>' : '') + '</div>';
+        g.camadas.map(c => linha(c, !!at && at.id === c.id, nomeR)).join('') + (at ? ajustes(at) : '') + '</div>';
+    };
+    // em pastas: cada pasta que leva a uma camada, as subpastas dela e depois as camadas; no fim, as camadas sem pasta
+    const arvore = () => {
+      const P = this._pastas, cs = gs.filter(g => g.nome !== this.LOCAIS).flatMap(g => g.camadas), dentro = id => cs.filter(c => (P.da[c.id] || null) === id);
+      const tem = p => dentro(p.id).length > 0 || P.pastas.some(f => f.pai_id === p.id && tem(f));
+      const camada = c => { const at = this.ativa(c.grupo), lig = !!at && at.id === c.id; return '<div data-cb-arv="' + c.id + '">' + linha(c, lig, null) + (lig ? ajustes(c) : '') + '</div>'; };
+      const desce = pai => P.pastas.filter(p => p.pai_id === pai && tem(p)).map(p => { const n = dentro(p.id).length, fechada = this._fechadas[p.id];
+        return '<div data-cb-pasta="' + p.id + '"><button class="cm-b" title="Recolher ou abrir a pasta" onclick="CamadasBase.recolher(' + p.id + ')">' + (fechada ? '▸' : '▾') + '</button> 📁 <b>' + E(p.nome) + '</b> <span class="cb-n">' +
+          (n ? n + (n === 1 ? ' camada' : ' camadas') : 'sem camadas') + '</span></div>' + (fechada ? '' : '<div class="cb-dentro">' + desce(p.id) + dentro(p.id).map(camada).join('') + '</div>'); }).join('');
+      return '<div class="cm-caixa">' + desce(null) + dentro(null).map(camada).join('') + '</div>' + gs.filter(g => g.nome === this.LOCAIS).map(grupo).join('');
     };
     return '<h4>Imagens e mapas do município</h4>' +
-      (gs.length ? gs.map(grupo).join('') : '<div class="cm-nota">' + (this._habilitado ? 'Nenhuma camada base cadastrada para este município.' : 'Camadas base do município: entre com o seu usuário para ver as cadastradas.') + '</div>') +
+      (gs.length ? (this._pastas ? arvore() : gs.map(grupo).join('')) : '<div class="cm-nota">' + (this._habilitado ? 'Nenhuma camada base cadastrada para este município.' : 'Camadas base do município: entre com o seu usuário para ver as cadastradas.') + '</div>') +
       '<div class="cm-nota">Em cada grupo, uma camada por vez. Elas ficam sobre o mapa de fundo e sob os vetores.</div>' +
       '<button class="cm-b" id="cb-abrir" onclick="CamadasBase.abrirArquivo()" title="Mostra um GeoTIFF do seu computador como imagem de fundo; vale só nesta sessão e nada é enviado">📁 Abrir GeoTIFF do computador</button> ' +
       (this._admin ? '<button class="cm-b" id="cb-gerenciar" onclick="CamadasBase.gerenciar()">⚙ Gerenciar camadas base</button>' : '') +
-      '<style>.cb-tipo{font-size:10px;border:1px solid #c9cfcc;border-radius:8px;padding:0 5px;color:#555}.cb-fora{font-size:10.5px;color:#8f2f00}.cb-aj{margin-top:4px;padding-top:4px;border-top:1px dashed #d5dbd8}</style>';
+      '<style>.cb-tipo{font-size:10px;border:1px solid #c9cfcc;border-radius:8px;padding:0 5px;color:#555}.cb-fora{font-size:10.5px;color:#8f2f00}.cb-n{font-size:10.5px;color:#666}.cb-dentro{margin-left:18px}.cb-aj{margin-top:4px;padding-top:4px;border-top:1px dashed #d5dbd8}</style>';
   },
 
   /* ── administração ─────────────────────────────────────────────────────── */

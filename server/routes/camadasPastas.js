@@ -4,14 +4,17 @@
  *
  * /api/camadas (login):
  *   GET    /:ibge/pastas[?tipo=vetorial|base]   pesquisa ou camadas_gravar · o modo de apresentação do município, as pastas da árvore pedida e, na
- *                                               das vetoriais, a pasta de cada camada que a pessoa vê
+ *                                               das vetoriais, a pasta de cada camada que a pessoa vê; na das base, todas as camadas base
+ *                                               que ela vê (id, nome, grupo, ativo e pasta, ou nulo)
  *   PUT    /:ibge/apresentacao                  camadas_gravar · { modo: 'lista' | 'pastas' }
  *   POST   /:ibge/pastas                        camadas_gravar · { nome[, pai_id, tipo] } — pasta na raiz, ou subpasta de pai_id
  *   PUT    /:ibge/pasta/:pid                    camadas_gravar · { nome } renomeia; { pai_id } move (null: para a raiz); os dois juntos também
  *   DELETE /:ibge/pasta/:pid                    camadas_gravar · exclui a pasta; as subpastas e as camadas dela passam para a pasta de cima (ou
  *                                               ficam sem pasta); nenhuma camada é excluída (Luiziana nº 66)
  *   PUT    /:ibge/camada/:id/pasta              camadas_gravar · { pasta_id } — põe a camada vetorial numa pasta (null: tira da pasta)
+ *   PUT    /:ibge/base/:id/pasta                camadas_gravar · { pasta_id } — o mesmo para uma camada base (a desativada, só o administrador)
  *
+ * Na consulta pública, o modo e as pastas saem por /api/publico/:ibge/camadas (publicas(), abaixo).
  * Uma pasta nunca vai para dentro dela mesma nem de uma subpasta dela (Luiziana nº 67). As mudanças na árvore de um município entram uma de cada
  * vez (trava do banco), para dois pedidos ao mesmo tempo não fecharem uma volta. Pasta de outro município ou de outra árvore responde 404.
  */
@@ -26,7 +29,7 @@ const { idDe, quem, exigir, exigirLer, transacao } = require('./camadasVetoriais
 const { erroHttp } = C;
 function falha(res, e) {
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
-  if (e && e.code === '42P01' && /"cam_(pastas|apresentacao)"/.test(e.message || '')) return res.status(503).json({ erro: 'as pastas das camadas ainda não foram habilitadas neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"cam_(pastas|apresentacao|pasta_bases)"/.test(e.message || '')) return res.status(503).json({ erro: 'as pastas das camadas ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '23505') return res.status(409).json({ erro: 'já existe uma pasta com esse nome neste lugar' });
   console.error('[pastas]', e && e.message);
   res.status(500).json({ erro: 'falha ao tratar as pastas das camadas' });
@@ -51,14 +54,33 @@ async function pastaDe(q, ibge, pid) {
   return pasta(r);
 }
 
+/** as camadas base do município (a desativada, só para o administrador), cada uma com a pasta dela */
+async function basesDe(q, ibge, admin, pastas) {
+  const { rows } = await q(`SELECT b.id, b.nome, b.grupo, b.ativo, p.pasta_id FROM mapa_camadas_base b LEFT JOIN cam_pasta_bases p ON p.base_id = b.id
+                             WHERE b.cod_ibge = $1 AND (b.ativo OR $2) ORDER BY b.grupo, b.ordem, b.id`, [ibge, admin]);
+  return rows.map(b => ({ id: Number(b.id), nome: b.nome, grupo: b.grupo, ativo: b.ativo, pasta_id: pastas.some(x => x.id === Number(b.pasta_id)) ? Number(b.pasta_id) : null }));
+}
+/** para a consulta pública: o modo do município e, em pastas, só as que levam a uma das camadas `ids`, com a pasta de cada uma.
+ *  Em lista simples nenhum nome de pasta sai. Sem as tabelas das pastas, vale a lista */
+async function publicas(ibge, ids) {
+  const q = db.query.bind(db), lista = { modo: P.MODOS[0], pastas: [], pastaDe: {} };
+  try {
+    const m = (await q(`SELECT modo FROM cam_apresentacao WHERE cod_ibge = $1`, [ibge])).rows[0];
+    if (!m || m.modo !== 'pastas') return lista;
+    const ps = await pastasDe(q, ibge, 'vetorial'), pastaDe = {};
+    (await q(`SELECT id, pasta_id FROM cam_camadas WHERE id = ANY($1)`, [ids])).rows.forEach(c => { if (ps.some(x => x.id === Number(c.pasta_id))) pastaDe[c.id] = Number(c.pasta_id); });
+    return { modo: m.modo, pastas: P.comCamadas(ps, Object.values(pastaDe)).map(x => ({ id: x.id, nome: x.nome, pai_id: x.pai_id })), pastaDe };
+  } catch (e) { if (e.code !== '42P01') throw e; return lista; }
+}
+
 router.get('/:ibge/pastas', exigirLogin, rota(null, async (req, res, ibge) => {
   const estados = await exigirLer(req, ibge), tipo = P.conferirTipo(req.query.tipo), q = db.query.bind(db);
   const pastas = await pastasDe(q, ibge, tipo), m = (await q(`SELECT modo FROM cam_apresentacao WHERE cod_ibge = $1`, [ibge])).rows[0];
   // a pasta de cada camada vetorial que a pessoa vê; pasta que não está mais na árvore não conta (a coluna não tem chave estrangeira)
-  const cs = tipo !== 'vetorial' ? [] : (await q(`SELECT id, pasta_id FROM cam_camadas WHERE cod_ibge = $1 AND excluido_em IS NULL AND pasta_id IS NOT NULL AND ($2::text[] IS NULL OR estado = ANY($2)) ORDER BY id`, [ibge, estados])).rows;
+  const cs = tipo === 'base' ? await basesDe(q, ibge, !!req.usuario.admin, pastas) : (await q(`SELECT id, pasta_id FROM cam_camadas WHERE cod_ibge = $1 AND excluido_em IS NULL AND pasta_id IS NOT NULL AND ($2::text[] IS NULL OR estado = ANY($2)) ORDER BY id`, [ibge, estados])).rows;
   res.set('Cache-Control', 'no-store').json({ habilitado: true, modo: m ? m.modo : P.MODOS[0], tipo, limites: { pastas: P.MAX_PASTAS, niveis: P.MAX_NIVEIS },
     pastas: pastas.map(x => ({ id: x.id, nome: x.nome, pai_id: x.pai_id, ordem: x.ordem })),
-    camadas: cs.map(c => ({ id: Number(c.id), pasta_id: Number(c.pasta_id) })).filter(c => pastas.some(x => x.id === c.pasta_id)) });
+    camadas: tipo === 'base' ? cs : cs.map(c => ({ id: Number(c.id), pasta_id: Number(c.pasta_id) })).filter(c => pastas.some(x => x.id === c.pasta_id)) });
 }));
 
 router.put('/:ibge/apresentacao', exigirLogin, rota(null, async (req, res, ibge) => {
@@ -106,17 +128,24 @@ router.delete('/:ibge/pasta/:n', exigirLogin, rota('pasta', async (req, res, ibg
       if (e.code !== '23505') throw e;
       throw erroHttp(409, 'uma subpasta desta pasta tem o mesmo nome de outra pasta do lugar para onde iria: renomeie uma delas antes de excluir');
     }
-    const cam = await q(`UPDATE cam_camadas SET pasta_id = $2 WHERE pasta_id = $1 AND cod_ibge = $3`, [pid, p.pai_id, ibge]);
+    // a ligação da camada base sai com a pasta (exclusão em cascata): só fica a que sobe para a pasta de cima
+    const cam = p.tipo === 'vetorial' ? await q(`UPDATE cam_camadas SET pasta_id = $2 WHERE pasta_id = $1 AND cod_ibge = $3`, [pid, p.pai_id, ibge])
+      : p.pai_id == null ? await q(`DELETE FROM cam_pasta_bases WHERE pasta_id = $1`, [pid]) : await q(`UPDATE cam_pasta_bases SET pasta_id = $2 WHERE pasta_id = $1`, [pid, p.pai_id]);
     await q(`DELETE FROM cam_pastas WHERE id = $1`, [pid]);
     return { excluida: pid, para: p.pai_id, subpastas: sub.rowCount, camadas: cam.rowCount };
   });
   res.json(r);
 }));
 
+/** a pasta que vem no pedido (nulo: tirar da pasta) */
+const destinoDe = req => {
+  const d = P.conferirPai((req.body || {}).pasta_id);
+  if (d === undefined) throw erroHttp(400, 'informe a pasta da camada, ou vazio para tirá-la da pasta');
+  return d;
+};
 router.put('/:ibge/camada/:n/pasta', exigirLogin, rota('camada', async (req, res, ibge, id) => {
   await exigir(req, ibge, 'camadas_gravar');
-  const destino = P.conferirPai((req.body || {}).pasta_id);
-  if (destino === undefined) throw erroHttp(400, 'informe a pasta da camada, ou vazio para tirá-la da pasta');
+  const destino = destinoDe(req);
   await mudar(ibge, async q => {
     if (destino != null && (await pastaDe(q, ibge, destino)).tipo !== 'vetorial') throw erroHttp(404, 'pasta não encontrada');
     const up = await q(`UPDATE cam_camadas SET pasta_id = $3 WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL`, [ibge, id, destino]);
@@ -125,4 +154,18 @@ router.put('/:ibge/camada/:n/pasta', exigirLogin, rota('camada', async (req, res
   res.json({ id, pasta_id: destino });
 }));
 
+router.put('/:ibge/base/:n/pasta', exigirLogin, rota('camada base', async (req, res, ibge, id) => {
+  await exigir(req, ibge, 'camadas_gravar');
+  const destino = destinoDe(req);
+  await mudar(ibge, async q => {
+    if (destino != null && (await pastaDe(q, ibge, destino)).tipo !== 'base') throw erroHttp(404, 'pasta não encontrada');
+    const b = await q(`SELECT 1 FROM mapa_camadas_base WHERE cod_ibge = $1 AND id = $2 AND (ativo OR $3) FOR UPDATE`, [ibge, id, !!req.usuario.admin]);
+    if (!b.rowCount) throw erroHttp(404, 'camada base não encontrada');
+    if (destino == null) await q(`DELETE FROM cam_pasta_bases WHERE base_id = $1`, [id]);
+    else await q(`INSERT INTO cam_pasta_bases (base_id, pasta_id, cod_ibge) VALUES ($1, $2, $3) ON CONFLICT (base_id) DO UPDATE SET pasta_id = EXCLUDED.pasta_id`, [id, destino, ibge]);
+  });
+  res.json({ id, pasta_id: destino });
+}));
+
 module.exports = router;
+module.exports._h = { publicas };

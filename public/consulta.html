@@ -35,6 +35,7 @@
     #c360 { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 240px; }
     #cvet { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 260px; max-height: 40vh; overflow: auto; }
     #cvet label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #cvet small { color: #b23b00; white-space: nowrap; } #cvet i { display: inline-block; width: 11px; height: 11px; border: 2px solid #7c3aed; background: rgba(124,58,237,.2); flex: 0 0 auto; }
+    #cvet summary { cursor: pointer; } #cvet details > div { margin-left: 14px; }
     #cvet-msg { color: #b23b00; font-size: 12px; line-height: 15px; } .cvet-pop table { font-size: 12px; border-collapse: collapse; margin-top: 4px; } .cvet-pop th { text-align: left; color: #667; font-weight: 500; padding-right: 8px; vertical-align: top; }
     #c360 label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #c360 i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #889; }
     .ficha table { border-collapse: collapse; font-size: 12px; } .ficha th, .ficha td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #eee; vertical-align: top; } .ficha th { color: #556; font-weight: 600; }
@@ -156,20 +157,25 @@
        abrindo a ficha dele); pontos e linhas, por cima.
        Faixas de zoom (F037; Luiziana nº 55 a 57, Treze de Maio nº 73, 74 e 79): a camada só é desenhada, e as feições só são buscadas, dentro
        da faixa que o município gravou; fora dela continua marcada, com o aviso de aproximar ou afastar. Além do zoom máximo da fonte de dados
-       valem as feições buscadas para esse zoom (a área que a tela cobriria nele) */
+       valem as feições buscadas para esse zoom (a área que a tela cobriria nele).
+       Pastas (F039; Luiziana nº 64, Treze de Maio nº 77): em lista simples ou em pastas e subpastas, como o município escolheu no painel */
     const faixaVet = (c, z) => {
       const de = Math.max(c.zoom_min == null ? -1 : c.zoom_min, c.zoom_fonte_min == null ? -1 : c.zoom_fonte_min), ate = c.zoom_max == null ? Infinity : c.zoom_max;
       return { fora: z < de ? 'aproxime' : z > ate ? 'afaste' : null, de, ate, acima: c.zoom_fonte_max == null ? 0 : Math.max(0, z - c.zoom_fonte_max) };
     };
     async function carregarCamadas() {
-      try { camVet = (await pedir('/api/publico/' + IBGE + '/camadas')).camadas; } catch (_) { camVet = []; }
+      let ap = {};
+      try { ap = await pedir('/api/publico/' + IBGE + '/camadas'); camVet = ap.camadas; } catch (_) { camVet = []; }
       if (!camVet.length) return;
       mapa.createPane('vetBaixo').style.zIndex = 390; mapa.createPane('vetAlto').style.zIndex = 450;
       const ctl = L.control({ position: 'topleft' });
       ctl.onAdd = () => {
         const d = L.DomUtil.create('div'); d.id = 'cvet';
-        d.innerHTML = '<b>🗂 Camadas do município</b>' + camVet.map(c => '<label title="' + esc(c.descricao || '') + '"><input type="checkbox" data-cvet="' + c.id + '"' + (c.visivel_inicial && c.n_feicoes ? ' checked' : '') +
-          (c.n_feicoes ? '' : ' disabled') + '><i></i>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ') <small data-cvz="' + c.id + '"></small></label>').join('') + '<div id="cvet-msg"></div>';
+        const linha = c => '<label title="' + esc(c.descricao || '') + '"><input type="checkbox" data-cvet="' + c.id + '"' + (c.visivel_inicial && c.n_feicoes ? ' checked' : '') +
+          (c.n_feicoes ? '' : ' disabled') + '><i></i>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ') <small data-cvz="' + c.id + '"></small></label>';
+        const dentro = id => camVet.filter(c => (c.pasta_id || null) === id).map(linha).join('');          // em lista simples (ou com a API de antes), nenhuma camada tem pasta
+        const desce = pai => (ap.pastas || []).filter(p => p.pai_id === pai).map(p => '<details open><summary>📁 ' + esc(p.nome) + '</summary><div>' + desce(p.id) + dentro(p.id) + '</div></details>').join('');
+        d.innerHTML = '<b>🗂 Camadas do município</b>' + desce(null) + dentro(null) + '<div id="cvet-msg"></div>';
         L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
         d.querySelectorAll('[data-cvet]').forEach(b => { b.onchange = () => mostrarCamada(+b.dataset.cvet, b.checked); });
         return d;
