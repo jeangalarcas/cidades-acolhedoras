@@ -114,6 +114,7 @@ router.post('/:ibge', exigirLogin, rota(async (req, res, ibge) => {
   const { rows } = await db.query(`INSERT INTO cam_camadas AS c (cod_ibge, nome, descricao, arquivo, criado_por_email, atualizado_por_email, estado, visivel_inicial)
                                    VALUES ($1, $2, $3, $4, $5, $5, COALESCE($6, 'privado'), COALESCE($7, false)) RETURNING ${COLS}`,
     [ibge, d.nome, d.descricao, arquivo, email, p.estado === undefined ? null : p.estado, p.visivel_inicial === undefined ? null : p.visivel_inicial]);
+  await require('./camadasPastas')._h.arrumar(ibge);          // em pastas, a ordem acompanha a árvore (F040)
   res.status(201).json(saida(rows[0]));
 }));
 

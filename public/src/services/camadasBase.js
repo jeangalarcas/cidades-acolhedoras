@@ -67,6 +67,11 @@ window.CamadasBase = {
     const C = this._C(), ibge = this._ibge(); let p = null;
     try { const r = await fetch(C._API + '/api/camadas/' + ibge + '/pastas?tipo=base', { headers: C._cab() }); p = await r.json(); } catch (_) {}
     if (ibge !== this._ibge()) return;
+    if (p && Array.isArray(p.camadas)) {          // a ordem gravada pode ter mudado desde que a lista foi lida
+      const pos = Object.fromEntries(p.camadas.map((c, i) => [c.id, i]));
+      this._lista.sort((a, b) => pos[a.id] - pos[b.id]);
+      this._lista.forEach(d => { if (this._lig[d.id]) this._lig[d.id].setZIndex(this._z(d)); });
+    }
     this._pastas = p && p.modo === 'pastas' && Array.isArray(p.pastas) && Array.isArray(p.camadas) ? { pastas: p.pastas, da: Object.fromEntries(p.camadas.map(c => [c.id, c.pasta_id])) } : null;
     this._redesenhar();
   },
@@ -105,10 +110,12 @@ window.CamadasBase = {
   _ligar(d, quieto) {
     if (this._lig[d.id]) return;
     let l; try { l = this.criar(d); } catch (e) { if (!quieto) this._aviso('Não foi possível ligar “' + d.nome + '”: ' + e.message); return; }
-    l.setZIndex(this._todas().indexOf(d) + 1);
+    l.setZIndex(this._z(d));
     l.on('add', () => this._aplicar(d.id)); l.on('load', () => this._aplicar(d.id));
     l.addTo(this._map); this._lig[d.id] = l; this._aplicar(d.id);
   },
+  /** a primeira da lista fica por cima (F040); os arquivos abertos do computador, por cima de todas */
+  _z(d) { const n = this._lista.length, i = this._lista.indexOf(d); return i < 0 ? n + 1 + this._locais.indexOf(d) : n - i; },
   _desligar(id) { const l = this._lig[id]; if (l) { this._map.removeLayer(l); delete this._lig[id]; } },
   /** Liga uma camada do grupo (as demais do grupo saem) ou, com id vazio, deixa o grupo sem nenhuma. */
   ativar(grupo, id) {

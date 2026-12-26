@@ -37,7 +37,7 @@ router.get('/:ibge', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   try {
     const adm = !!req.usuario.admin;
-    const { rows } = await db.query(`SELECT ${COLS}${adm ? ', criado_por_email, atualizado_por_email' : ''} FROM mapa_camadas_base WHERE cod_ibge = $1 ${adm ? '' : 'AND ativo'} ORDER BY grupo, ordem, id`, [ibge]);
+    const { rows } = await db.query(`SELECT ${COLS}${adm ? ', criado_por_email, atualizado_por_email' : ''} FROM mapa_camadas_base WHERE cod_ibge = $1 ${adm ? '' : 'AND ativo'} ORDER BY ordem, grupo, id`, [ibge]);
     res.set('Cache-Control', 'no-store').json({ habilitado: true, admin: adm, maximo: C.MAX_CAMADAS, grupo_padrao: C.GRUPO_PADRAO, camadas: rows.map(r => saida(r, adm)) });
   } catch (e) { falha(res, e); }
 });
@@ -52,6 +52,7 @@ router.post('/:ibge', exigirAdmin, async (req, res) => {
       `INSERT INTO mapa_camadas_base (cod_ibge, ${C.CAMPOS.join(', ')}, criado_por_email, atualizado_por_email)
        VALUES ($1, ${C.CAMPOS.map((_, i) => '$' + (i + 2)).join(', ')}, $${C.CAMPOS.length + 2}, $${C.CAMPOS.length + 2}) RETURNING ${COLS}`,
       [ibge].concat(C.CAMPOS.map(k => d[k]), [req.usuario.email || null]));
+    await require('./camadasPastas')._h.arrumar(ibge);          // em pastas, a ordem acompanha a árvore (F040)
     res.status(201).json(saida(rows[0], true));
   } catch (e) { falha(res, e); }
 });
@@ -66,6 +67,7 @@ router.put('/:ibge/:id', exigirAdmin, async (req, res) => {
         WHERE cod_ibge = $1 AND id = $2 RETURNING ${COLS}`,
       [ibge, id].concat(C.CAMPOS.map(k => d[k]), [req.usuario.email || null]));
     if (!rows[0]) return res.status(404).json({ erro: 'camada base não encontrada' });
+    await require('./camadasPastas')._h.arrumar(ibge);
     res.json(saida(rows[0], true));
   } catch (e) { falha(res, e); }
 });
