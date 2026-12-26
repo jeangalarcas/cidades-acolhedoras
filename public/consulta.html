@@ -36,6 +36,11 @@
     #cvet { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 260px; max-height: 40vh; overflow: auto; }
     #cvet label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #cvet small { color: #b23b00; white-space: nowrap; } #cvet i { display: inline-block; width: 11px; height: 11px; border: 2px solid #7c3aed; background: rgba(124,58,237,.2); flex: 0 0 auto; }
     #cvet summary { cursor: pointer; } #cvet details > div { margin-left: 14px; }
+    #cvet button { font: inherit; font-size: 12px; border: 1px solid #c5ccc8; border-radius: 4px; background: #f7f9f8; color: #223; cursor: pointer; padding: 1px 7px; margin: 3px 4px 2px 0; }
+    #cvet .cvet-l:not(summary) { display: flex; align-items: center; } #cvet .cvet-l label { flex: 1; min-width: 0; } #cvet .cvet-ord, #cvet-nota { display: none; }
+    #cvet.ordem .cvet-ord { display: inline-block; white-space: nowrap; flex: 0 0 auto; margin-right: 4px; } #cvet.ordem #cvet-nota { display: block; font-size: 11px; line-height: 14px; color: #556; margin: 2px 0 4px; }
+    #cvet .cmu-alca { display: inline-block; padding: 3px 7px; font-size: 15px; color: #556; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; } #cvet .cvet-ord button { border: 0; background: none; padding: 3px; margin: 0; font-size: 11px; } #cvet .cvet-ord button:disabled { color: #c5ccc8; cursor: default; }
+    #cvet .cmu-vai { opacity: .45; } #cvet .cmu-antes { box-shadow: inset 0 3px 0 #1f6e4a; } #cvet .cmu-depois { box-shadow: inset 0 -3px 0 #1f6e4a; } #cvet .cmu-dentro { background: #cfe8d9; } #cvet .cmu-raiz { border: 1px dashed #1f6e4a; color: #1f6e4a; text-align: center; font-size: 11.5px; margin-top: 3px; } #cvet .cvet-l[hidden], #cvet button[hidden] { display: none; }
     #cvet-msg { color: #b23b00; font-size: 12px; line-height: 15px; } .cvet-pop table { font-size: 12px; border-collapse: collapse; margin-top: 4px; } .cvet-pop th { text-align: left; color: #667; font-weight: 500; padding-right: 8px; vertical-align: top; }
     #c360 label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #c360 i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #889; }
     .ficha table { border-collapse: collapse; font-size: 12px; } .ficha th, .ficha td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #eee; vertical-align: top; } .ficha th { color: #556; font-weight: 600; }
@@ -70,13 +75,14 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="/src/services/visualizador360.js"></script>
+  <script src="/src/services/arvoreOrdem.js"></script>
   <script>
   (function () {
     const API = 'https://sga-api-1705.onrender.com';
     const q = new URLSearchParams(location.search), m = q.get('m') || '';
     const IBGE = /^\d{7}$/.test(m) ? m : null;
     const $ = id => document.getElementById(id);
-    let info = null, mapa = null, camada = null, carregando = 0, cam360 = [], grupos360 = {}, camVet = [], gruposVet = {};
+    let info = null, mapa = null, camada = null, carregando = 0, cam360 = [], grupos360 = {}, camVet = [], gruposVet = {}, ordemVet = [];
     const COR_VET = '#7c3aed', VET_INTEIRA = 5000;          // camada publicada de até 5.000 feições vem inteira; maior, vem a área do mapa
     const CORES360 = { terrestre: '#257de0', aerea: '#f47230' };
     const status = t => { $('status').textContent = t || ''; };
@@ -158,7 +164,9 @@
        Faixas de zoom (F037; Luiziana nº 55 a 57, Treze de Maio nº 73, 74 e 79): a camada só é desenhada, e as feições só são buscadas, dentro
        da faixa que o município gravou; fora dela continua marcada, com o aviso de aproximar ou afastar. Além do zoom máximo da fonte de dados
        valem as feições buscadas para esse zoom (a área que a tela cobriria nele).
-       Pastas (F039; Luiziana nº 64, Treze de Maio nº 77): em lista simples ou em pastas e subpastas, como o município escolheu no painel */
+       Pastas (F039; Luiziana nº 64, Treze de Maio nº 77): em lista simples ou em pastas e subpastas, como o município escolheu no painel.
+       Ordem (F040; Luiziana nº 69): a primeira da lista é desenhada por cima; a pessoa muda a ordem das camadas e das pastas só na tela dela,
+       sem nada gravado, e pode voltar à do município */
     const faixaVet = (c, z) => {
       const de = Math.max(c.zoom_min == null ? -1 : c.zoom_min, c.zoom_fonte_min == null ? -1 : c.zoom_fonte_min), ate = c.zoom_max == null ? Infinity : c.zoom_max;
       return { fora: z < de ? 'aproxime' : z > ate ? 'afaste' : null, de, ate, acima: c.zoom_fonte_max == null ? 0 : Math.max(0, z - c.zoom_fonte_max) };
@@ -171,11 +179,17 @@
       const ctl = L.control({ position: 'topleft' });
       ctl.onAdd = () => {
         const d = L.DomUtil.create('div'); d.id = 'cvet';
-        const linha = c => '<label title="' + esc(c.descricao || '') + '"><input type="checkbox" data-cvet="' + c.id + '"' + (c.visivel_inicial && c.n_feicoes ? ' checked' : '') +
-          (c.n_feicoes ? '' : ' disabled') + '><i></i>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ') <small data-cvz="' + c.id + '"></small></label>';
-        const dentro = id => camVet.filter(c => (c.pasta_id || null) === id).map(linha).join('');          // em lista simples (ou com a API de antes), nenhuma camada tem pasta
-        const desce = pai => (ap.pastas || []).filter(p => p.pai_id === pai).map(p => '<details open><summary>📁 ' + esc(p.nome) + '</summary><div>' + desce(p.id) + dentro(p.id) + '</div></details>').join('');
-        d.innerHTML = '<b>🗂 Camadas do município</b>' + desce(null) + dentro(null) + '<div id="cvet-msg"></div>';
+        const pastas = ap.pastas || [], ord = '<span class="cvet-ord"><span class="cmu-alca" title="Arraste para mudar de lugar" aria-hidden="true">⠿</span>' +
+          '<button data-passo="-1" title="Mais para cima" aria-label="Mais para cima">▲</button><button data-passo="1" title="Mais para baixo" aria-label="Mais para baixo">▼</button></span>';
+        d.innerHTML = '<b>🗂 Camadas do município</b>' +
+          (camVet.length + pastas.length > 1 ? '<div><button id="cvet-mudar" aria-pressed="false">↕ Mudar a ordem</button><button id="cvet-voltar" hidden>Voltar à ordem do município</button></div>' : '') +
+          '<div id="cvet-nota">Arraste pelo ⠿, ou use ▲ e ▼: a camada de cima cobre as de baixo. As áreas ficam sob os lotes; pontos e linhas, por cima. A mudança vale só nesta tela.</div><div id="cvet-lista">' +
+          pastas.map(p => '<details open><summary class="cvet-l" data-pasta="' + p.id + '">' + ord + '<span class="cvet-nome">📁 ' + esc(p.nome) + '</span></summary><div></div></details>').join('') +
+          camVet.map(c => '<div class="cvet-l" data-linha="' + c.id + '">' + ord + '<label title="' + esc(c.descricao || '') + '"><input type="checkbox" data-cvet="' + c.id + '"' + (c.visivel_inicial && c.n_feicoes ? ' checked' : '') +
+            (c.n_feicoes ? '' : ' disabled') + '><i></i>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ') <small data-cvz="' + c.id + '"></small></label></div>').join('') +
+          '<div class="cvet-l cmu-raiz" hidden>Solte aqui para deixar fora das pastas</div></div>' +
+          '<div id="cvet-msg"></div>';
+        ordenarLista(d, pastas);
         L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
         d.querySelectorAll('[data-cvet]').forEach(b => { b.onchange = () => mostrarCamada(+b.dataset.cvet, b.checked); });
         return d;
@@ -183,6 +197,40 @@
       ctl.addTo(mapa);
       camVet.filter(c => c.visivel_inicial && c.n_feicoes).forEach(c => mostrarCamada(c.id, true));
       mapa.on('moveend', () => Object.keys(gruposVet).forEach(id => buscarCamada(+id)));
+    }
+    /** põe as linhas nos lugares da árvore (em cada nível, as pastas e depois as camadas; em lista simples, ou com a API de antes, nenhuma camada tem pasta)
+     *  e cuida dos controles da ordem. As linhas são movidas, não refeitas: o que está marcado, aberto ou avisado continua como estava */
+    function ordenarLista(d, pastas) {
+      const lista = d.querySelector('#cvet-lista'), raiz = lista.querySelector('.cmu-raiz'), linha = (k, id) => d.querySelector('.cvet-l[data-' + k + '="' + id + '"]');
+      const doMunicipio = () => ({ arv: pastas.length > 0, pastas: pastas.map(p => Object.assign({}, p)), camadas: camVet.slice(), da: Object.fromEntries(camVet.map(c => [c.id, c.pasta_id || null])) });
+      const nos = Object.fromEntries(pastas.map(p => [p.id, linha('pasta', p.id).parentElement])), linhas = Object.fromEntries(camVet.map(c => [c.id, linha('linha', c.id)]));
+      let t = doMunicipio();
+      const montar = () => {
+        const por = (el, pai) => {
+          t.pastas.filter(p => p.pai_id === pai).forEach(p => { el.append(nos[p.id]); por(nos[p.id].lastElementChild, p.id); });
+          t.camadas.filter(c => t.da[c.id] === pai).forEach(c => el.append(linhas[c.id]));
+        };
+        por(lista, null); lista.append(raiz);
+        d.querySelectorAll('[data-passo]').forEach(b => { const it = ArvoreOrdem.item(t, b.closest('.cvet-l')), l = ArvoreOrdem.irmaos(it, ArvoreOrdem.lugar(it)); b.disabled = l.indexOf(it.id) === (b.dataset.passo < 0 ? 0 : l.length - 1); });
+        ordemVet = [...lista.querySelectorAll('[data-cvet]')].map(x => +x.dataset.cvet);
+        porCima();
+      };
+      const mudar = (it, pai, antes) => { ArvoreOrdem.mover(it, pai, antes); montar(); voltar.hidden = false; };
+      montar();
+      const bt = d.querySelector('#cvet-mudar'), voltar = d.querySelector('#cvet-voltar'); if (!bt) return;
+      bt.onclick = () => { const sim = d.classList.toggle('ordem'); bt.textContent = sim ? 'Concluir' : '↕ Mudar a ordem'; bt.setAttribute('aria-pressed', sim); };
+      voltar.onclick = () => { t = doMunicipio(); montar(); voltar.hidden = true; };
+      d.querySelectorAll('.cvet-ord').forEach(e => { e.onclick = ev => ev.preventDefault(); });          // dentro do título da pasta: não a abre nem fecha
+      d.querySelectorAll('.cmu-alca').forEach(e => { e.onpointerdown = ev => ArvoreOrdem.pegar(ev, e, { arvore: t, sel: '.cvet-l', area: lista, rolagem: d, soltar: mudar }); });
+      d.querySelectorAll('[data-passo]').forEach(b => { b.onclick = () => {
+        const it = ArvoreOrdem.item(t, b.closest('.cvet-l')), p = ArvoreOrdem.passo(it, +b.dataset.passo);
+        mudar(it, p.pai, p.antes);
+        (b.disabled ? b.parentElement.querySelector('[data-passo]:not(:disabled)') : b).focus();          // a linha mudou de lugar: o foco continua nela
+      }; });
+    }
+    /** a primeira da lista por cima; com `id`, só as que cobrem essa camada, que acabou de receber feições */
+    function porCima(id) {
+      ordemVet.slice(0, id == null ? undefined : ordemVet.indexOf(id)).reverse().forEach(x => { const v = gruposVet[x]; if (v) { v.baixo.bringToFront(); v.alto.bringToFront(); } });
     }
     function mostrarCamada(id, ligar) {
       if (gruposVet[id]) { gruposVet[id].baixo.remove(); gruposVet[id].alto.remove(); delete gruposVet[id]; }
@@ -203,7 +251,7 @@
     async function buscarCamada(id) {
       const v = gruposVet[id]; if (!v) return;
       const z = mapa.getZoom(), fx = faixaVet(v.c, z), dica = document.querySelector('[data-cvz="' + id + '"]');
-      const por = j => { v.baixo.clearLayers(); v.alto.clearLayers(); v.baixo.addData(j); v.alto.addData(j); v.desenhada = true; };
+      const por = j => { v.baixo.clearLayers(); v.alto.clearLayers(); v.baixo.addData(j); v.alto.addData(j); v.desenhada = true; porCima(id); };
       dica.textContent = fx.fora ? fx.fora + ' o mapa' : '';
       dica.title = fx.fora ? 'Esta camada aparece ' + (fx.fora === 'aproxime' ? 'a partir do zoom ' + fx.de : 'até o zoom ' + fx.ate) + '; o mapa está no zoom ' + z + '.' : '';
       let q = '', area = null;
