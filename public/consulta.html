@@ -34,7 +34,7 @@
     #termos-erro { color: #b23b00; font-size: 12px; min-height: 14px; }
     #c360 { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 240px; }
     #cvet { background: #fff; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; line-height: 20px; max-width: 260px; max-height: 40vh; overflow: auto; }
-    #cvet label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #cvet small { color: #b23b00; white-space: nowrap; } #cvet i { display: inline-block; width: 11px; height: 11px; border: 2px solid #7c3aed; background: rgba(124,58,237,.2); flex: 0 0 auto; }
+    #cvet label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #cvet small { color: #b23b00; white-space: nowrap; } #cvet small.pasta-parte { color: #55606a; } #cvet summary input { vertical-align: middle; margin: 0 2px 0 0; } #cvet i { display: inline-block; width: 11px; height: 11px; border: 2px solid #7c3aed; background: rgba(124,58,237,.2); flex: 0 0 auto; }
     #cvet summary { cursor: pointer; } #cvet details > div { margin-left: 14px; }
     #cvet button { font: inherit; font-size: 12px; border: 1px solid #c5ccc8; border-radius: 4px; background: #f7f9f8; color: #223; cursor: pointer; padding: 1px 7px; margin: 3px 4px 2px 0; }
     #cvet .cvet-l:not(summary) { display: flex; align-items: center; } #cvet .cvet-l label { flex: 1; min-width: 0; } #cvet .cvet-ord, #cvet-nota { display: none; }
@@ -184,14 +184,18 @@
         d.innerHTML = '<b>🗂 Camadas do município</b>' +
           (camVet.length + pastas.length > 1 ? '<div><button id="cvet-mudar" aria-pressed="false">↕ Mudar a ordem</button><button id="cvet-voltar" hidden>Voltar à ordem do município</button></div>' : '') +
           '<div id="cvet-nota">Arraste pelo ⠿, ou use ▲ e ▼: a camada de cima cobre as de baixo. As áreas ficam sob os lotes; pontos e linhas, por cima. A mudança vale só nesta tela.</div><div id="cvet-lista">' +
-          pastas.map(p => '<details open><summary class="cvet-l" data-pasta="' + p.id + '">' + ord + '<span class="cvet-nome">📁 ' + esc(p.nome) + '</span></summary><div></div></details>').join('') +
+          pastas.map(p => '<details open><summary class="cvet-l" data-pasta="' + p.id + '">' + ord + ArvoreOrdem.caixa('data-cpasta', p.id, esc(p.nome)) + ' <span class="cvet-nome">📁 ' + esc(p.nome) + '</span>' + ArvoreOrdem.parte + '</summary><div></div></details>').join('') +
           camVet.map(c => '<div class="cvet-l" data-linha="' + c.id + '">' + ord + '<label title="' + esc(c.descricao || '') + '"><input type="checkbox" data-cvet="' + c.id + '"' + (c.visivel_inicial && c.n_feicoes ? ' checked' : '') +
             (c.n_feicoes ? '' : ' disabled') + '><i></i>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ') <small data-cvz="' + c.id + '"></small></label></div>').join('') +
           '<div class="cvet-l cmu-raiz" hidden>Solte aqui para deixar fora das pastas</div></div>' +
           '<div id="cvet-msg"></div>';
         ordenarLista(d, pastas);
         L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
-        d.querySelectorAll('[data-cvet]').forEach(b => { b.onchange = () => mostrarCamada(+b.dataset.cvet, b.checked); });
+        d.querySelectorAll('[data-cvet]').forEach(b => { b.onchange = () => { mostrarCamada(+b.dataset.cvet, b.checked); marcarPastas(d); }; });
+        d.querySelectorAll('[data-cpasta]').forEach(b => { b.onchange = () => {
+          b.closest('details').querySelectorAll('[data-cvet]:not(:disabled)').forEach(x => { if (x.checked !== b.checked) { x.checked = b.checked; mostrarCamada(+x.dataset.cvet, x.checked); } });
+          marcarPastas(d);
+        }; });
         return d;
       };
       ctl.addTo(mapa);
@@ -213,7 +217,7 @@
         por(lista, null); lista.append(raiz);
         d.querySelectorAll('[data-passo]').forEach(b => { const it = ArvoreOrdem.item(t, b.closest('.cvet-l')), l = ArvoreOrdem.irmaos(it, ArvoreOrdem.lugar(it)); b.disabled = l.indexOf(it.id) === (b.dataset.passo < 0 ? 0 : l.length - 1); });
         ordemVet = [...lista.querySelectorAll('[data-cvet]')].map(x => +x.dataset.cvet);
-        porCima();
+        porCima(); marcarPastas(d);
       };
       const mudar = (it, pai, antes) => { ArvoreOrdem.mover(it, pai, antes); montar(); voltar.hidden = false; };
       montar();
@@ -227,6 +231,10 @@
         mudar(it, p.pai, p.antes);
         (b.disabled ? b.parentElement.querySelector('[data-passo]:not(:disabled)') : b).focus();          // a linha mudou de lugar: o foco continua nela
       }; });
+    }
+    /** a caixa de cada pasta (F041; Luiziana nº 70): todas as camadas dela e das subpastas ligadas, nenhuma ou parte */
+    function marcarPastas(d) {
+      d.querySelectorAll('[data-cpasta]').forEach(b => { const cs = [...b.closest('details').querySelectorAll('[data-cvet]:not(:disabled)')]; ArvoreOrdem.marcarCaixa(b, cs.filter(x => x.checked).length, cs.length); });
     }
     /** a primeira da lista por cima; com `id`, só as que cobrem essa camada, que acabou de receber feições */
     function porCima(id) {

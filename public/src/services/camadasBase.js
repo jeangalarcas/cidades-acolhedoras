@@ -125,6 +125,21 @@ window.CamadasBase = {
     if (d && d.grupo === grupo) { this._est.ativas[grupo] = d.id; this._ligar(d); } else delete this._est.ativas[grupo];
     this._guardar(); this._redesenhar();
   },
+  /* a pasta inteira de uma vez (F041; Luiziana nº 70): como só uma camada por grupo fica ligada, a pasta está toda visível quando cada grupo que há nela
+     (e nas subpastas) tem uma das camadas dela ligada */
+  _naPasta(pid) { return ArvoreOrdem.dentro({ pastas: this._pastas.pastas, da: this._pastas.da, camadas: this._lista }, pid); },
+  /** [grupos com uma camada da pasta ligada, grupos que há na pasta] */
+  _partePasta(pid) {
+    const cs = this._naPasta(pid);
+    return [cs.filter(c => this._lig[c.id]).length, new Set(cs.map(c => c.grupo)).size];
+  },
+  /** liga a primeira camada de cada grupo que ainda não tem uma da pasta, ou desliga todas as da pasta */
+  ligarPasta(pid, ligar) {
+    const cs = this._naPasta(pid), tem = c => cs.some(x => x.grupo === c.grupo && this._lig[x.id]);
+    cs.forEach(c => { if (!ligar || !tem(c)) this.ativar(c.grupo, ligar ? c.id : ''); });
+  },
+  /** depois de pintar o painel: o estado das caixas das pastas, que não cabe no HTML */
+  marcarPastas(painel) { painel.querySelectorAll('[data-cb-parte]').forEach(e => { const [n, t] = e.dataset.cbParte.split(',').map(Number); ArvoreOrdem.marcarCaixa(e.querySelector('[data-cb-mpasta]'), n, t); }); },
   /** Ajustes em vigor: os do usuário sobre os padrões do cadastro. */
   ajustes(id) {
     const d = this._def(id) || {}, u = this._est.aj[id] || {}, o = {};
@@ -321,7 +336,7 @@ window.CamadasBase = {
       const tem = p => dentro(p.id).length > 0 || P.pastas.some(f => f.pai_id === p.id && tem(f));
       const camada = c => { const at = this.ativa(c.grupo), lig = !!at && at.id === c.id; return '<div data-cb-arv="' + c.id + '">' + linha(c, lig, null) + (lig ? ajustes(c) : '') + '</div>'; };
       const desce = pai => P.pastas.filter(p => p.pai_id === pai && tem(p)).map(p => { const n = dentro(p.id).length, fechada = this._fechadas[p.id];
-        return '<div data-cb-pasta="' + p.id + '"><button class="cm-b" title="Recolher ou abrir a pasta" onclick="CamadasBase.recolher(' + p.id + ')">' + (fechada ? '▸' : '▾') + '</button> 📁 <b>' + E(p.nome) + '</b> <span class="cb-n">' +
+        return '<div data-cb-pasta="' + p.id + '"><button class="cm-b" title="Recolher ou abrir a pasta" onclick="CamadasBase.recolher(' + p.id + ')">' + (fechada ? '▸' : '▾') + '</button> <span data-cb-parte="' + this._partePasta(p.id).join() + '">' + ArvoreOrdem.caixa('onchange="CamadasBase.ligarPasta(' + p.id + ',this.checked)" data-cb-mpasta', p.id, E(p.nome)) + ' 📁 <b>' + E(p.nome) + '</b>' + ArvoreOrdem.parte + '</span> <span class="cb-n">' +
           (n ? n + (n === 1 ? ' camada' : ' camadas') : 'sem camadas') + '</span></div>' + (fechada ? '' : '<div class="cb-dentro">' + desce(p.id) + dentro(p.id).map(camada).join('') + '</div>'); }).join('');
       return '<div class="cm-caixa">' + desce(null) + dentro(null).map(camada).join('') + '</div>' + gs.filter(g => g.nome === this.LOCAIS).map(grupo).join('');
     };
