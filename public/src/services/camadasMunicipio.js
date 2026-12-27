@@ -20,6 +20,8 @@
  * Painel da feição (F043: Luiziana nº 73; Treze de Maio nº 82): o clique numa feição abre o painel lateral dela, com os atributos (que quem grava
  *   camadas edita ali mesmo), os registros vinculados, os anexos, o estilo próprio
  *   da feição (Luiziana nº 74 e 75; Treze de Maio nº 83 e 84) e o histórico de alterações.
+ * Camadas territoriais (F044: Nova Prata NP16): a camada pode ter um tipo (perímetro urbano, faixas de domínio, passeios, redes, ciclovias), que dá a cor dela; o
+ *   quadro da janela reúne os tipos com os logradouros, os bairros e o zoneamento, que são do cadastro, e diz o que o município já tem.
  * Servidor: /api/camadas (server/routes/camadasVetoriais.js). Importar, alterar e excluir pedem a permissão "camadas_gravar".
  * Camada de até 5.000 feições vem inteira; maior, vem a área do mapa e recarrega quando o mapa para.
  */
@@ -348,12 +350,12 @@ window.CamadasMunicipio = {
   paraPainel() {
     return Object.keys(this._no).map(id => {
       const n = this._no[id], fx = this.faixa(n.d, this._mapa().getZoom());
-      return { id: +id, nome: n.d.nome + ' (município)', camada: n.camada, geometria: n.d.geometria, estilo: this._estilo(n.d.geometria), zoom: [fx.de, fx.ate], fora: !!fx.fora,
+      return { id: +id, nome: n.d.nome + ' (município)', camada: n.camada, geometria: n.d.geometria, estilo: this._estilo(n.d), zoom: [fx.de, fx.ate], fora: !!fx.fora,
         proprio: x => x.feature.estilo && SimboloCamada.opcoes(x.feature.estilo), proprias: n.camada.getLayers().filter(x => x.feature.estilo).length };
     });
   },
   /** o estilo de fábrica, pelo tipo de geometria */
-  _estilo(g) { return { color: this.COR, weight: 2, opacity: 1, dashArray: null, fillColor: null, fillOpacity: g === 'ponto' ? 0.6 : 0.15, radius: 5 }; },
+  _estilo(d) { return { color: d.cor || this.COR, weight: 2, opacity: 1, dashArray: null, fillColor: null, fillOpacity: d.geometria === 'ponto' ? 0.6 : 0.15, radius: 5 }; },
   noMapa(id) { const n = this._no[id], m = this._mapa(); return !!(n && m && m.hasLayer(n.camada)); },
   desligar(id) {
     const n = this._no[id]; if (!n) return;
@@ -366,7 +368,7 @@ window.CamadasMunicipio = {
   async ligar(id) {
     const d = this._dados(id), m = this._mapa(); if (!d || !m) return;
     this.desligar(id);
-    const estilo = this._estilo(d.geometria);
+    const estilo = this._estilo(d);
     const camada = L.geoJSON(null, {
       style: f => (f.estilo ? SimboloCamada.opcoes(f.estilo) : estilo),
       pointToLayer: (f, ll) => L.circleMarker(ll, estilo),
@@ -484,7 +486,7 @@ window.CamadasMunicipio = {
       const fs = ((lido.gj && lido.gj.features) || []).map(f => ({ type: 'Feature', geometry: (f && f.geometry) || null, properties: (f && f.properties) || null }));
       if (!fs.length) throw new Error('nenhuma feição no arquivo');
       if (fs.length > lim.feicoes) throw new Error('o arquivo tem ' + this.num(fs.length) + ' feições; o limite por camada é ' + this.num(lim.feicoes));
-      criada = await this._req('POST', '', { nome, descricao: desc, arquivo: arq.name });
+      criada = await this._req('POST', '', { nome, descricao: desc, arquivo: arq.name, territorial: (el('cmuf-terr') || {}).value });
       const partes = this._partes(fs, lim.por_chamada); let feitas = 0;
       for (const p of partes) {
         msg('Enviando: ' + this.num(feitas) + ' de ' + this.num(fs.length) + ' feições…');
@@ -518,9 +520,11 @@ window.CamadasMunicipio = {
       zoom[k] = v === '' ? null : Number(v);
     }
     try {
-      const r = await this._req('PUT', '/camada/' + id, Object.assign({ nome, descricao, estado, visivel_inicial, nomes_campos }, zoom));
+      const r = await this._req('PUT', '/camada/' + id, Object.assign({ nome, descricao, estado, visivel_inicial, nomes_campos, territorial: (document.getElementById('cmup-terr') || {}).value }, zoom));
+      const outraCor = this._no[id] && this._no[id].d.cor !== r.cor;
       if (this._no[id]) { this._no[id].d = Object.assign({}, this._no[id].d, r); this._carregar(id); }          // a faixa nova vale na hora
-      await this.listar(); this._linha = null; this._pintar();
+      await this.listar(); if (outraCor) await this.ligar(id);
+      this._linha = null; this._pintar();
       if (window.CamadasMapa && CamadasMapa._agendar && CamadasMapa._map) CamadasMapa._agendar();
       this._msgLinha(id, 'Propriedades gravadas.');
     } catch (e) { this._msgLinha(id, 'Não foi possível gravar: ' + e.message, true); }
@@ -627,7 +631,7 @@ window.CamadasMunicipio = {
       '#cmu-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0}', '#cmu-folha .lin label{display:flex;flex-direction:column;font-size:11px;color:#445;flex:1;min-width:180px;gap:2px}',
       '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}', '#cmu-folha .lin label.z{flex:0 0 auto;min-width:0;width:150px}', '#cmu-folha .lin label.nc{flex:0 0 auto;min-width:0;width:230px}',
       '#cmu-feicao label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px;margin:6px 0}', '#cmu-feicao label small{color:#889}', '#cmu-painel .err{color:#b23b00}',
-      '#cmu-hist,#cmu-est{margin-top:8px}', '.cmu-es{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;align-items:end}', '.cmu-es label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px}', '.cmu-es input,.cmu-es select{font:inherit;font-size:12px;border:1px solid #bbb;border-radius:4px;height:26px;padding:2px 4px;width:100%;box-sizing:border-box}', '.cmu-h{border-top:1px solid #e3e8e5;padding:5px 0;overflow-wrap:anywhere}', '.cmu-h small{display:block;color:#667;font-size:10.5px}',
+      '#cmu-hist,#cmu-est{margin-top:8px}', '#cmu-terr{margin:8px 0;border:1px solid #dde3e0;border-radius:6px;padding:6px 8px}', '#cmu-terr summary{cursor:pointer}', '#cmu-terr label{display:block;cursor:pointer}', '#cmu-terr th{width:170px;font-size:12px;color:#222;font-weight:400}', '#cmu-terr i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}', '.cmu-es{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;align-items:end}', '.cmu-es label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px}', '.cmu-es input,.cmu-es select{font:inherit;font-size:12px;border:1px solid #bbb;border-radius:4px;height:26px;padding:2px 4px;width:100%;box-sizing:border-box}', '.cmu-h{border-top:1px solid #e3e8e5;padding:5px 0;overflow-wrap:anywhere}', '.cmu-h small{display:block;color:#667;font-size:10.5px}',
       '#cmu-feicao input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;box-sizing:border-box}',
       '#cmurg-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}', '#cmurg-folha .err{color:#b23b00}', '#cmurg-filtro{flex:1;min-width:180px}',
       '#cmurg-folha input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;box-sizing:border-box}',
@@ -673,6 +677,7 @@ window.CamadasMunicipio = {
   },
   /** a caixa de cada pasta: todas ligadas, nenhuma ou parte */
   _marcarPastas() {
+    document.querySelectorAll('#cmu-folha [data-tmapa]').forEach(b => { b.checked = this.noMapa(+b.dataset.tmapa); });
     document.querySelectorAll('#cmu-folha [data-mpasta]').forEach(b => {
       const cs = ArvoreOrdem.dentro(this._arvs.vetorial, +b.dataset.mpasta).filter(c => c.n_feicoes);
       ArvoreOrdem.marcarCaixa(b, cs.filter(c => this.noMapa(c.id)).length, cs.length);
@@ -688,12 +693,34 @@ window.CamadasMunicipio = {
       : !n.tudo ? 'camada grande: o mapa mostra a área visível' : '';
     m.className = n && n.erro ? 'err' : 'cdt-cinza';
   },
+  /* ── camadas territoriais (F044: Nova Prata NP16) ─────────────────────── */
+  /** as três que são do cadastro: quantas feições o município tem, se está no mapa, e como ligar */
+  _doCadastro() {
+    const C = window.CadastroMapa, r = (C && C._resumo) || {};
+    return [{ chave: 'logradouros', nome: 'Logradouros', n: r.logradouros, ligada: () => C._camada('logradouros').ligada, mudar: v => C.toggle('logradouros', v) },
+      { chave: 'bairros', nome: 'Bairros', n: (r.divisoes || {}).bairros, ligada: () => (TerritoriosCadastro._c.bairros || {}).ligada, mudar: v => TerritoriosCadastro.toggle('bairros', v) },
+      { chave: 'zonas', nome: 'Zoneamento', n: r.zonas, ligada: () => ViabilidadeCadastro._ligada, mudar: v => ViabilidadeCadastro.toggle(v) }];
+  },
+  /** o quadro das camadas territoriais: o que o município tem de cada uma, e onde entra o que falta */
+  _quadroTerritorial() {
+    const E = x => this.esc(x), T = this._cfg.territoriais, n = v => this.num(v) + (v === 1 ? ' feição' : ' feições');
+    const caixa = (atr, id, on, t) => '<label><input type="checkbox" ' + atr + '="' + id + '"' + (on ? ' checked' : '') + '> ' + t + '</label>';
+    const doTipo = t => { const cs = this._cfg.camadas.filter(c => c.territorial === t.chave && c.n_feicoes); return { nome: t.nome, cor: t.cor, tem: cs.length > 0,
+      html: cs.map(c => caixa('data-tmapa', c.id, this.noMapa(c.id), E(c.nome) + ' (' + n(c.n_feicoes) + ')')).join('') || '<span class="cdt-cinza">sem dados</span>' + (this._cfg.pode_gravar ? ' <button class="cdt-b" data-timp="' + t.chave + '">Importar</button>' : '') }; };
+    const doCad = this._doCadastro().map(c => ({ nome: c.nome, cor: null, tem: c.n > 0, html: c.n > 0 ? caixa('data-cterr', c.chave, c.ligada(), 'cadastro do município (' + n(c.n) + ')') : '<span class="cdt-cinza">sem dados; entra por “Importar para o cadastro”</span>' }));
+    const ls = [doTipo(T[0])].concat(doCad, T.slice(1).map(doTipo));
+    return '<details id="cmu-terr"' + (this._terrAberto ? ' open' : '') + '><summary><b>Camadas territoriais</b> (' + ls.filter(l => l.tem).length + ' de ' + ls.length + ' com dados)</summary><table>' +
+      ls.map(l => '<tr><th>' + (l.cor ? '<i style="background:' + l.cor + '"></i>' : '<i></i>') + E(l.nome) + '</th><td>' + l.html + '</td></tr>').join('') + '</table></details>';
+  },
+  _escolhaTerritorial(id, atual) {
+    return !this._cfg.territoriais ? '' : '<label>Camada territorial<select id="' + id + '"><option value="">não é</option>' + this._cfg.territoriais.map(t => '<option value="' + t.chave + '"' + (t.chave === atual ? ' selected' : '') + '>' + this.esc(t.nome) + '</option>').join('') + '</select></label>';
+  },
   _pintar() {
     const folha = document.querySelector('#cmu-janela #cmu-folha'); if (!folha || !this._cfg) return;
     const E = x => this.esc(x), cfg = this._cfg, grava = !!cfg.pode_gravar, cs = cfg.camadas, L_ = this._linha, R = this._resultado;
     const data = v => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
     let h = '<div class="cdt-nota">Camadas vetoriais gravadas para este município. Ligue uma camada para vê-la no mapa; ligada, ela entra também em “Camadas e estilos”, onde dá para mudar o estilo, pôr rótulos e exportar em KML, Shapefile, DXF, XLSX ou CSV.</div>';
-    h += '<div id="cmu-geral" class="cdt-cinza"></div>';
+    h += '<div id="cmu-geral" class="cdt-cinza"></div>' + (cfg.territoriais ? this._quadroTerritorial() : '');
     const PS = this._pastas, PB = this._bases, temBase = !!PB && PB.camadas.length + PB.pastas.length > 0, arv = !!PS && PS.modo === 'pastas', A = this._pacao;
     if (PS && grava) h += '<div class="lin" id="cmu-apres"><span>Apresentação das camadas:</span>' + [['lista', 'Lista simples'], ['pastas', 'Pastas e subpastas']].map(x =>
       '<label class="cx"><input type="radio" name="cmu-modo" value="' + x[0] + '"' + (PS.modo === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>').join('') +
@@ -729,7 +756,7 @@ window.CamadasMunicipio = {
     }
     const linha = (c, nivel) => {
       const lig = this.noMapa(c.id), zs = this.resumoZoom(c), zv = k => (c[k] == null ? '' : c[k]);
-      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(ArvoreOrdem.irmaos({ t: vet, oque: 'camada' }, vet.da[c.id] || null), c.id) + SimboloCamada.svg(c.geometria, CamadasMapa.estilo({ id: 'mun:' + c.id, estiloPadrao: this._estilo(c.geometria) })) + ' <b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
+      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(ArvoreOrdem.irmaos({ t: vet, oque: 'camada' }, vet.da[c.id] || null), c.id) + SimboloCamada.svg(c.geometria, CamadasMapa.estilo({ id: 'mun:' + c.id, estiloPadrao: this._estilo(c) })) + ' <b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
         (zs ? '<br><span class="cdt-cinza" data-zoom="' + c.id + '">' + E(zs) + '</span>' : '') +
         '<br><span data-sit="' + c.id + '"></span><span data-msg="' + c.id + '"></span></td>' +
         '<td>' + E(this.TIPOS[c.geometria] || c.geometria) + '</td><td>' + this.num(c.n_feicoes) + '</td><td data-pub="' + c.id + '"><span class="cmu-est cmu-' + E(c.estado) + '" title="Quem vê: ' + E(this.QUEM_VE[c.estado] || '') + '">' + E(this.ESTADOS[c.estado] || c.estado) + '</span>' +
@@ -741,7 +768,7 @@ window.CamadasMunicipio = {
         (grava && arv ? '<button class="cdt-b" data-cpasta="' + c.id + '" title="Põe a camada numa pasta, ou tira da pasta">Pasta</button>' : '') + '</td></tr>' +
         (A && A.modo === 'cam' && A.id === c.id ? formPasta(vet) : '');
       if (L_ && L_.id === c.id && L_.modo === 'prop')
-        l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div class="lin"><label>Nome<input type="text" id="cmup-nome" maxlength="120" value="' + E(c.nome) + '"></label><label style="flex:2">Descrição<input type="text" id="cmup-desc" maxlength="1000" value="' + E(c.descricao || '') + '"></label></div>' +
+        l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div class="lin"><label>Nome<input type="text" id="cmup-nome" maxlength="120" value="' + E(c.nome) + '"></label><label style="flex:2">Descrição<input type="text" id="cmup-desc" maxlength="1000" value="' + E(c.descricao || '') + '"></label>' + this._escolhaTerritorial('cmup-terr', c.territorial) + '</div>' +
           '<div class="lin" id="cmup-zoom">' + [['Desenho: do zoom', 'zoom_min'], ['até o zoom', 'zoom_max'], ['Dados (fonte): do zoom', 'zoom_fonte_min'], ['até o zoom', 'zoom_fonte_max']].map((x, i) =>
             '<label class="z">' + x[0] + '<input type="text" inputmode="numeric" maxlength="4" id="' + this.ZOOM[i][1] + '" value="' + zv(x[1]) + '"></label>').join('') + '</div>' +
           '<div class="cdt-nota" id="cmup-zoom-nota">Faixas de zoom, de 0 a 24 (em branco: sem limite). Desenho: em que zoom a camada aparece no mapa. Dados (fonte): em que zoom as feições são buscadas no servidor; ' +
@@ -789,7 +816,7 @@ window.CamadasMunicipio = {
     if (grava) {
       h += '<div id="cmu-form"><b>Nova camada por importação de arquivo</b>' +
         '<div class="lin"><label style="flex:2">Arquivo (GeoJSON, ou Shapefile em .zip com o .prj)<input type="file" id="cmuf-arq" accept=".geojson,.json,.zip,application/geo+json,application/json,application/zip"></label></div>' +
-        '<div class="lin"><label>Nome da camada<input type="text" id="cmuf-nome" maxlength="120"></label><label style="flex:2">Descrição (opcional)<input type="text" id="cmuf-desc" maxlength="1000"></label>' +
+        '<div class="lin"><label>Nome da camada<input type="text" id="cmuf-nome" maxlength="120"></label><label style="flex:2">Descrição (opcional)<input type="text" id="cmuf-desc" maxlength="1000"></label>' + this._escolhaTerritorial('cmuf-terr') +
         '<button class="cdt-b cdt-pri" id="cmuf-enviar">Importar</button></div><div id="cmuf-msg"></div>' +
         '<div class="cdt-nota">As coordenadas são gravadas em SIRGAS 2000 (graus). Arquivo em outro sistema é convertido quando o próprio arquivo diz qual é (o .prj do Shapefile ou o “crs” do GeoJSON). Limites: ' +
         this.num(cfg.limites.feicoes) + ' feições por camada, ' + this.num(cfg.limites.vertices) + ' vértices por feição e ' + this.num(cfg.limites.camadas) + ' camadas por município. A feição que não puder ser gravada é recusada com o motivo, sem impedir as demais.</div></div>';
@@ -800,6 +827,9 @@ window.CamadasMunicipio = {
     cs.forEach(c => this._situacao(c.id));
     const repinta = (id, modo) => { this._linha = modo ? { id, modo } : null; this._pintar(); };
     folha.querySelectorAll('[data-mapa]').forEach(b => { b.onchange = () => { this._ligarOuNao(+b.dataset.mapa, b.checked); this._marcarPastas(); }; });
+    const q = folha.querySelector('#cmu-terr'); if (q) q.ontoggle = () => { this._terrAberto = q.open; };
+    folha.querySelectorAll('[data-tmapa]').forEach(b => { b.onchange = () => { const x = folha.querySelector('[data-mapa="' + b.dataset.tmapa + '"]'); x.checked = b.checked; x.onchange(); }; });
+    folha.querySelectorAll('[data-cterr]').forEach(b => { b.onchange = () => this._doCadastro().find(c => c.chave === b.dataset.cterr).mudar(b.checked); });
     folha.querySelectorAll('[data-mpasta]').forEach(b => { b.onchange = () => this._ligarPasta(+b.dataset.mpasta, b.checked); });
     this._marcarPastas();
     folha.querySelectorAll('[data-ir]').forEach(b => { b.onclick = () => this.irAte(+b.dataset.ir); });
@@ -827,6 +857,10 @@ window.CamadasMunicipio = {
     if (!grava) return;
     const arq = folha.querySelector('#cmuf-arq'), nome = folha.querySelector('#cmuf-nome');
     arq.onchange = () => { if (arq.files[0] && !nome.value.trim()) nome.value = arq.files[0].name.replace(/\.(geojson|json|zip)$/i, '').replace(/[_]+/g, ' ').slice(0, 120); };
+    const terr = folha.querySelector('#cmuf-terr');
+    // o nome acompanha o tipo escolhido, enquanto a pessoa não escreve outro
+    if (terr) terr.onchange = () => { const v = nome.value.trim(); if (!v || cfg.territoriais.some(t => t.nome === v)) nome.value = (cfg.territoriais.find(t => t.chave === terr.value) || { nome: '' }).nome; };
+    folha.querySelectorAll('[data-timp]').forEach(b => { b.onclick = () => { terr.value = b.dataset.timp; terr.onchange(); folha.querySelector('#cmu-form').scrollIntoView({ block: 'center' }); arq.focus(); }; });
     folha.querySelector('#cmuf-enviar').onclick = () => this.importar();
   },
 };

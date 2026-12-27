@@ -26,6 +26,8 @@
  *   PUT    /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · { estilo: { cor, espessura, traco, preench, opacPreench, raio } } — o estilo próprio da feição
  *   DELETE /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · tira o estilo próprio: a feição volta a seguir o da camada
  *
+ * Camadas territoriais (F044: Nova Prata NP16): a camada pode ter um tipo (territorial: perímetro urbano, faixas de domínio, passeios, redes, iluminação, ciclovias), que
+ * vem na criação e nas propriedades e dá a cor do desenho; a lista dos tipos sai com as camadas. É só a classificação: os campos são os do arquivo importado.
  * Estilo próprio (F043: Luiziana nº 74 e 75; Treze de Maio nº 83 e 84): fica em cam_estilos e sai com a feição (membro "estilo", ao lado de properties), no painel e na
  * consulta pública; a exportação não o leva. Sem a tabela, as feições não são lidas (503): a migração 2026-12-27_camadas_painel.sql é necessária.
  * Histórico (F043: Luiziana nº 73; Treze de Maio nº 82): cada alteração dos atributos e dos registros de uma feição entra em cam_historico na mesma transação, com
@@ -94,7 +96,7 @@ async function transacao(fn) {
 const COLS = `c.id, c.nome, c.descricao, c.geometria, c.n_feicoes, c.campos, c.arquivo, c.estado, c.visivel_inicial, c.zoom_min, c.zoom_max, c.estilo, c.criado_por_email, c.criado_em, c.atualizado_por_email, c.atualizado_em`;
 const saida = r => {
   const o = { id: Number(r.id), nome: r.nome, descricao: r.descricao, geometria: r.geometria, n_feicoes: Number(r.n_feicoes), campos: r.campos || [], arquivo: r.arquivo, estado: r.estado, visivel_inicial: r.visivel_inicial,
-    zoom_min: r.zoom_min, zoom_max: r.zoom_max, ...C.zoomFonte(r.estilo), nomes_campos: C.nomesDe(r.estilo), criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em };
+    zoom_min: r.zoom_min, zoom_max: r.zoom_max, ...C.zoomFonte(r.estilo), nomes_campos: C.nomesDe(r.estilo), ...C.territorialDe(r.estilo), criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em };
   if (r.w != null) o.area = [Number(r.w), Number(r.s), Number(r.l), Number(r.n)];
   return o;
 };
@@ -119,18 +121,18 @@ async function listar(ibge, estados) {
 router.get('/:ibge', exigirLogin, rota(async (req, res, ibge) => {
   const estados = await exigirLer(req, ibge);
   res.set('Cache-Control', 'no-store').json({ habilitado: true, pode_gravar: estados === null, pode_historico: await lerHistorico(req, ibge),
-    pode_anexos: await podeArquivos(req, ibge, 'arquivos'), pode_anexar: await podeArquivos(req, ibge, 'arquivos_gravar'), estados: C.ESTADOS,
+    pode_anexos: await podeArquivos(req, ibge, 'arquivos'), pode_anexar: await podeArquivos(req, ibge, 'arquivos_gravar'), estados: C.ESTADOS, territoriais: C.TERRITORIAIS,
     limites: { camadas: C.MAX_CAMADAS, feicoes: C.MAX_FEICOES, por_chamada: C.MAX_POR_CHAMADA, vertices: C.MAX_VERTICES }, camadas: await listar(ibge, estados) });
 }));
 
 router.post('/:ibge', exigirLogin, rota(async (req, res, ibge) => {
   await exigir(req, ibge, 'camadas_gravar');
-  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body), arquivo = C.conferirArquivo((req.body || {}).arquivo), email = quem(req);
+  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body), arquivo = C.conferirArquivo((req.body || {}).arquivo), estilo = C.estiloComTerritorial({}, C.conferirTerritorial((req.body || {}).territorial)), email = quem(req);
   const n = await db.query(`SELECT count(*)::int AS n FROM cam_camadas WHERE cod_ibge = $1 AND excluido_em IS NULL`, [ibge]);
   if (n.rows[0].n >= C.MAX_CAMADAS) throw erroHttp(409, 'limite de ' + C.MAX_CAMADAS + ' camadas por município');
-  const { rows } = await db.query(`INSERT INTO cam_camadas AS c (cod_ibge, nome, descricao, arquivo, criado_por_email, atualizado_por_email, estado, visivel_inicial)
-                                   VALUES ($1, $2, $3, $4, $5, $5, COALESCE($6, 'privado'), COALESCE($7, false)) RETURNING ${COLS}`,
-    [ibge, d.nome, d.descricao, arquivo, email, p.estado === undefined ? null : p.estado, p.visivel_inicial === undefined ? null : p.visivel_inicial]);
+  const { rows } = await db.query(`INSERT INTO cam_camadas AS c (cod_ibge, nome, descricao, arquivo, criado_por_email, atualizado_por_email, estado, visivel_inicial, estilo)
+                                   VALUES ($1, $2, $3, $4, $5, $5, COALESCE($6, 'privado'), COALESCE($7, false), $8::jsonb) RETURNING ${COLS}`,
+    [ibge, d.nome, d.descricao, arquivo, email, p.estado === undefined ? null : p.estado, p.visivel_inicial === undefined ? null : p.visivel_inicial, JSON.stringify(estilo)]);
   await require('./camadasPastas')._h.arrumar(ibge);          // em pastas, a ordem acompanha a árvore (F040)
   res.status(201).json(saida(rows[0]));
 }));
@@ -180,12 +182,12 @@ router.post('/:ibge/camada/:id/feicoes', exigirLogin, async (req, res, next) => 
 
 router.put('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) => {
   await exigir(req, ibge, 'camadas_gravar');
-  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body), zn = C.conferirZoom(req.body);
+  const d = C.conferirCamada(req.body), p = C.conferirPublicacao(req.body), zn = C.conferirZoom(req.body), terr = C.conferirTerritorial((req.body || {}).territorial);
   const r = await transacao(async q => {
     // a faixa de zoom que veio é conferida junto com a que está gravada (a linha fica travada até o fim)
     const cam = await camadaDe(q, ibge, id, true);
     const z = C.juntarZoom({ zoom_min: cam.zoom_min, zoom_max: cam.zoom_max, ...C.zoomFonte(cam.estilo) }, zn);
-    const nomes = C.conferirNomes((req.body || {}).nomes_campos, cam.campos), estilo = C.estiloComFonte(cam.estilo, z);
+    const nomes = C.conferirNomes((req.body || {}).nomes_campos, cam.campos), estilo = C.estiloComTerritorial(C.estiloComFonte(cam.estilo, z), terr);
     return (await q(`UPDATE cam_camadas AS c SET nome = $2, descricao = $3, atualizado_por_email = $4, atualizado_em = now(),
                             estado = COALESCE($5, c.estado), visivel_inicial = COALESCE($6, c.visivel_inicial), zoom_min = $7, zoom_max = $8, estilo = $9::jsonb
                       WHERE c.id = $1 RETURNING ${COLS}`,

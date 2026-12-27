@@ -97,7 +97,7 @@ publico.get('/:ibge/busca', T.exigirAceite, rota(async (req, res, ibge) => {
 publico.get('/:ibge/camadas', T.exigirAceite, rota(async (req, res, ibge) => {
   limite(req, 'camadas', 300);
   const cs = await CAM.listar(ibge, ['publicado']), ap = await PASTAS.publicas(ibge, cs.map(c => c.id));          // em lista ou em pastas, como o município escolheu (F039)
-  res.set('Cache-Control', 'no-store').json({ modo: ap.modo, pastas: ap.pastas, camadas: cs.map(c => ({ id: c.id, nome: c.nome, pasta_id: ap.pastaDe[c.id] || null, descricao: c.descricao, geometria: c.geometria, n_feicoes: c.n_feicoes, campos: c.campos, nomes_campos: c.nomes_campos,
+  res.set('Cache-Control', 'no-store').json({ modo: ap.modo, pastas: ap.pastas, camadas: cs.map(c => ({ id: c.id, nome: c.nome, pasta_id: ap.pastaDe[c.id] || null, descricao: c.descricao, geometria: c.geometria, n_feicoes: c.n_feicoes, campos: c.campos, nomes_campos: c.nomes_campos, cor: c.cor,
     visivel_inicial: c.visivel_inicial, zoom_min: c.zoom_min, zoom_max: c.zoom_max, zoom_fonte_min: c.zoom_fonte_min, zoom_fonte_max: c.zoom_fonte_max, area: c.area || null })) });
 }));
 publico.get('/:ibge/camada/:id/feicoes', T.exigirAceite, rota(async (req, res, ibge) => {

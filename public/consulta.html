@@ -173,7 +173,8 @@
       return { fora: z < de ? 'aproxime' : z > ate ? 'afaste' : null, de, ate, acima: c.zoom_fonte_max == null ? 0 : Math.max(0, z - c.zoom_fonte_max) };
     };
     // o símbolo da camada na lista (F042; Luiziana nº 71), com as cores do desenho (mostrarCamada): a forma segue o tipo de geometria
-    const simboloVet = c => SimboloCamada.svg(c.geometria, { cor: COR_VET, preench: COR_VET, opacPreench: 0.12, espessura: 2 }, { cor: COR_VET, preench: COR_VET, opacPreench: 1 });
+    const corVet = c => c.cor || COR_VET;          // a camada territorial tem a cor do tipo dela (F044)
+    const simboloVet = c => SimboloCamada.svg(c.geometria, { cor: corVet(c), preench: corVet(c), opacPreench: 0.12, espessura: 2 }, { cor: corVet(c), preench: corVet(c), opacPreench: 1 });
     const zoomVet = c => { const f = faixaVet(c, 0); return [f.de, f.ate]; };
     async function carregarCamadas() {
       let ap = {};
@@ -254,10 +255,10 @@
         ly.bindPopup('<div class="cvet-pop"><b>' + esc(c.nome) + '</b>' + (linhas ? '<table>' + linhas + '</table>' : '') + '</div>', { maxWidth: 340 });
       };
       const poligono = f => /Polygon/.test(f.geometry.type);
-      const proprio = geral => f => (f.estilo ? SimboloCamada.opcoes(f.estilo) : geral);          // a feição com estilo próprio sai com o dela (F043)
-      const baixo = L.geoJSON(null, { pane: 'vetBaixo', filter: poligono, style: proprio({ color: COR_VET, weight: 2, fillOpacity: 0.12 }), onEachFeature: balao }).addTo(mapa);
-      const alto = L.geoJSON(null, { pane: 'vetAlto', filter: f => !poligono(f), style: proprio({ color: COR_VET, weight: 3 }), onEachFeature: balao,
-        pointToLayer: (f, ll) => L.circleMarker(ll, { pane: 'vetAlto', radius: 6, color: '#fff', weight: 2, fillColor: COR_VET, fillOpacity: 1 }) }).addTo(mapa);
+      const cor = corVet(c), proprio = geral => f => (f.estilo ? SimboloCamada.opcoes(f.estilo) : geral);          // a feição com estilo próprio sai com o dela (F043)
+      const baixo = L.geoJSON(null, { pane: 'vetBaixo', filter: poligono, style: proprio({ color: cor, weight: 2, fillOpacity: 0.12 }), onEachFeature: balao }).addTo(mapa);
+      const alto = L.geoJSON(null, { pane: 'vetAlto', filter: f => !poligono(f), style: proprio({ color: cor, weight: 3 }), onEachFeature: balao,
+        pointToLayer: (f, ll) => L.circleMarker(ll, { pane: 'vetAlto', radius: 6, color: '#fff', weight: 2, fillColor: cor, fillOpacity: 1 }) }).addTo(mapa);
       gruposVet[id] = { baixo, alto, c, porArea: c.n_feicoes > VET_INTEIRA, vez: 0, dados: null, desenhada: false, pedindo: 0, vista: null };
       buscarCamada(id);
     }
