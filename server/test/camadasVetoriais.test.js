@@ -223,6 +223,15 @@ test('registro vinculado a uma feição (F038, Luiziana nº 59): identificação
   assert.strictEqual(C.MAX_REGISTROS, 200);
 });
 
+test('o que mudou numa feição, para o histórico (F043, Luiziana nº 73): só os campos diferentes, antes e depois', () => {
+  assert.deepStrictEqual(C.diferencas({ a: 1, b: 'x', c: null }, { a: 2, b: 'x', c: null }), { antes: { a: 1 }, depois: { a: 2 } });
+  assert.deepStrictEqual(C.diferencas({ a: 1 }, { a: '1' }), { antes: { a: 1 }, depois: { a: '1' } });          // o tipo também é mudança
+  assert.deepStrictEqual(C.diferencas({ a: 1 }, { b: 2 }), { antes: { a: 1 }, depois: { b: 2 } });          // campo que saiu e campo que entrou
+  assert.deepStrictEqual(C.diferencas({ a: 1 }, { a: 1, b: null }), { antes: {}, depois: { b: null } });
+  assert.strictEqual(C.diferencas({ a: 1, b: null }, { b: null, a: 1 }), null);          // nada mudou (a ordem das chaves não conta)
+  assert.strictEqual(C.diferencas({}, {}), null);
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });
