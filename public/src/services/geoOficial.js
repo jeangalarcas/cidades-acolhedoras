@@ -28,11 +28,11 @@ const _fmtIBGE = (v, semDado) => { const n = _numIBGE(v); return n == null ? (se
 
 const GeoOficial = {
   _defs: {
-    uf:      { arq: 'uf_rs.geojson',           rotulo: 'Limite RS' },
-    mun:     { arq: 'municipios_rs.geojson',   rotulo: 'Municípios' },
-    bairros: { arq: 'bairros_rs.geojson',      rotulo: 'Bairros' },
-    rios:    { arq: 'hidro_rios_rs.geojson',   rotulo: 'Rios BC250' },
-    massas:  { arq: 'hidro_massas_rs.geojson', rotulo: 'Massas d’água' },
+    uf:      { arq: 'uf_rs.geojson',           rotulo: 'Limite RS',       geometria: 'poligono', estilo: { color: '#e8f0ec', weight: 2.5, fillOpacity: 0, dashArray: '2 6' } },
+    mun:     { arq: 'municipios_rs.geojson',   rotulo: 'Municípios',      geometria: 'poligono', estilo: { color: '#8aa79b', weight: 1, fillOpacity: 0.02, fillColor: '#8aa79b' } },
+    bairros: { arq: 'bairros_rs.geojson',      rotulo: 'Bairros',         geometria: 'poligono', estilo: { color: '#E8A23A', weight: 1.4, fillOpacity: 0.10, fillColor: '#E8A23A' } },
+    rios:    { arq: 'hidro_rios_rs.geojson',   rotulo: 'Rios BC250',      geometria: 'linha',    estilo: { color: '#3C8DBC', opacity: 0.85 } },          // a espessura segue a largura do rio
+    massas:  { arq: 'hidro_massas_rs.geojson', rotulo: 'Massas d’água',   geometria: 'poligono', estilo: { color: '#1B6B8C', weight: 1, fillColor: '#2980B9', fillOpacity: 0.28 } },
   },
   _dados: {}, _layers: {}, _carregando: {},
 
@@ -77,16 +77,16 @@ const GeoOficial = {
   },
 
   _construir(id, gj, mapa) {
-    const T = { sticky: true };
+    const T = { sticky: true }, E = this._defs[id].estilo;
     if (id === 'uf') {
       return L.geoJSON(gj, {
-        style: { color: '#e8f0ec', weight: 2.5, fillOpacity: 0, dashArray: '2 6' },
+        style: E,
         onEachFeature: (f, ly) => ly.bindTooltip('<b>Rio Grande do Sul</b><br>IBGE · Malha Territorial 2022', T),
       });
     }
     if (id === 'mun') {
       const ly = L.geoJSON(gj, {
-        style: { color: '#8aa79b', weight: 1, fillOpacity: 0.02, fillColor: '#8aa79b' },
+        style: E,
         onEachFeature: (f, l) => {
           const p = f.properties;
           l.bindTooltip('<b>' + p.NM_MUN + '</b><br>IBGE ' + p.CD_MUN + ' · ' +
@@ -98,7 +98,7 @@ const GeoOficial = {
     }
     if (id === 'bairros') {
       const ly = L.geoJSON(gj, {
-        style: { color: '#E8A23A', weight: 1.4, fillOpacity: 0.10, fillColor: '#E8A23A' },
+        style: E,
         onEachFeature: (f, l) => {
           const p = f.properties;
           l.bindPopup('<b>' + p.NM_BAIRRO + '</b> · ' + p.NM_MUN +
@@ -115,8 +115,7 @@ const GeoOficial = {
     }
     if (id === 'rios') {
       return L.geoJSON(gj, {
-        style: f => ({ color: '#3C8DBC', opacity: 0.85,
-                       weight: (f.properties.larguramed || 0) > 100 ? 2.4 : (f.properties.larguramed || 0) > 30 ? 1.6 : 1 }),
+        style: f => Object.assign({}, E, { weight: (f.properties.larguramed || 0) > 100 ? 2.4 : (f.properties.larguramed || 0) > 30 ? 1.6 : 1 }),
         onEachFeature: (f, l) => {
           const p = f.properties;
           l.bindTooltip('<b>' + (p.nome || '—') + '</b>' +
@@ -128,7 +127,7 @@ const GeoOficial = {
     }
     if (id === 'massas') {
       return L.geoJSON(gj, {
-        style: { color: '#1B6B8C', weight: 1, fillColor: '#2980B9', fillOpacity: 0.28 },
+        style: E,
         onEachFeature: (f, l) => {
           const p = f.properties;
           l.bindTooltip('<b>' + (p.nome || 'Massa d’água sem nome') + '</b>' +

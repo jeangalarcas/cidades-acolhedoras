@@ -6,7 +6,8 @@
  *   • lista das camadas com liga/desliga, ordem de sobreposição e símbolo
  *   • estilo: cor, espessura e tipo de traço, preenchimento e opacidade, raio
  *     dos pontos; faixa de zoom em que a camada aparece; rótulo por um campo
- *   • legenda das camadas ligadas, com o símbolo no estilo atual
+ *   • legenda das camadas ligadas (F042: Luiziana nº 71): símbolo pela geometria, no estilo atual, e a faixa de zoom em que
+ *     a camada aparece; fora dela, a linha fica apagada. Nas camadas operacionais o símbolo sai do que está desenhado
  *   • exportação em GeoJSON, KML, Shapefile (.zip), DXF, XLSX e CSV, com
  *     escolha do sistema de referência e dos atributos
  *   • mapa base: opacidade, brilho, contraste e saturação; comparador (cortina)
@@ -90,7 +91,9 @@ const CamadasMapa = {
       .cm-painel h4{margin:8px 0 4px;font-size:11px;text-transform:uppercase;color:#555;letter-spacing:.3px}
       .cm-painel .cm-x{position:absolute;right:6px;top:4px;border:0;background:none;font-size:16px;cursor:pointer;color:#555}
       .cm-linha{display:flex;align-items:center;gap:5px;padding:3px 0;border-bottom:1px solid #eee}
-      .cm-linha .cm-nome{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .cm-linha .cm-cel{flex:1;min-width:0;line-height:1.25}
+      .cm-linha .cm-nome{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .cm-faixa{color:#666;font-size:10px}#cm-legenda.cm-duas{display:grid;grid-template-columns:auto auto;column-gap:12px}#cm-legenda.cm-duas .map-legend-title{grid-column:1/3}#cm-legenda .cm-faixa{color:inherit;opacity:.75}#cm-legenda .cm-fora{opacity:.5}
       .cm-painel button.cm-b{border:1px solid #ccc;background:#f6f6f6;color:#222;border-radius:4px;cursor:pointer;padding:1px 5px;font-size:11px}
       .cm-painel button.cm-b:hover{background:#e9f2ec}
       .cm-caixa{background:#f7f9f8;border:1px solid #dde5e0;border-radius:5px;padding:6px 8px;margin:4px 0 6px}
@@ -122,7 +125,8 @@ const CamadasMapa = {
     if (window.GeoOficial) {
       Object.keys(GeoOficial._defs).forEach(k => {
         const camada = GeoOficial._layers[k] || null;
-        out.push({ id: 'of:' + k, chave: k, tipo: 'oficial', nome: GeoOficial._defs[k].rotulo + ' (IBGE)', camada,
+        out.push({ id: 'of:' + k, chave: k, tipo: 'oficial', nome: GeoOficial._defs[k].rotulo + ' (IBGE)', camada, geometria: GeoOficial._defs[k].geometria,
+          estiloPadrao: camada ? null : GeoOficial._defs[k].estilo,          // ligada, vale o estilo do que está desenhado
           ativa: !!(camada && m.hasLayer(camada)), fora: !!this._ocultaZoom['of:' + k] });
       });
     }
@@ -132,11 +136,12 @@ const CamadasMapa = {
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom[c._cmId] });
     });
     if (window.CamadasMunicipio) CamadasMunicipio.paraPainel().forEach(c => {     // camadas vetoriais gravadas do município (F035), enquanto ligadas
-      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['mun:' + c.id] || c.fora });
+      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: c.zoom,
+        ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['mun:' + c.id] || c.fora });
     });
     if (window.CadastroMapa) CadastroMapa.camadasParaPainel().forEach(c => {     // cadastro imobiliário do município
-      out.push({ id: 'cad:' + c.chave, chave: c.chave, tipo: 'cadastro', nome: c.nome, camada: c.camada, estiloPadrao: c.estilo,
-        ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['cad:' + c.chave] });
+      out.push({ id: 'cad:' + c.chave, chave: c.chave, tipo: 'cadastro', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: [c.zmin, Infinity],
+        ativa: m.hasLayer(c.camada), ligada: c.ligada, fora: !!this._ocultaZoom['cad:' + c.chave] });
     });
     if (window.EditorMapa && EditorMapa._fg && (EditorMapa._fg.getLayers().length || m.hasLayer(EditorMapa._fg)))     // camada de desenho (edição)
       out.push({ id: 'ed:desenho', tipo: 'desenho', nome: 'Desenho (edição)', camada: EditorMapa._fg, estiloPadrao: EditorMapa.BASE,
@@ -150,9 +155,20 @@ const CamadasMapa = {
     if (c.tipo === 'oficial') { const d = GeoOficial._dados[c.chave]; return d ? d.features : []; }
     return c.camada ? c.camada.toGeoJSON(10).features : [];     // 10 casas: o padrão do Leaflet (6) arredonda perto de 10 cm
   },
+  /** o tipo de um desenho do mapa; nulo no que não é traço (rótulo, imagem) */
+  _tipo(l) { return l instanceof L.CircleMarker || l instanceof L.Marker ? 'ponto' : l instanceof L.Polygon ? 'poligono' : l instanceof L.Polyline ? 'linha' : null; },
+  /** ponto, linha, poligono ou mista: o que a camada informa ou, nas demais, o que está desenhado nela */
   _geom(c) {
-    const f = this._feicoes(c)[0], t = f && f.geometry ? f.geometry.type : '';
-    return /Point/.test(t) ? 'ponto' : /Line/.test(t) ? 'linha' : 'poligono';
+    if (c.geometria) return c.geometria;
+    const ts = new Set(), ver = l => { if (l.eachLayer) l.eachLayer(ver); else ts.add(this._tipo(l)); };
+    if (c.camada) ver(c.camada);
+    ts.delete(null);
+    return ts.size > 1 ? 'mista' : [...ts][0] || 'poligono';
+  },
+  /** a faixa de zoom que vale: a mais apertada entre a da própria camada e a escolhida no painel */
+  _faixa(c) {
+    const e = this._est[c.id] || {}, [de, ate] = c.zoom || [-Infinity, Infinity];
+    return [Math.max(de, e.zmin == null ? -Infinity : +e.zmin), Math.min(ate, e.zmax == null ? Infinity : +e.zmax)];
   },
   _campos(c) {
     const s = new Set();
@@ -165,15 +181,17 @@ const CamadasMapa = {
   _padrao(c) {     // estilo de fábrica da camada, lido da primeira feição desenhada
     let o = c.estiloPadrao || null;     // camadas do sistema informam o próprio estilo; nas demais, vale o da primeira feição
     if (!o && c.camada) c.camada.eachLayer(l => { if (!o && l.options) o = l.options; });
-    o = o || {};
-    return { cor: o.color || '#3388ff', espessura: o.weight != null ? o.weight : 2, traco: o.dashArray === '8 6' ? 'tracejada' : o.dashArray ? 'pontilhada' : 'solida',
+    return this._deOpcoes(o || {});
+  },
+  _deOpcoes(o) {   // o estilo do Leaflet nos campos desta tela
+    return { cor: o.color || '#3388ff', espessura: o.weight != null ? o.weight : 2, traco: !o.dashArray ? 'solida' : parseFloat(o.dashArray) >= 5 ? 'tracejada' : 'pontilhada',
       preench: o.fillColor || o.color || '#3388ff', opacPreench: o.fillOpacity != null ? o.fillOpacity : 0.2, raio: o.radius || 5 };
   },
   estilo(c) {     // o padrão é lido uma vez, antes de qualquer mudança de estilo
     return Object.assign({}, this._padraoDe(c), this._est[c.id] || {});
   },
   _padraoDe(c) {   // só guarda o padrão quando há de onde ler: camada ainda vazia não fixa o azul genérico
-    if (!c.camada) return {};
+    if (!c.camada) return this._padrao(c);
     if (c.camada._cmPadrao) return c.camada._cmPadrao;
     const p = this._padrao(c);
     if (c.estiloPadrao || (c.camada.getLayers && c.camada.getLayers().length)) c.camada._cmPadrao = p;
@@ -416,29 +434,50 @@ const CamadasMapa = {
   },
 
   /* ── legenda das camadas ligadas ────────────────────────────────────── */
-  _simbolo(geom, s) {
-    const d = this._TRACO[s.traco] ? ' stroke-dasharray="' + (s.traco === 'tracejada' ? '4 3' : '1 3') + '"' : '';
-    const w = Math.max(1, Math.min(4, +s.espessura || 1));
-    if (geom === 'ponto') return '<svg width="18" height="12"><circle cx="9" cy="6" r="4" fill="' + s.preench + '" fill-opacity="' + Math.max(0.3, +s.opacPreench) + '" stroke="' + s.cor + '" stroke-width="' + w + '"/></svg>';
-    if (geom === 'linha') return '<svg width="18" height="12"><line x1="1" y1="6" x2="17" y2="6" stroke="' + s.cor + '" stroke-width="' + w + '"' + d + '/></svg>';
-    return '<svg width="18" height="12"><rect x="1.5" y="1.5" width="15" height="9" fill="' + s.preench + '" fill-opacity="' + s.opacPreench + '" stroke="' + s.cor + '" stroke-width="' + Math.min(w, 2.5) + '"' + d + '/></svg>';
+  /** o símbolo de cada estilo diferente que há nos desenhos das camadas `ls`, até quatro: [{ svg, rot (o que ele quer dizer, quando o desenho informa) }] */
+  _amostras(ls) {
+    const vistos = new Map();
+    const ver = l => {
+      if (vistos.size > 3) return;
+      if (l.eachLayer) return l.eachLayer(ver);
+      const g = this._tipo(l);
+      const s = this._deOpcoes(l.options), k = [g, s.cor, s.preench, s.traco].join('|');
+      if (!vistos.has(k)) vistos.set(k, { svg: SimboloCamada.svg(g, s), rot: l.options.legenda || '' });
+    };
+    ls.filter(Boolean).forEach(ver);
+    return [...vistos.values()];
+  },
+  /** a linha da legenda de uma camada operacional (réguas, rotas, bacias, cheias…), pelo botão dela: o símbolo sai do que está desenhado */
+  _operacional(b) {
+    const G = (SGA.maps && SGA.maps.layerGroups) || {}, ch = window.CamadasCheia || {}, T = t => '<span style="font-size:10px">' + this.esc(t) + '</span>', nome = b.textContent.replace(/^[^\p{L}]+/u, '');
+    // o abrigo é um ícone, e os setores do SGB são uma imagem pronta do serviço deles
+    if (b.id === 'lb-abrigo') return '<svg width="18" height="12" aria-hidden="true"><rect x="3" y="0.5" width="12" height="11" rx="2.5" fill="#2D7A5C" stroke="#fff"/><text x="9" y="9" font-size="8" font-weight="700" text-anchor="middle" fill="#fff">A</text></svg> ' + T(nome);
+    if (b.id === 'lb-cprm') return T(b.textContent + ' (imagem, com as cores do SGB)');
+    const a = this._amostras({ 'lb-hidrov': [G.hidrov], 'lb-pluvio': [G.pluvio], 'lb-rota': [G.rota], 'lb-bacias': [window.BaciasCamada && BaciasCamada._layer],
+      'lc-fluxo': ch._fluxoLayers || [], 'lc-manchas': [ch._manchaLayer], 'lc-hand': [ch._handLayer] }[b.id] || []);
+    if (!a.length) return T(b.textContent);
+    if (a.some(x => x.rot)) return T(nome) + a.map(x => ' ' + x.svg + T(x.rot)).join('');
+    return a.slice(0, 3).map(x => x.svg).join('') + (a.length > 3 ? T('…') : '') + ' ' + T(nome);
   },
   _agendar() { clearTimeout(this._t); this._t = setTimeout(() => { this._legenda(); if (this._painel) this._desenhar(true); }, 120); },
   _legenda() {
     const leg = document.querySelector('#p-mapa .map-legend'); if (!leg) return;
     let el = document.getElementById('cm-legenda');
     if (!el) { el = document.createElement('div'); el.id = 'cm-legenda'; leg.appendChild(el); }
-    const linhas = [], cs = this.lista();
+    const linhas = [], cs = this.lista(), z = this._map.getZoom();
+    const linha = c => {
+      const [de, ate] = this._faixa(c), f = SimboloCamada.faixa(de, ate);
+      linhas.push('<div class="legend-row' + (z < de || z > ate ? ' cm-fora' : '') + '">' + SimboloCamada.svg(this._geom(c), this.estilo(c)) + '<span style="font-size:10px">' + this.esc(c.nome) + '</span>' + (f ? ' <span class="cm-faixa">' + f + '</span>' : '') + '</div>');
+    };
     document.querySelectorAll('#p-mapa .map-toolbar button.layer-btn').forEach(b => {
       if (!/^(lb|lg|lc)-/.test(b.id) || !/\bon(-|\b)/.test(b.className) || b.id === 'lb-risco') return;
       const c = b.id.startsWith('lg-') ? cs.find(x => x.id === 'of:' + b.id.slice(3)) : null;
-      if (c && c.camada) linhas.push(this._simbolo(this._geom(c), this.estilo(c)) + '<span style="font-size:10px">' + this.esc(c.nome) + '</span>');
-      else linhas.push('<span style="font-size:10px">' + this.esc(b.textContent.replace(/^⏳\s*/, '')) + '</span>');
+      if (c && c.camada) linha(c); else linhas.push('<div class="legend-row">' + this._operacional(b) + '</div>');
     });
-    cs.filter(c => c.tipo === 'importada' && c.ativa).forEach(c =>
-      linhas.push(this._simbolo(this._geom(c), this.estilo(c)) + '<span style="font-size:10px">' + this.esc(c.nome) + '</span>'));
-    const html = linhas.length ? '<div class="map-legend-title">CAMADAS LIGADAS</div>' + linhas.map(l => '<div class="legend-row">' + l + '</div>').join('') : '';
+    cs.filter(c => c.tipo !== 'oficial' && (c.ativa || c.fora || c.ligada)).forEach(linha);
+    const html = linhas.length ? '<div class="map-legend-title">CAMADAS LIGADAS</div>' + linhas.join('') : '';
     if (el.innerHTML !== html) el.innerHTML = html;
+    el.classList.toggle('cm-duas', linhas.length > 10);          // muitas camadas: em duas colunas, para caber
     el.style.display = linhas.length ? '' : 'none';
   },
 
@@ -466,11 +505,11 @@ const CamadasMapa = {
     const cs = this.lista(), E = s => this.esc(s);
     const ordem = this._ordem.slice().reverse().map(id => cs.find(c => c.id === id)).filter(Boolean);
     const linha = c => {
-      const s = c.camada ? this.estilo(c) : null, a = "'" + c.id + "'";
+      const a = "'" + c.id + "'", f = SimboloCamada.faixa(...this._faixa(c));
       return '<div class="cm-linha">' +
         '<input type="checkbox" ' + (c.ativa || c.fora ? 'checked' : '') + ' onchange="CamadasMapa.alternar(' + a + ')" title="Ligar ou desligar">' +
-        (s ? this._simbolo(this._geom(c), s) : '<svg width="18" height="12"></svg>') +
-        '<span class="cm-nome" title="' + E(c.nome) + (c.fora ? ' — fora da faixa de zoom' : '') + '">' + E(c.nome) + (c.fora ? ' <i style="color:#a60">(zoom)</i>' : '') + '</span>' +
+        SimboloCamada.svg(this._geom(c), this.estilo(c)) +
+        '<span class="cm-cel"><span class="cm-nome" title="' + E(c.nome) + (c.fora ? ' — fora da faixa de zoom' : '') + '">' + E(c.nome) + (c.fora ? ' <i style="color:#a60">(zoom)</i>' : '') + '</span>' + (f ? '<span class="cm-faixa">' + f + '</span>' : '') + '</span>' +
         '<button class="cm-b" title="Trazer para cima" onclick="CamadasMapa.mover(' + a + ',1)">▲</button>' +
         '<button class="cm-b" title="Levar para baixo" onclick="CamadasMapa.mover(' + a + ',-1)">▼</button>' +
         '<button class="cm-b" title="Estilo, rótulo e faixa de zoom" ' + (c.camada ? '' : 'disabled') + ' onclick="CamadasMapa.detalhe(' + a + ',\'estilo\')">🎨</button>' +
@@ -521,7 +560,7 @@ const CamadasMapa = {
       '<label>Traço <select onchange="CamadasMapa.definir(' + a + ',\'traco\',this.value)">' +
       ['solida', 'tracejada', 'pontilhada'].map(t => '<option value="' + t + '"' + (s.traco === t ? ' selected' : '') + '>' + { solida: 'Sólida', tracejada: 'Tracejada', pontilhada: 'Pontilhada' }[t] + '</option>').join('') + '</select></label>' +
       (g !== 'linha' ? cor('preench', 'Cor de preenchimento') + num('opacPreench', 'Opacidade do preenchimento (0 a 1)', 0, 1, 0.05, s.opacPreench) : '') +
-      (g === 'ponto' ? num('raio', 'Raio do ponto (px)', 1, 30, 1, s.raio) : '') +
+      (g === 'ponto' || g === 'mista' ? num('raio', 'Raio do ponto (px)', 1, 30, 1, s.raio) : '') +
       '<label>Rótulo pelo campo <select onchange="CamadasMapa.definir(' + a + ',\'rotulo\',this.value)"><option value="">— sem rótulo —</option>' +
       this._campos(c).map(k => '<option value="' + E(k) + '"' + (e.rotulo === k ? ' selected' : '') + '>' + E(k) + '</option>').join('') + '</select></label>' +
       num('rotuloZoom', 'Rótulo a partir do zoom', 1, 19, 1, e.rotuloZoom != null ? e.rotuloZoom : 13) +

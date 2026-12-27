@@ -26,9 +26,9 @@ const CadastroMapa = {
   _modoTiles: false, _tv: null, _vTiles: 0, _tvNomes: '', _tvErro: 0,
 
   _defs: {
-    quadras:     { rotulo: 'Quadras',             nome: 'Quadras (cadastro)',             zmin: 14, estilo: { color: '#8d4a00', weight: 2, fillColor: '#ffb74d', fillOpacity: 0.04 } },
-    lotes:       { rotulo: 'Lotes',               nome: 'Lotes (cadastro)',               zmin: 16, estilo: { color: '#ad1457', weight: 1, fillColor: '#f48fb1', fillOpacity: 0.12 } },
-    logradouros: { rotulo: 'Eixos de logradouro', nome: 'Eixos de logradouro (cadastro)', zmin: 14, estilo: { color: '#37474f', weight: 2, dashArray: '8 6' } },
+    quadras:     { rotulo: 'Quadras',             nome: 'Quadras (cadastro)',             geometria: 'poligono', zmin: 14, estilo: { color: '#8d4a00', weight: 2, fillColor: '#ffb74d', fillOpacity: 0.04 } },
+    lotes:       { rotulo: 'Lotes',               nome: 'Lotes (cadastro)',               geometria: 'poligono', zmin: 16, estilo: { color: '#ad1457', weight: 1, fillColor: '#f48fb1', fillOpacity: 0.12 } },
+    logradouros: { rotulo: 'Eixos de logradouro', nome: 'Eixos de logradouro (cadastro)', geometria: 'linha',    zmin: 14, estilo: { color: '#37474f', weight: 2, dashArray: '8 6' } },
   },
 
   esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
@@ -132,7 +132,8 @@ const CadastroMapa = {
   },
   camadasParaPainel() {
     if (!this._map || !this._resumo || !this._resumo.disponivel) return [];
-    return Object.keys(this._defs).map(k => ({ chave: k, nome: this._defs[k].nome, camada: this._camada(k).camada, estilo: this._defs[k].estilo }));
+    const zt = (this._modoTiles && this._resumo.zoomMinimoTiles) || {};          // nos blocos vetoriais, o zoom mínimo é outro
+    return Object.keys(this._defs).map(k => { const d = this._defs[k], c = this._camada(k); return { chave: k, nome: d.nome, camada: c.camada, ligada: c.ligada, estilo: d.estilo, geometria: d.geometria, zmin: zt[k] == null ? d.zmin : zt[k] }; });
   },
   _botao(k, on) { const b = document.getElementById('cad-' + k); if (b) b.className = on ? 'layer-btn on-blue' : 'layer-btn'; },
   _status(t, alerta) {

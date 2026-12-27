@@ -253,7 +253,14 @@ window.CamadasMunicipio = {
 
   /* ── no mapa ──────────────────────────────────────────────────────────── */
   /** as camadas ligadas, para a lista de "Camadas e estilos" (camadasMapa.js) */
-  paraPainel() { return Object.keys(this._no).map(id => ({ id: +id, nome: this._no[id].d.nome + ' (município)', camada: this._no[id].camada, fora: !!this.faixa(this._no[id].d, this._mapa().getZoom()).fora })); },
+  paraPainel() {
+    return Object.keys(this._no).map(id => {
+      const n = this._no[id], fx = this.faixa(n.d, this._mapa().getZoom());
+      return { id: +id, nome: n.d.nome + ' (município)', camada: n.camada, geometria: n.d.geometria, estilo: this._estilo(n.d.geometria), zoom: [fx.de, fx.ate], fora: !!fx.fora };
+    });
+  },
+  /** o estilo de fábrica, pelo tipo de geometria */
+  _estilo(g) { return { color: this.COR, weight: 2, fillOpacity: g === 'ponto' ? 0.6 : 0.15, radius: 5 }; },
   noMapa(id) { const n = this._no[id], m = this._mapa(); return !!(n && m && m.hasLayer(n.camada)); },
   desligar(id) {
     const n = this._no[id]; if (!n) return;
@@ -265,10 +272,10 @@ window.CamadasMunicipio = {
   async ligar(id) {
     const d = this._dados(id), m = this._mapa(); if (!d || !m) return;
     this.desligar(id);
-    const cor = this.COR;
+    const estilo = this._estilo(d.geometria);
     const camada = L.geoJSON(null, {
-      style: { color: cor, weight: 2, fillOpacity: 0.15 },
-      pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5, color: cor, weight: 2, fillOpacity: 0.6 }),
+      style: estilo,
+      pointToLayer: (f, ll) => L.circleMarker(ll, estilo),
       onEachFeature: (f, l) => { l.bindPopup(() => this._balao(id, l), { maxWidth: 340 }); },          // montado ao abrir: vale o nome e o valor do momento
     });
     if (window.CamadasMapa) CamadasMapa.entrarMunicipio(id, this._cfg.camadas.map(c => c.id));
@@ -280,7 +287,9 @@ window.CamadasMunicipio = {
   /** as feições que chegam são desenhadas por cima de tudo: as camadas que cobrem esta voltam para cima dela */
   _desenhar(id, dados) {
     this._no[id].camada.addData(dados);
-    if (window.CamadasMapa && CamadasMapa._map) CamadasMapa._reordenar('mun:' + id);
+    if (!window.CamadasMapa || !CamadasMapa._map) return;
+    if (CamadasMapa._est['mun:' + id]) CamadasMapa._aplicarEstilo('mun:' + id);          // o estilo escolhido vale também para as feições que chegam
+    CamadasMapa._reordenar('mun:' + id);
   },
   /** põe a camada de acordo com o zoom e a área do mapa: fora da faixa, sai do desenho; dentro, busca o que falta
    *  (a camada inteira, uma vez, ou só a área do mapa quando ela é grande) */
@@ -516,7 +525,8 @@ window.CamadasMunicipio = {
   _css() {
     if (document.getElementById('cmu-css')) return;
     const s = document.createElement('style'); s.id = 'cmu-css';
-    s.textContent = ['#cmu-folha table{border-collapse:collapse;width:100%;font-size:12px}', '#cmu-folha th,#cmu-folha td{border-bottom:1px solid #dde3e0;padding:5px 6px;text-align:left;vertical-align:top}',
+    // o tema escuro pinta os campos com !important; esta janela é sempre clara
+    s.textContent = ['#cmu-folha input,#cmu-folha select,#cmuat-folha input,#cmurg-folha input{background:#fff!important;color:#222!important;border-color:#bbb!important}', '#cmu-folha table{border-collapse:collapse;width:100%;font-size:12px}', '#cmu-folha th,#cmu-folha td{border-bottom:1px solid #dde3e0;padding:5px 6px;text-align:left;vertical-align:top}',
       '#cmu-folha th{font-size:11px;color:#445}', '#cmu-folha td.bt{min-width:250px}', '#cmu-folha td.bt .cdt-b{margin:1px 3px 1px 0}', '#cmu-folha .err{color:#b23b00}', '#cmu-folha .cmu-est{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;border:1px solid #c9d2cd;background:#f1f4f2;color:#333}',
       '#cmu-folha .cmu-publicado{background:#e3f4e8;border-color:#9fd0ad;color:#14532d}', '#cmu-folha .cmu-rascunho,#cmu-folha .cmu-pendente{background:#fff4e0;border-color:#f0c36d;color:#6b4300}', '#cmu-folha select{font:inherit;font-size:12px;padding:3px 4px}',
       '#cmu-folha .cmu-sub{background:#f6f8f7}', '#cmu-folha .cmu-sub input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;width:100%;box-sizing:border-box}',
@@ -594,7 +604,7 @@ window.CamadasMunicipio = {
       '<label class="cx"><input type="radio" name="cmu-modo" value="' + x[0] + '"' + (PS.modo === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>').join('') +
       (arv ? '<button class="cdt-b" id="cmu-pasta-nova">＋ Nova pasta</button>' : '') + '<span id="cmu-apres-msg"></span></div>';
     // com um formulário aberto, sem ordem: gravar repinta a janela e o que foi digitado se perderia
-    const ord = grava && !!PS && !A && !L_, ordem = (irmaos, id) => (!ord ? '' : '<span class="cmu-ord"><span class="cmu-alca" title="Arraste para mudar de lugar" aria-hidden="true">⠿</span>' + [[-1, '▲', 'Mais para cima', 0], [1, '▼', 'Mais para baixo', irmaos.length - 1]].map(x =>
+    const ord = grava && !!PS && !A && !L_ && (cs.length > 0 || temBase), ordem = (irmaos, id) => (!ord ? '' : '<span class="cmu-ord"><span class="cmu-alca" title="Arraste para mudar de lugar" aria-hidden="true">⠿</span>' + [[-1, '▲', 'Mais para cima', 0], [1, '▼', 'Mais para baixo', irmaos.length - 1]].map(x =>
       '<button data-passo="' + x[0] + '" title="' + x[2] + '" aria-label="' + x[2] + '"' + (irmaos.indexOf(id) === x[3] ? ' disabled' : '') + '>' + x[1] + '</button>').join('') + '</span>');
     if (ord) h += '<div class="cdt-nota" id="cmu-ord-nota">Ordem: arraste pelo ⠿, ou use ▲ e ▼. A camada de cima cobre as de baixo no mapa; a mudança é gravada na hora e vale para todos.</div>';
     h += '<div id="cmu-ord-msg" role="status" aria-live="polite"></div>';
@@ -624,7 +634,7 @@ window.CamadasMunicipio = {
     }
     const linha = (c, nivel) => {
       const lig = this.noMapa(c.id), zs = this.resumoZoom(c), zv = k => (c[k] == null ? '' : c[k]);
-      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(ArvoreOrdem.irmaos({ t: vet, oque: 'camada' }, vet.da[c.id] || null), c.id) + '<b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
+      let l = '<tr data-linha="' + c.id + '"><td' + (nivel ? ' style="padding-left:' + (6 + 18 * nivel) + 'px"' : '') + '>' + ordem(ArvoreOrdem.irmaos({ t: vet, oque: 'camada' }, vet.da[c.id] || null), c.id) + SimboloCamada.svg(c.geometria, CamadasMapa.estilo({ id: 'mun:' + c.id, estiloPadrao: this._estilo(c.geometria) })) + ' <b>' + E(c.nome) + '</b>' + (c.descricao ? '<br><span class="cdt-cinza">' + E(c.descricao) + '</span>' : '') + (c.arquivo ? '<br><span class="cdt-cinza">arquivo: ' + E(c.arquivo) + '</span>' : '') +
         (zs ? '<br><span class="cdt-cinza" data-zoom="' + c.id + '">' + E(zs) + '</span>' : '') +
         '<br><span data-sit="' + c.id + '"></span><span data-msg="' + c.id + '"></span></td>' +
         '<td>' + E(this.TIPOS[c.geometria] || c.geometria) + '</td><td>' + this.num(c.n_feicoes) + '</td><td data-pub="' + c.id + '"><span class="cmu-est cmu-' + E(c.estado) + '" title="Quem vê: ' + E(this.QUEM_VE[c.estado] || '') + '">' + E(this.ESTADOS[c.estado] || c.estado) + '</span>' +
