@@ -23,6 +23,11 @@
  *   DELETE /:ibge/camada/:id/registro/:rid     camadas_gravar · apaga o registro
  *   GET    /:ibge/camada/:id/feicao/:fid/historico   auditoria ou camadas_gravar (de quem vê a camada) · as alterações da feição, da mais recente para a mais antiga (até 100), e o total
  *
+ *   PUT    /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · { estilo: { cor, espessura, traco, preench, opacPreench, raio } } — o estilo próprio da feição
+ *   DELETE /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · tira o estilo próprio: a feição volta a seguir o da camada
+ *
+ * Estilo próprio (F043: Luiziana nº 74 e 75; Treze de Maio nº 83 e 84): fica em cam_estilos e sai com a feição (membro "estilo", ao lado de properties), no painel e na
+ * consulta pública; a exportação não o leva. Sem a tabela, as feições não são lidas (503): a migração 2026-12-27_camadas_painel.sql é necessária.
  * Histórico (F043: Luiziana nº 73; Treze de Maio nº 82): cada alteração dos atributos e dos registros de uma feição entra em cam_historico na mesma transação, com
  * o que mudou (antes e depois), quem e quando; sem a tabela, nada é gravado (503). Não sai na consulta pública nem na exportação.
  * Estados de publicação (F036): rascunho e pendente só aparecem para quem grava camadas; privado, para os usuários do município com login;
@@ -56,6 +61,7 @@ function falha(res, e) {
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
   if (e && e.code === '42P01' && /"cam_registros"/.test(e.message || '')) return res.status(503).json({ erro: 'os registros vinculados às feições ainda não foram habilitados neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cam_anexos"/.test(e.message || '')) return res.status(503).json({ erro: 'os anexos das feições ainda não foram habilitados neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"cam_estilos"/.test(e.message || '')) return res.status(503).json({ erro: 'o estilo próprio das feições ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cam_historico"/.test(e.message || '')) return res.status(503).json({ erro: 'o histórico das feições ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cam_/.test(e.message || '')) return res.status(503).json({ erro: 'as camadas vetoriais do município ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '23505') return res.status(409).json({ erro: 'já existe uma camada com esse nome neste município' });
@@ -228,9 +234,9 @@ async function colecao(ibge, id, bbox, limite, estados) {
   const par = [id], onde = [];
   if (bbox) { par.push(bbox[0], bbox[1], bbox[2], bbox[3]); onde.push(`f.geom OPERATOR(extensions.&&) extensions.ST_MakeEnvelope($2, $3, $4, $5, 4674)`); }
   par.push(limite + 1);
-  const { rows } = await db.query(`SELECT f.id, extensions.ST_AsGeoJSON(f.geom, 8, 0) AS g, f.propriedades FROM cam_feicoes f WHERE f.camada_id = $1${onde.length ? ' AND ' + onde.join(' AND ') : ''} ORDER BY f.id LIMIT $${par.length}`, par);
+  const { rows } = await db.query(`SELECT f.id, extensions.ST_AsGeoJSON(f.geom, 8, 0) AS g, f.propriedades, e.estilo FROM cam_feicoes f LEFT JOIN cam_estilos e ON e.feicao_id = f.id WHERE f.camada_id = $1${onde.length ? ' AND ' + onde.join(' AND ') : ''} ORDER BY f.id LIMIT $${par.length}`, par);
   const cortou = rows.length > limite;
-  return { cortou, features: rows.slice(0, limite).map(r => ({ type: 'Feature', id: Number(r.id), properties: r.propriedades, geometry: JSON.parse(r.g) })) };
+  return { cortou, features: rows.slice(0, limite).map(r => ({ type: 'Feature', id: Number(r.id), properties: r.propriedades, geometry: JSON.parse(r.g), estilo: r.estilo || undefined })) };
 }
 
 router.get('/:ibge/camada/:id/feicoes', exigirLogin, rota(async (req, res, ibge, id) => {
@@ -246,6 +252,25 @@ router.get('/:ibge/camada/:id/exportar', exigirLogin, rota(async (req, res, ibge
   res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'application/geo+json; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + C.nomeArquivo(cam.nome) + '"' })
     .send(JSON.stringify({ type: 'FeatureCollection', name: cam.nome, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::4674' } }, features: c.features.map(f => ({ type: 'Feature', properties: f.properties, geometry: f.geometry })) }));
 }));
+
+// ── estilo próprio da feição (F043, parte 3: Luiziana nº 74 e 75) ───────────────────────────────────────────────
+const gravarEstilo = conferir => rota(async (req, res, ibge, id) => {
+  await exigir(req, ibge, 'camadas_gravar');
+  const fid = numero(req.params.fid, 'feição inválida'), estilo = conferir(req);          // nulo: a feição fica sem estilo próprio
+  await transacao(async q => {
+    await camadaDe(q, ibge, id, true);
+    await feicaoDe(q, id, fid);
+    const era = (await q(`SELECT estilo FROM cam_estilos WHERE feicao_id = $1`, [fid])).rows[0], m = C.diferencas(era ? era.estilo : {}, estilo || {});
+    if (!m) return;
+    if (estilo) await q(`INSERT INTO cam_estilos (feicao_id, camada_id, cod_ibge, estilo, atualizado_por_email) VALUES ($1, $2, $3, $4::jsonb, $5)
+                         ON CONFLICT (feicao_id) DO UPDATE SET estilo = excluded.estilo, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`, [fid, id, ibge, JSON.stringify(estilo), quem(req)]);
+    else await q(`DELETE FROM cam_estilos WHERE feicao_id = $1`, [fid]);
+    await anotar(q, req, ibge, id, fid, estilo ? 'estilo_alterado' : 'estilo_redefinido', null, m);
+  });
+  res.json({ id: fid, estilo });
+});
+router.put('/:ibge/camada/:id/feicao/:fid/estilo', exigirLogin, gravarEstilo(req => C.conferirEstilo((req.body || {}).estilo)));
+router.delete('/:ibge/camada/:id/feicao/:fid/estilo', exigirLogin, gravarEstilo(() => null));
 
 // ── registros vinculados às feições (F038, parte 2: Luiziana nº 59) ─────────────────────────────────────────────
 const RCOLS = `r.id, r.feicao_id, r.rotulo, r.dados, r.criado_por_email, r.criado_em, r.atualizado_por_email, r.atualizado_em`;

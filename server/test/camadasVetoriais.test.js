@@ -232,6 +232,15 @@ test('o que mudou numa feição, para o histórico (F043, Luiziana nº 73): só 
   assert.strictEqual(C.diferencas({}, {}), null);
 });
 
+test('estilo próprio da feição (F043): os seis campos, nas faixas aceitas; as cores saem em minúsculas', () => {
+  const s = { cor: '#FF00aa', espessura: 2.5, traco: 'pontilhada', preench: '#000000', opacPreench: 0, raio: 5 };
+  assert.deepStrictEqual(C.conferirEstilo(s), Object.assign({}, s, { cor: '#ff00aa' }));
+  const recusa = (muda, texto) => assert.throws(() => C.conferirEstilo(Object.assign({}, s, muda)), e => e.status === 400 && texto.test(e.message));
+  recusa({ cor: 'red' }, /cor não aceita em cor/); recusa({ preench: ['#000000'] }, /cor não aceita em preench/); recusa({ traco: 'toString' }, /traço não aceito/);
+  recusa({ espessura: '2' }, /espessura \(de 0 a 12\)/); recusa({ opacPreench: 1.01 }, /opacPreench \(de 0 a 1\)/); recusa({ raio: NaN }, /raio \(de 1 a 30\)/); recusa({ raio: 0.9 }, /raio/);
+  recusa({ outro: 1 }, /envie o estilo da feição/); assert.throws(() => C.conferirEstilo(null), /envie o estilo da feição: cor, espessura, traco, preench, opacPreench e raio/);
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });

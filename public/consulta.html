@@ -190,7 +190,7 @@
           '<div id="cvet-nota">Arraste pelo ⠿, ou use ▲ e ▼: a camada de cima cobre as de baixo. As áreas ficam sob os lotes; pontos e linhas, por cima. A mudança vale só nesta tela.</div><div id="cvet-lista">' +
           pastas.map(p => '<details open><summary class="cvet-l" data-pasta="' + p.id + '">' + ord + ArvoreOrdem.caixa('data-cpasta', p.id, esc(p.nome)) + ' <span class="cvet-nome">📁 ' + esc(p.nome) + '</span>' + ArvoreOrdem.parte + '</summary><div></div></details>').join('') +
           camVet.map(c => '<div class="cvet-l" data-linha="' + c.id + '">' + ord + '<label title="' + esc(c.descricao || '') + '"><input type="checkbox" data-cvet="' + c.id + '"' + (c.visivel_inicial && c.n_feicoes ? ' checked' : '') +
-            (c.n_feicoes ? '' : ' disabled') + '>' + simboloVet(c) + '<span>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ') <small class="cvet-z">' + SimboloCamada.faixa(...zoomVet(c)) + '</small> <small data-cvz="' + c.id + '"></small></span></label></div>').join('') +
+            (c.n_feicoes ? '' : ' disabled') + '>' + simboloVet(c) + '<span>' + esc(c.nome) + ' (' + c.n_feicoes.toLocaleString('pt-BR') + ') <small class="cvet-z">' + SimboloCamada.faixa(...zoomVet(c)) + '</small> <small data-cvz="' + c.id + '"></small> <small class="cvet-z" data-cve="' + c.id + '"></small></span></label></div>').join('') +
           '<div class="cvet-l cmu-raiz" hidden>Solte aqui para deixar fora das pastas</div></div>' +
           '<div id="cvet-msg"></div>';
         ordenarLista(d, pastas);
@@ -246,7 +246,7 @@
     }
     function mostrarCamada(id, ligar) {
       if (gruposVet[id]) { gruposVet[id].baixo.remove(); gruposVet[id].alto.remove(); delete gruposVet[id]; }
-      if (!ligar) { $('cvet-msg').textContent = ''; const d = document.querySelector('[data-cvz="' + id + '"]'); d.textContent = d.title = ''; return; }
+      if (!ligar) { $('cvet-msg').textContent = ''; const d = document.querySelector('[data-cvz="' + id + '"]'); d.textContent = d.title = ''; document.querySelector('[data-cve="' + id + '"]').textContent = ''; return; }
       const c = camVet.find(x => x.id === id), cs = c.campos || [], nm = c.nomes_campos || {};
       const balao = (f, ly) => {
         const pr = f.properties || {};          // os atributos na ordem do arquivo, mostrados como texto (nunca como HTML)
@@ -254,8 +254,9 @@
         ly.bindPopup('<div class="cvet-pop"><b>' + esc(c.nome) + '</b>' + (linhas ? '<table>' + linhas + '</table>' : '') + '</div>', { maxWidth: 340 });
       };
       const poligono = f => /Polygon/.test(f.geometry.type);
-      const baixo = L.geoJSON(null, { pane: 'vetBaixo', filter: poligono, style: { color: COR_VET, weight: 2, fillOpacity: 0.12 }, onEachFeature: balao }).addTo(mapa);
-      const alto = L.geoJSON(null, { pane: 'vetAlto', filter: f => !poligono(f), style: { color: COR_VET, weight: 3 }, onEachFeature: balao,
+      const proprio = geral => f => (f.estilo ? SimboloCamada.opcoes(f.estilo) : geral);          // a feição com estilo próprio sai com o dela (F043)
+      const baixo = L.geoJSON(null, { pane: 'vetBaixo', filter: poligono, style: proprio({ color: COR_VET, weight: 2, fillOpacity: 0.12 }), onEachFeature: balao }).addTo(mapa);
+      const alto = L.geoJSON(null, { pane: 'vetAlto', filter: f => !poligono(f), style: proprio({ color: COR_VET, weight: 3 }), onEachFeature: balao,
         pointToLayer: (f, ll) => L.circleMarker(ll, { pane: 'vetAlto', radius: 6, color: '#fff', weight: 2, fillColor: COR_VET, fillOpacity: 1 }) }).addTo(mapa);
       gruposVet[id] = { baixo, alto, c, porArea: c.n_feicoes > VET_INTEIRA, vez: 0, dados: null, desenhada: false, pedindo: 0, vista: null };
       buscarCamada(id);
@@ -263,7 +264,8 @@
     async function buscarCamada(id) {
       const v = gruposVet[id]; if (!v) return;
       const z = mapa.getZoom(), fx = faixaVet(v.c, z), dica = document.querySelector('[data-cvz="' + id + '"]');
-      const por = j => { v.baixo.clearLayers(); v.alto.clearLayers(); v.baixo.addData(j); v.alto.addData(j); v.desenhada = true; porCima(id); };
+      const por = j => { v.baixo.clearLayers(); v.alto.clearLayers(); v.baixo.addData(j); v.alto.addData(j); v.desenhada = true; porCima(id);
+        const n = j.features.filter(f => f.estilo).length; document.querySelector('[data-cve="' + id + '"]').textContent = n ? n + ' com estilo próprio' : ''; };
       dica.textContent = fx.fora ? fx.fora + ' o mapa' : '';
       dica.title = fx.fora ? 'Esta camada aparece ' + (fx.fora === 'aproxime' ? 'a partir do zoom ' + fx.de : 'até o zoom ' + fx.ate) + '; o mapa está no zoom ' + z + '.' : '';
       let q = '', area = null;
