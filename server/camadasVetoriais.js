@@ -131,6 +131,21 @@ function diferencas(a, d) {
   return Object.keys(antes).length + Object.keys(depois).length ? { antes, depois } : null;
 }
 
+/** estilo próprio de uma feição (F043; Luiziana nº 74 e 75): os seis campos, com as faixas dos estilos do mapa (routes/estilos.js); senão, 400 */
+const ESTILO = { cor: null, espessura: [0, 12], traco: null, preench: null, opacPreench: [0, 1], raio: [1, 30] };
+function conferirEstilo(e) {
+  const ks = Object.keys(ESTILO);
+  if (!e || typeof e !== 'object' || Object.keys(e).length !== ks.length) throw erroHttp(400, 'envie o estilo da feição: ' + ks.slice(0, -1).join(', ') + ' e raio');
+  const o = {};
+  for (const k of ks) {
+    const v = e[k];
+    if (k === 'traco') { if (!['solida', 'tracejada', 'pontilhada'].includes(v)) throw erroHttp(400, 'traço não aceito (use solida, tracejada ou pontilhada)'); o[k] = v; }
+    else if (!ESTILO[k]) { if (typeof v !== 'string' || !/^#[0-9a-f]{6}$/i.test(v)) throw erroHttp(400, 'cor não aceita em ' + k + ' (use #rrggbb)'); o[k] = v.toLowerCase(); }
+    else { const [min, max] = ESTILO[k]; if (typeof v !== 'number' || !(v >= min && v <= max)) throw erroHttp(400, 'valor não aceito em ' + k + ' (de ' + min + ' a ' + max + ')'); o[k] = v; }
+  }
+  return o;
+}
+
 /** nome do arquivo de origem (só o nome, sem pasta), ou null */
 function conferirArquivo(v) {
   const s = limpo(v, 400).split(/[\\/]/).pop();
@@ -232,4 +247,4 @@ function conferirBbox(v) {
 }
 
 module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, MAX_REGISTROS, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
-  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, diferencas, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, diferencas, conferirEstilo, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };

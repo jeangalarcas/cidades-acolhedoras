@@ -136,7 +136,7 @@ const CamadasMapa = {
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom[c._cmId] });
     });
     if (window.CamadasMunicipio) CamadasMunicipio.paraPainel().forEach(c => {     // camadas vetoriais gravadas do município (F035), enquanto ligadas
-      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: c.zoom,
+      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: c.zoom, proprio: c.proprio, proprias: c.proprias,
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['mun:' + c.id] || c.fora });
     });
     if (window.CadastroMapa) CadastroMapa.camadasParaPainel().forEach(c => {     // cadastro imobiliário do município
@@ -177,7 +177,6 @@ const CamadasMapa = {
   },
 
   /* ── estilo ─────────────────────────────────────────────────────────── */
-  _TRACO: { solida: null, tracejada: '8 6', pontilhada: '2 6' },
   _padrao(c) {     // estilo de fábrica da camada, lido da primeira feição desenhada
     let o = c.estiloPadrao || null;     // camadas do sistema informam o próprio estilo; nas demais, vale o da primeira feição
     if (!o && c.camada) c.camada.eachLayer(l => { if (!o && l.options) o = l.options; });
@@ -212,8 +211,9 @@ const CamadasMapa = {
       return;
     }
     const s = Object.assign({}, c.camada._cmPadrao, e);
-    const st = { color: s.cor, weight: +s.espessura, dashArray: this._TRACO[s.traco] || null, fillColor: s.preench, fillOpacity: +s.opacPreench, opacity: 1 };
-    c.camada.eachLayer(l => { if (l.setStyle) l.setStyle(st); if (l.setRadius && s.raio) l.setRadius(+s.raio); });
+    const st = { color: s.cor, weight: +s.espessura, dashArray: SimboloCamada.TRACO[s.traco] || null, fillColor: s.preench, fillOpacity: +s.opacPreench, opacity: 1 };
+    // a feição com estilo próprio (F043) fica com o dela
+    c.camada.eachLayer(l => { const p = c.proprio && c.proprio(l); if (l.setStyle) l.setStyle(p || st); if (l.setRadius && s.raio && !p) l.setRadius(+s.raio); });
     c.camada._cmEstilizada = true;
   },
   // limites dos campos numéricos: os mesmos da tela e do servidor (/api/estilos); [mín, máx, inteiro]
@@ -239,7 +239,7 @@ const CamadasMapa = {
     const c = this._por(id);
     if (c && c.camada && c.camada.resetStyle) {
       const pad = c.camada._cmPadrao;
-      c.camada.eachLayer(l => { c.camada.resetStyle(l); if (l.setRadius && pad && pad.raio) l.setRadius(pad.raio); });
+      c.camada.eachLayer(l => { c.camada.resetStyle(l); if (l.setRadius && pad && pad.raio && !(c.proprio && c.proprio(l))) l.setRadius(pad.raio); });
       c.camada._cmEstilizada = false;
     }
     this._aplicarZoom(); this._rotular(); this._legenda(); this._desenhar();
@@ -467,7 +467,7 @@ const CamadasMapa = {
     const linhas = [], cs = this.lista(), z = this._map.getZoom();
     const linha = c => {
       const [de, ate] = this._faixa(c), f = SimboloCamada.faixa(de, ate);
-      linhas.push('<div class="legend-row' + (z < de || z > ate ? ' cm-fora' : '') + '">' + SimboloCamada.svg(this._geom(c), this.estilo(c)) + '<span style="font-size:10px">' + this.esc(c.nome) + '</span>' + (f ? ' <span class="cm-faixa">' + f + '</span>' : '') + '</div>');
+      linhas.push('<div class="legend-row' + (z < de || z > ate ? ' cm-fora' : '') + '">' + SimboloCamada.svg(this._geom(c), this.estilo(c)) + '<span style="font-size:10px">' + this.esc(c.nome) + '</span>' + (f ? ' <span class="cm-faixa">' + f + '</span>' : '') + (c.proprias ? ' <span class="cm-faixa">' + c.proprias + ' com estilo próprio</span>' : '') + '</div>');
     };
     document.querySelectorAll('#p-mapa .map-toolbar button.layer-btn').forEach(b => {
       if (!/^(lb|lg|lc)-/.test(b.id) || !/\bon(-|\b)/.test(b.className) || b.id === 'lb-risco') return;
