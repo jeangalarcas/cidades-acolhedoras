@@ -557,6 +557,22 @@ window.CamadasMunicipio = {
     const m = document.querySelector('#cmu-folha [data-msg="' + id + '"]'); if (!m) return;
     m.textContent = texto; m.className = erro ? 'err' : 'cdt-cinza';
   },
+  _ligarOuNao(id, ligar) {
+    if (ligar) this.ligar(id).then(() => this._situacao(id)); else { this.desligar(id); this._situacao(id); }
+  },
+  /** F041 (Luiziana nº 70): liga o que falta na pasta e nas subpastas, ou desliga tudo o que está ligado nelas */
+  _ligarPasta(pid, ligar) {
+    ArvoreOrdem.dentro(this._arvs.vetorial, pid).filter(c => (ligar ? c.n_feicoes && !this.noMapa(c.id) : this._no[c.id])).forEach(c => this._ligarOuNao(c.id, ligar));
+    document.querySelectorAll('#cmu-folha [data-mapa]').forEach(b => { b.checked = this.noMapa(+b.dataset.mapa); });
+    this._marcarPastas();
+  },
+  /** a caixa de cada pasta: todas ligadas, nenhuma ou parte */
+  _marcarPastas() {
+    document.querySelectorAll('#cmu-folha [data-mpasta]').forEach(b => {
+      const cs = ArvoreOrdem.dentro(this._arvs.vetorial, +b.dataset.mpasta).filter(c => c.n_feicoes);
+      ArvoreOrdem.marcarCaixa(b, cs.filter(c => this.noMapa(c.id)).length, cs.length);
+    });
+  },
   /** o que dizer da camada ligada: carregando por área, cortada, com erro */
   _situacao(id) {
     const n = this._no[id], m = document.querySelector('#cmu-folha [data-sit="' + id + '"]'); if (!m) return;
@@ -651,7 +667,7 @@ window.CamadasMunicipio = {
       const desce = (pai, nivel) => t.pastas.filter(p => p.pai_id === pai && (grava || tem(p))).map(p => {
         const n = dentro(p.id).length, fechada = this._fechadas[p.id];
         return '<tr class="cmu-pasta" data-pasta="' + p.id + '"><td colspan="' + t.cols + '" style="padding-left:' + (6 + 18 * nivel) + 'px">' + ordem(ArvoreOrdem.irmaos({ t, oque: 'pasta' }, pai), p.id) + '<button class="cmu-abre" data-abre="' + p.id + '" title="Recolher ou abrir a pasta">' + (fechada ? '▸' : '▾') +
-          '</button> 📁 <b>' + E(p.nome) + '</b> <span class="cdt-cinza cmu-n">' + (n ? n + (n === 1 ? ' camada' : ' camadas') : 'sem camadas') + '</span>' +
+          '</button> ' + (t.tipo === 'vetorial' ? ArvoreOrdem.caixa('data-mpasta', p.id, E(p.nome)) : '') + ' 📁 <b>' + E(p.nome) + '</b> <span class="cdt-cinza cmu-n">' + (n ? n + (n === 1 ? ' camada' : ' camadas') : 'sem camadas') + '</span>' + (t.tipo === 'vetorial' ? ArvoreOrdem.parte : '') +
           (grava ? ' <span class="bt">' + [['pnova', '＋ Subpasta'], ['pren', 'Renomear'], ['pmov', 'Mover'], ['pexc', 'Excluir']].map(x => '<button class="cdt-b" data-' + x[0] + '="' + p.id + '">' + x[1] + '</button>').join('') + '</span>' : '') + '</td></tr>' +
           (minha && A.id === p.id ? formPasta(t) : '') + (fechada ? '' : desce(p.id, nivel + 1) + dentro(p.id).map(c => t.linha(c, nivel + 1)).join(''));
       }).join('');
@@ -678,7 +694,9 @@ window.CamadasMunicipio = {
     folha.querySelectorAll('[data-passo]').forEach(b => { b.onclick = () => this._passo(b.closest('tr'), +b.dataset.passo); });
     cs.forEach(c => this._situacao(c.id));
     const repinta = (id, modo) => { this._linha = modo ? { id, modo } : null; this._pintar(); };
-    folha.querySelectorAll('[data-mapa]').forEach(b => { b.onchange = () => { const id = +b.dataset.mapa; if (b.checked) this.ligar(id).then(() => this._situacao(id)); else { this.desligar(id); this._situacao(id); } }; });
+    folha.querySelectorAll('[data-mapa]').forEach(b => { b.onchange = () => { this._ligarOuNao(+b.dataset.mapa, b.checked); this._marcarPastas(); }; });
+    folha.querySelectorAll('[data-mpasta]').forEach(b => { b.onchange = () => this._ligarPasta(+b.dataset.mpasta, b.checked); });
+    this._marcarPastas();
     folha.querySelectorAll('[data-ir]').forEach(b => { b.onclick = () => this.irAte(+b.dataset.ir); });
     folha.querySelectorAll('[data-exp]').forEach(b => { b.onclick = () => this.exportar(+b.dataset.exp); });
     folha.querySelectorAll('[data-prop]').forEach(b => { b.onclick = () => repinta(+b.dataset.prop, 'prop'); });

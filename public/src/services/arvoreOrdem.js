@@ -1,5 +1,5 @@
 /**
- * Mudar a ordem numa lista de camadas, simples ou em pastas (F040), arrastando pela alça (mouse, caneta ou toque) ou uma posição por vez.
+ * A lista de camadas do município, simples ou em pastas: ligar a pasta inteira (F041) e mudar a ordem (F040), arrastando pela alça (mouse, caneta ou toque) ou uma posição por vez.
  * Usado na janela "Camadas do município" do painel (Luiziana nº 68; Treze de Maio nº 80), que grava cada mudança, e na consulta pública
  * (Luiziana nº 69), em que ela vale só na tela da pessoa.
  *
@@ -18,6 +18,21 @@ const ArvoreOrdem = {
   lugar(it) { return it.oque === 'pasta' ? it.t.pastas.find(p => p.id === it.id).pai_id : it.t.arv ? it.t.da[it.id] || null : null; },
   /** os números dos itens do mesmo tipo no lugar `pai`, na ordem da lista */
   irmaos(it, pai) { return (it.oque === 'pasta' ? it.t.pastas.filter(p => p.pai_id === pai) : it.t.camadas.filter(c => !it.t.arv || (it.t.da[c.id] || null) === pai)).map(x => x.id); },
+  /* ── a pasta inteira de uma vez (F041; Luiziana nº 70) ── */
+  /** as camadas da pasta e das subpastas dela, em qualquer nível */
+  dentro(t, pid) {
+    const ps = [pid];
+    for (const p of ps) t.pastas.forEach(f => { if (f.pai_id === p) ps.push(f.id); });
+    return t.camadas.filter(c => ps.includes(t.da[c.id]));
+  },
+  /** a caixa que liga e desliga a pasta; o nome já vem pronto para HTML. Perto dela, no mesmo elemento, vai o aviso (parte) */
+  caixa(atributo, id, nome) { const t = 'Ligar ou desligar as camadas desta pasta e das subpastas'; return '<input type="checkbox" ' + atributo + '="' + id + '" title="' + t + '" aria-label="' + t + ': ' + nome + '">'; },
+  parte: ' <small class="pasta-parte"></small>',
+  /** o estado da caixa: n camadas ligadas, das `total` que podem ser ligadas */
+  marcarCaixa(c, n, total) {
+    c.checked = total > 0 && n === total; c.indeterminate = n > 0 && n < total; c.disabled = !total;
+    c.parentElement.querySelector('.pasta-parte').textContent = c.indeterminate ? 'parte visível (' + n + ' de ' + total + ')' : '';
+  },
   /** onde o item cai com um passo para cima (d = −1) ou para baixo (d = 1), entre os do mesmo lugar: { pai, antes } */
   passo(it, d) {
     const pai = this.lugar(it), l = this.irmaos(it, pai), j = l.indexOf(it.id) + d;

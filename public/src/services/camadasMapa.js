@@ -506,6 +506,7 @@ const CamadasMapa = {
     // não redesenha enquanto a pessoa digita ou arrasta um controle do painel
     if (soSeMudou && p.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return;
     this._htmlAnt = html; p.innerHTML = html;
+    if (window.CamadasBase) CamadasBase.marcarPastas(p);
     this._mostrarEstado();
   },
 
