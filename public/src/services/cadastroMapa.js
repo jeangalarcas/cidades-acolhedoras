@@ -253,6 +253,7 @@ const CadastroMapa = {
   /* ── ficha do lote ──────────────────────────────────────────────────── */
   async abrirLote(id) {
     const m = this._map; if (!m) return;
+    if (window.CamadasMunicipio) CamadasMunicipio.fecharPainel();          // ocupa o mesmo lugar
     let p = document.getElementById('cad-ficha');
     if (!p) {
       p = document.createElement('div'); p.id = 'cad-ficha'; p.className = 'cdt-painel';

@@ -54,3 +54,4 @@
 2026-12-25_camadas_vetoriais.sql
 2026-12-26_camadas_registros.sql
 2026-12-26_camadas_pastas.sql
+2026-12-27_camadas_painel.sql

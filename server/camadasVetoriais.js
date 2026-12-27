@@ -123,6 +123,14 @@ function alterarPropriedades(atuais, novas, campos) {
   return { propriedades, mudou: JSON.stringify(propriedades) !== JSON.stringify(atuais) };
 }
 
+/** o que mudou de um conjunto de atributos para outro, para o histórico da feição (F043): { antes, depois } só com os campos diferentes; null se nada mudou */
+function diferencas(a, d) {
+  const antes = {}, depois = {}, igual = k => k in a && k in d && JSON.stringify(a[k]) === JSON.stringify(d[k]);
+  for (const k of Object.keys(a)) if (!igual(k)) antes[k] = a[k];
+  for (const k of Object.keys(d)) if (!igual(k)) depois[k] = d[k];
+  return Object.keys(antes).length + Object.keys(depois).length ? { antes, depois } : null;
+}
+
 /** nome do arquivo de origem (só o nome, sem pasta), ou null */
 function conferirArquivo(v) {
   const s = limpo(v, 400).split(/[\\/]/).pop();
@@ -224,4 +232,4 @@ function conferirBbox(v) {
 }
 
 module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, MAX_REGISTROS, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
-  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, diferencas, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
