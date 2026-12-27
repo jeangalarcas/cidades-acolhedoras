@@ -168,6 +168,24 @@ function conferirEstilo(e) {
   }
   return o;
 }
+/** os estilos da camada (F048): o geral (ou nulo) e os das faixas de zoom, que não se sobrepõem; ficam em estilo.geral e estilo.zooms. Vale o da feição, depois o da faixa, depois o geral */
+function conferirEstilos(b) {
+  if (!b || b.geral === undefined || !Array.isArray(b.zooms)) throw erroHttp(400, 'envie geral (o estilo ou nulo) e zooms (a lista de faixas, com de, ate e estilo)');
+  const z = v => Number.isInteger(v) && v >= 0 && v <= ZOOM_MAX;
+  const zooms = b.zooms.map(x => {
+    if (!x || !z(x.de) || !z(x.ate) || x.de > x.ate) throw erroHttp(400, 'faixa de zoom inválida: de e até são inteiros de 0 a 24, e o de não passa do até');
+    return { de: x.de, ate: x.ate, estilo: conferirEstilo(x.estilo) };
+  }).sort((x, y) => x.de - y.de);
+  if (zooms.some((x, i) => i && x.de <= zooms[i - 1].ate)) throw erroHttp(400, 'as faixas de zoom não podem se sobrepor');
+  return { geral: b.geral && conferirEstilo(b.geral), zooms };
+}
+function estilosDe(estilo) { const e = estilo || {}; return { estilo_geral: e.geral || null, estilos_zoom: e.zooms || [] }; }
+function estiloComEstilos(estilo, { geral, zooms }) {
+  const e = Object.assign({}, estilo, { geral, zooms });
+  if (!geral) delete e.geral;
+  if (!zooms.length) delete e.zooms;
+  return e;
+}
 
 /** nome do arquivo de origem (só o nome, sem pasta), ou null */
 function conferirArquivo(v) {
@@ -270,4 +288,4 @@ function conferirBbox(v) {
 }
 
 module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, MAX_REGISTROS, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
-  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, diferencas, TERRITORIAIS, conferirTerritorial, territorialDe, estiloComTerritorial, conferirEstilo, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, diferencas, TERRITORIAIS, conferirTerritorial, territorialDe, estiloComTerritorial, conferirEstilo, conferirEstilos, estilosDe, estiloComEstilos, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };

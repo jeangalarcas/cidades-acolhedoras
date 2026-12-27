@@ -6,6 +6,9 @@ const SimboloCamada = {
   TRACO: { solida: null, tracejada: '8 6', pontilhada: '2 6' },
   /** um estilo completo (os campos de svg() e o raio) nas opções de desenho do Leaflet; usado no estilo próprio das feições (F043) */
   opcoes(s) { return { color: s.cor, weight: s.espessura, opacity: 1, dashArray: this.TRACO[s.traco], fillColor: s.preench, fillOpacity: s.opacPreench, radius: s.raio }; },
+  /** o estilo gravado na camada que vale no zoom z (F048: Luiziana nº 90 a 94): o da faixa de zoom; sem ele, o geral; nulo quando a camada não tem nenhum */
+  daFaixa(c, z) { const f = (c.estilos_zoom || []).find(x => z >= x.de && z <= x.ate); return f ? f.estilo : null; },
+  valendo(c, z) { return this.daFaixa(c, z) || c.estilo_geral || null; },
   /** geom: ponto, linha, poligono ou mista (mais de um tipo na mesma camada); s: { cor, espessura, traco (solida, tracejada, pontilhada), preench, opacPreench }; p: o estilo dos pontos, quando é outro */
   svg(geom, s, p = s) {
     const w = Math.max(1, Math.min(4, +s.espessura || 1)), d = s.traco === 'tracejada' ? ' stroke-dasharray="4 3"' : s.traco === 'pontilhada' ? ' stroke-dasharray="1 3"' : '';
