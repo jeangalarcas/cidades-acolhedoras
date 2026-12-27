@@ -27,10 +27,10 @@ const AnexosCadastro = {
     catch (e) { if (e.status === 503) return { habilitado: false, itens: [] }; throw e; }
   },
   async link(aid, baixar) { return this._resp(await fetch(this._url('/anexo/' + aid + '/link' + (baixar ? '?baixar=1' : '')), { headers: this._cab() })); },
-  async enviar(arquivo, campos) {
+  async enviar(arquivo, campos, url) {
     const fd = new FormData(); Object.keys(campos).forEach(k => { if (campos[k] != null && campos[k] !== '') fd.append(k, campos[k]); });
     fd.append('arquivo', arquivo, arquivo.name);
-    return this._resp(await fetch(this._url('/anexos'), { method: 'POST', headers: this._cab(), body: fd }));       // sem Content-Type: o navegador põe o do multipart
+    return this._resp(await fetch(url || this._url('/anexos'), { method: 'POST', headers: this._cab(), body: fd }));       // sem Content-Type: o navegador põe o do multipart
   },
   async excluir(aid, motivo) {
     return this._resp(await fetch(this._url('/anexo/' + aid), { method: 'DELETE', headers: Object.assign({ 'Content-Type': 'application/json' }, this._cab()), body: JSON.stringify({ motivo }) }));
@@ -73,8 +73,9 @@ const AnexosCadastro = {
       '<input type="text" class="ax-desc" maxlength="300" placeholder="Descrição (opcional), ex.: matrícula atualizada">' +
       '<div><button class="cdt-b cdt-pri" data-ax="enviar">📎 Anexar</button> <span class="ax-m" style="color:#666;font-size:10.5px">PDF, JPEG, PNG, WebP, DOCX ou XLSX, até 10 MB</span></div></div>';
   },
-  /** liga os botões de um bloco (lista + formulário); depois de anexar ou excluir chama aoMudar() */
+  /** liga os botões de um bloco (lista + formulário); depois de anexar ou excluir chama aoMudar(). alvo.api: outra origem dos anexos, com link, enviar e excluir (as feições das camadas do município) */
   _ligar(el, alvo, aoMudar) {
+    const api = alvo.api || this;
     const msg = (t, erro, html) => { const m = el.querySelector('.ax-msg'); if (!m) return; m.classList.toggle('erro', !!erro); if (html) m.innerHTML = t; else m.textContent = t || ''; };
     el.onclick = async ev => {
       const b = ev.target.closest('[data-ax]'); if (!b || !el.contains(b)) return;
@@ -82,7 +83,7 @@ const AnexosCadastro = {
       try {
         if (op === 'abrir' || op === 'baixar') {
           msg('Gerando o endereço do arquivo…');
-          const j = await this.link(aid, op === 'baixar');
+          const j = await api.link(aid, op === 'baixar');
           const a = document.createElement('a'); a.href = j.url; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
           msg('Se o arquivo não abriu, <a href="' + C.esc(j.url) + '" target="_blank" rel="noopener">clique aqui</a>. O endereço vale por ' + Math.round(j.expira_em_s / 60) + ' minutos.', false, true);
         } else if (op === 'excluir') {
@@ -94,14 +95,14 @@ const AnexosCadastro = {
         } else if (op === 'excluir-ok') {
           const cx = b.closest('.ax-exc'), motivo = cx.querySelector('.ax-motivo').value.trim();
           if (motivo.length < 5) return msg('Informe o motivo da exclusão (pelo menos 5 caracteres).', true);
-          b.disabled = true; await this.excluir(cx.dataset.aid, motivo);
+          b.disabled = true; await api.excluir(cx.dataset.aid, motivo);
           await aoMudar('Anexo excluído.');
         } else if (op === 'enviar') {
           const arq = el.querySelector('.ax-arq').files[0], prob = this.conferir(arq);
           if (prob) return msg(prob, true);
           const pasta = el.querySelector('.ax-pasta');
           b.disabled = true; msg('Enviando ' + arq.name + ' (' + this.tamanho(arq.size) + ')…');
-          try { await this.enviar(arq, { camada: alvo.camada, id: alvo.id, pasta: pasta ? pasta.value.trim() : null, descricao: el.querySelector('.ax-desc').value.trim() }); }
+          try { await api.enviar(arq, { camada: alvo.camada, id: alvo.id, pasta: pasta ? pasta.value.trim() : null, descricao: el.querySelector('.ax-desc').value.trim() }); }
           finally { b.disabled = false; }
           await aoMudar('Arquivo anexado.');
         }
@@ -118,10 +119,14 @@ const AnexosCadastro = {
     catch (e) { el.innerHTML = '<div class="cdt-nota">Anexos: ' + this._C().esc(e.message) + '</div>'; return; }
     if (!el.isConnected) return;
     if (!r.habilitado) { el.innerHTML = ''; return; }
-    el.innerHTML = '<details class="ax-bloco"' + (r.itens.length || aviso ? ' open' : '') + '><summary><b>📎 Anexos (' + r.itens.length + ')</b></summary>' +
-      (r.itens.length ? r.itens.map(a => this._linha(a, adm)).join('') : '<div class="cdt-nota">Nenhum arquivo anexado' + (adm ? '.' : '. Seu perfil não inclui anexar arquivos.') + '</div>') +
-      (adm ? this._form({ camada }) : '') + '<div class="ax-msg">' + this._C().esc(aviso || '') + '</div></details>';
-    this._ligar(el, { camada, id }, txt => this.naFeicao(el, camada, id, txt));
+    this._bloco(el, { camada, id }, r.itens, adm, aviso, txt => this.naFeicao(el, camada, id, txt));
+  },
+  /** desenha o bloco (a lista e, para quem pode anexar, o formulário) no elemento e liga os botões */
+  _bloco(el, alvo, itens, adm, aviso, aoMudar) {
+    el.innerHTML = '<details class="ax-bloco"' + (itens.length || aviso ? ' open' : '') + '><summary><b>📎 Anexos (' + itens.length + ')</b></summary>' +
+      (itens.length ? itens.map(a => this._linha(a, adm)).join('') : '<div class="cdt-nota">Nenhum arquivo anexado' + (adm ? '.' : '. Seu perfil não inclui anexar arquivos.') + '</div>') +
+      (adm ? this._form(alvo) : '') + '<div class="ax-msg">' + this._C().esc(aviso || '') + '</div></details>';
+    this._ligar(el, alvo, aoMudar);
   },
   /** janela só com os anexos de uma feição que não tem ficha própria (quadra) */
   abrirFeicao(camada, id, titulo) {
