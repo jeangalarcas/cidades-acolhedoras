@@ -162,7 +162,7 @@ const MapUtils = {
           L.circleMarker([c[1], c[0]], {
             radius: p.categoria === 'ativa' ? 6 : 4,
             color: '#fff', weight: 1,
-            fillColor: p.cor || '#8E8E8E', fillOpacity: 0.9
+            fillColor: p.cor || '#8E8E8E', fillOpacity: 0.9, legenda: p.categoria
           }).bindTooltip(tip, {sticky:true}).addTo(alvo);
         });
       })
@@ -324,7 +324,7 @@ const MapUtils = {
         pop += 'Distância pela via: ' + (rt.distance/1000).toFixed(1) + ' km<br>' +
                'Tempo estimado (sem trânsito): ' + Math.round(rt.duration/60) + ' min' +
                MapUtils._linksNavegacao(l.lat, l.lng) + aviso;
-        L.polyline(latlngs, { color:'#2D7A5C', weight:3.5, opacity:.85 })
+        L.polyline(latlngs, { color:'#2D7A5C', weight:3.5, opacity:.85, legenda:'pelas vias' })
           .bindTooltip('Rota de fuga → ' + l.nome + ' · ' + (rt.distance/1000).toFixed(1) + ' km (OSRM)', {sticky:true})
           .bindPopup(pop, { maxWidth: 300 })
           .addTo(lg.rota);
@@ -334,7 +334,7 @@ const MapUtils = {
         pop += 'Distância em linha reta: ' + l.dist_km + ' km<br>' +
                '<span style="color:#8a5a00">Roteador OSRM indisponível — traçado aproximado (linha reta).</span>' +
                MapUtils._linksNavegacao(l.lat, l.lng) + aviso;
-        L.polyline([[m.lat, m.lng], [l.lat, l.lng]], { color:'#2D7A5C', weight:2.5, opacity:.7, dashArray:'8 5' })
+        L.polyline([[m.lat, m.lng], [l.lat, l.lng]], { color:'#2D7A5C', weight:2.5, opacity:.7, dashArray:'8 5', legenda:'linha reta (aproximada)' })
           .bindTooltip('Rota aproximada → ' + l.nome + ' (OSRM indisponível)', {sticky:true})
           .bindPopup(pop, { maxWidth: 300 })
           .addTo(lg.rota);
