@@ -18,7 +18,7 @@
  * Atributos (F038: Luiziana nº 58 e 60; Treze de Maio nº 75): cada campo da camada pode ter um nome de apresentação, gravado nas propriedades e mostrado
  *   no lugar da chave (que não muda). Tudo é mostrado como texto.
  * Painel da feição (F043: Luiziana nº 73; Treze de Maio nº 82): o clique numa feição abre o painel lateral dela, com os atributos (que quem grava
- *   camadas edita ali mesmo), os registros vinculados e o histórico de alterações.
+ *   camadas edita ali mesmo), os registros vinculados, os anexos e o histórico de alterações.
  * Servidor: /api/camadas (server/routes/camadasVetoriais.js). Importar, alterar e excluir pedem a permissão "camadas_gravar".
  * Camada de até 5.000 feições vem inteira; maior, vem a área do mapa e recarrega quando o mapa para.
  */
@@ -105,18 +105,29 @@ window.CamadasMunicipio = {
     const p = document.createElement('div'); p.id = 'cmu-painel'; p.className = 'cdt-painel';
     (document.querySelector('#p-mapa .map-wrap') || document.body).appendChild(p);
     L.DomEvent.disableClickPropagation(p); L.DomEvent.disableScrollPropagation(p);
-    p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h3>' + E(this._no[id].d.nome) + '</h3><div class="cdt-nota">feição nº ' + E(f.id) + '</div><div id="cmu-atr"></div>' +
+    p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h3>' + E(this._no[id].d.nome) + '</h3><div class="cdt-nota">feição nº ' + E(f.id) + '</div><div id="cmu-atr"></div><div id="cmu-anx"></div>' +
       (this._cfg.pode_historico ? '<details id="cmu-hist"><summary>🕘 Histórico de alterações</summary><div id="cmu-hist-c"></div></details>' : '');
     p.querySelector('.cdt-x').onclick = () => this.fecharPainel();
     const h = p.querySelector('#cmu-hist'); if (h) h.ontoggle = () => this._historico();
-    this._verAtributos();
+    this._verAtributos(); this._anexos();
   },
   fecharPainel() {
     if (!this._pf) return;
     this._pf.marca.remove(); this._pf = null;
     document.getElementById('cmu-painel').remove();
   },
-  FATOS: { atributos: 'Atributos alterados', registro_incluido: 'Registro incluído', registro_alterado: 'Registro alterado', registro_excluido: 'Registro excluído' },
+  FATOS: { atributos: 'Atributos alterados', registro_incluido: 'Registro incluído', registro_alterado: 'Registro alterado', registro_excluido: 'Registro excluído',
+    anexo_incluido: 'Anexo incluído', anexo_excluido: 'Anexo excluído' },
+  /** os anexos da feição do painel, no mesmo bloco da ficha do lote (anexosCadastro.js); aviso: o que acabou de ser feito */
+  async _anexos(aviso) {
+    const el = document.getElementById('cmu-anx'), X = AnexosCadastro; if (!this._cfg.pode_anexos) return;
+    const { id, l } = this._pf, base = '/camada/' + id, daFeicao = base + '/feicao/' + l.feature.id + '/anexos';
+    const api = { link: (a, baixar) => this._req('GET', base + '/anexo/' + a + '/link' + (baixar ? '?baixar=1' : '')), excluir: (a, motivo) => this._req('DELETE', base + '/anexo/' + a, { motivo }),
+      enviar: (arq, c) => X.enviar(arq, { descricao: c.descricao }, this._url(daFeicao)) };
+    X._css();
+    let r; try { r = await this._req('GET', daFeicao); } catch (e) { el.innerHTML = '<div class="cdt-nota">Anexos: ' + this.esc(e.message) + '</div>'; return; }
+    X._bloco(el, { api }, r.anexos, this._cfg.pode_anexar, aviso, txt => { if (el.isConnected) { this._historico(); return this._anexos(txt); } });
+  },
   /** lê e mostra o histórico, quando essa parte do painel está aberta */
   async _historico() {
     const h = document.getElementById('cmu-hist'); if (!h || !h.open) return;
@@ -691,7 +702,7 @@ window.CamadasMunicipio = {
           '<button class="cdt-b cdt-pri" id="cmup-gravar">Gravar</button><button class="cdt-b" data-cancela="1">Cancelar</button></div>' +
           '<div class="cdt-nota" id="cmup-quem"></div></td></tr>';
       if (L_ && L_.id === c.id && L_.modo === 'exc')
-        l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div>Excluir a camada “' + E(c.nome) + '”: as ' + this.num(c.n_feicoes) + ' feições são apagadas e não voltam; fica só o registro de que a camada existiu, com quem excluiu e o motivo.</div>' +
+        l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div>Excluir a camada “' + E(c.nome) + '”: as ' + this.num(c.n_feicoes) + ' feições e os arquivos anexados a elas são apagados e não voltam; fica só o registro de que a camada existiu, com quem excluiu e o motivo.</div>' +
           '<div class="lin"><label>Motivo da exclusão<input type="text" id="cmux-motivo" maxlength="300"></label><button class="cdt-b cdt-pri" id="cmux-excluir">Excluir a camada</button><button class="cdt-b" data-cancela="1">Cancelar</button></div></td></tr>';
       return l;
     };

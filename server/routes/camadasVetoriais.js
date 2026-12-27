@@ -13,7 +13,7 @@
  *                                              (nome e descrição são gravados sempre: descrição que não vem fica vazia; estado, visibilidade inicial, zoom e nomes dos campos que não vêm ficam como estão)
  *   PUT    /:ibge/camada/:id/feicao/:fid       camadas_gravar · altera atributos de uma feição: { propriedades: { chave do campo: valor } } — só as chaves que vêm mudam, e têm de ser
  *                                              campos da camada; a geometria não muda
- *   DELETE /:ibge/camada/:id                   camadas_gravar · { motivo } — apaga as feições e mantém o registro da camada, marcado como excluído
+ *   DELETE /:ibge/camada/:id                   camadas_gravar · { motivo } — apaga as feições e os arquivos anexados a elas, e mantém o registro da camada, marcado como excluído
  *   GET    /:ibge/camada/:id/feicoes[?bbox=]   pesquisa ou camadas_gravar · GeoJSON das feições (até 20.000 por resposta; com bbox, só as que tocam a área)
  *   GET    /:ibge/camada/:id/exportar          pesquisa ou camadas_gravar · a camada inteira em GeoJSON (SIRGAS 2000, em graus), para baixar
  *   GET    /:ibge/camada/:id/feicao/:fid/registros   pesquisa ou camadas_gravar · os registros vinculados à feição, na ordem em que entraram, e as chaves já usadas nos registros da camada
@@ -42,6 +42,7 @@ const router = express.Router();
 const db = require('../db');
 const { exigirLogin } = require('../auth');
 const PERM = require('../permissoes');
+const A = require('../armazenamento');
 const C = require('../camadasVetoriais');
 
 const { erroHttp } = C;
@@ -54,6 +55,7 @@ function falha(res, e) {
   if (e && e.type === 'entity.too.large') return res.status(413).json({ erro: 'envio grande demais: mande menos feições por vez' });
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
   if (e && e.code === '42P01' && /"cam_registros"/.test(e.message || '')) return res.status(503).json({ erro: 'os registros vinculados às feições ainda não foram habilitados neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"cam_anexos"/.test(e.message || '')) return res.status(503).json({ erro: 'os anexos das feições ainda não foram habilitados neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cam_historico"/.test(e.message || '')) return res.status(503).json({ erro: 'o histórico das feições ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cam_/.test(e.message || '')) return res.status(503).json({ erro: 'as camadas vetoriais do município ainda não foram habilitadas neste ambiente', habilitado: false });
   if (e && e.code === '23505') return res.status(409).json({ erro: 'já existe uma camada com esse nome neste município' });
@@ -75,6 +77,8 @@ async function exigirLer(req, ibge) {
 }
 /** o histórico das feições: a permissão do histórico de alterações, ou quem grava camadas */
 const lerHistorico = async (req, ibge) => (await PERM.pode(req, ibge, 'camadas_gravar')) || PERM.pode(req, ibge, 'auditoria');
+/** os anexos das feições (F043; routes/camadasAnexos.js): a permissão dos arquivos do cadastro (ver, ou anexar e excluir), ou quem grava camadas */
+const podeArquivos = async (req, ibge, recurso) => (await PERM.pode(req, ibge, 'camadas_gravar')) || PERM.pode(req, ibge, recurso);
 async function transacao(fn) {
   const cli = await db.connect();
   try { await cli.query('BEGIN'); const r = await fn(cli.query.bind(cli)); await cli.query('COMMIT'); return r; }
@@ -108,7 +112,8 @@ async function listar(ibge, estados) {
 
 router.get('/:ibge', exigirLogin, rota(async (req, res, ibge) => {
   const estados = await exigirLer(req, ibge);
-  res.set('Cache-Control', 'no-store').json({ habilitado: true, pode_gravar: estados === null, pode_historico: await lerHistorico(req, ibge), estados: C.ESTADOS,
+  res.set('Cache-Control', 'no-store').json({ habilitado: true, pode_gravar: estados === null, pode_historico: await lerHistorico(req, ibge),
+    pode_anexos: await podeArquivos(req, ibge, 'arquivos'), pode_anexar: await podeArquivos(req, ibge, 'arquivos_gravar'), estados: C.ESTADOS,
     limites: { camadas: C.MAX_CAMADAS, feicoes: C.MAX_FEICOES, por_chamada: C.MAX_POR_CHAMADA, vertices: C.MAX_VERTICES }, camadas: await listar(ibge, estados) });
 }));
 
@@ -210,7 +215,9 @@ router.delete('/:ibge/camada/:id', exigirLogin, rota(async (req, res, ibge, id) 
     const cam = await camadaDe(q, ibge, id, true);
     const ap = await q(`DELETE FROM cam_feicoes WHERE camada_id = $1`, [id]);
     await q(`UPDATE cam_camadas SET excluido_em = now(), excluido_por_email = $2, excluido_motivo = $3 WHERE id = $1`, [id, quem(req), motivo]);
-    return { excluida: Number(cam.id), nome: cam.nome, feicoes_apagadas: ap.rowCount };
+    const ax = (await q(`UPDATE cam_anexos SET excluido_em = now(), excluido_por_email = $2, motivo_exclusao = $3 WHERE camada_id = $1 AND excluido_em IS NULL RETURNING caminho`, [id, quem(req), 'camada excluída: ' + motivo])).rows.map(x => x.caminho);
+    for (let i = 0; i < ax.length; i += 500) await A.remover(ax.slice(i, i + 500));          // por último: se o armazenamento falhar, nada é excluído, e excluir de novo passa pelos que já saíram
+    return { excluida: Number(cam.id), nome: cam.nome, feicoes_apagadas: ap.rowCount, anexos_apagados: ax.length };
   });
   res.json(r);
 }));
@@ -330,5 +337,5 @@ router.delete('/:ibge/camada/:id/registro/:rid', exigirLogin, rota(async (req, r
 }));
 
 module.exports = router;
-// a consulta pública serve as camadas publicadas (routes/consultaPublica.js); as pastas das camadas usam os mesmos auxiliares (routes/camadasPastas.js)
-module.exports._h = { listar, colecao, idDe, quem, exigir, exigirLer, transacao };
+// a consulta pública serve as camadas publicadas (routes/consultaPublica.js); as pastas e os anexos das camadas usam os mesmos auxiliares (routes/camadasPastas.js e camadasAnexos.js)
+module.exports._h = { listar, colecao, idDe, quem, exigir, exigirLer, transacao, rota, numero, camadaDe, feicaoDe, anotar, podeArquivos };
