@@ -131,6 +131,29 @@ function diferencas(a, d) {
   return Object.keys(antes).length + Object.keys(depois).length ? { antes, depois } : null;
 }
 
+/** camadas territoriais (F044: Nova Prata NP16) que o cadastro não tem: o tipo da camada, guardado em estilo.territorial, e a cor com que ela é desenhada (escolha do
+ *  SGA, só para distinguir umas das outras). Logradouros, bairros e zoneamento são camadas do cadastro (routes/cadastro.js) */
+const TERRITORIAIS = [['perimetro_urbano', 'Perímetro urbano', '#d32f2f'], ['faixas_dominio', 'Faixas de domínio', '#8d6e63'], ['passeios', 'Passeios', '#78909c'], ['rede_agua', 'Rede de água', '#1e88e5'],
+  ['rede_esgoto', 'Rede de esgoto', '#6d4c41'], ['rede_drenagem', 'Rede de drenagem', '#00acc1'], ['rede_eletrica', 'Rede elétrica', '#f9a825'], ['iluminacao', 'Iluminação pública', '#fb8c00'],
+  ['ciclovias', 'Ciclovias', '#43a047']].map(([chave, nome, cor]) => ({ chave, nome, cor }));
+/** o tipo que veio no pedido; nulo: nenhum; undefined: não veio */
+function conferirTerritorial(v) {
+  if (v === undefined || v === null) return v;
+  if (v !== '' && !TERRITORIAIS.some(t => t.chave === v)) throw erroHttp(400, 'tipo de camada territorial inválido');
+  return v || null;
+}
+/** { territorial, cor } da camada; nulos quando ela não é territorial */
+function territorialDe(estilo) {
+  const t = TERRITORIAIS.find(x => x.chave === (estilo || {}).territorial);
+  return { territorial: t ? t.chave : null, cor: t ? t.cor : null };
+}
+/** o estilo com o tipo no lugar do que havia; undefined: fica como está */
+function estiloComTerritorial(estilo, t) {
+  const e = Object.assign({}, estilo);
+  if (t) e.territorial = t; else if (t === null) delete e.territorial;
+  return e;
+}
+
 /** estilo próprio de uma feição (F043; Luiziana nº 74 e 75): os seis campos, com as faixas dos estilos do mapa (routes/estilos.js); senão, 400 */
 const ESTILO = { cor: null, espessura: [0, 12], traco: null, preench: null, opacPreench: [0, 1], raio: [1, 30] };
 function conferirEstilo(e) {
@@ -247,4 +270,4 @@ function conferirBbox(v) {
 }
 
 module.exports = { MAX_CAMADAS, MAX_FEICOES, MAX_POR_CHAMADA, MAX_VERTICES, MAX_CAMPOS, MAX_TEXTO, MAX_REGISTROS, ESTADOS, ESTADOS_DO_LEITOR, ZOOM_MAX, erroHttp,
-  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, diferencas, conferirEstilo, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };
+  conferirCamada, conferirPublicacao, conferirZoom, juntarZoom, zoomFonte, estiloComFonte, conferirNomes, nomesDe, estiloComNomes, alterarPropriedades, diferencas, TERRITORIAIS, conferirTerritorial, territorialDe, estiloComTerritorial, conferirEstilo, conferirArquivo, conferirPropriedades, conferirFeicao, conferirRegistro, geometriaDe, juntarCampos, conferirMotivo, nomeArquivo, conferirBbox };

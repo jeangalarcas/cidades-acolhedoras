@@ -241,6 +241,17 @@ test('estilo próprio da feição (F043): os seis campos, nas faixas aceitas; as
   recusa({ outro: 1 }, /envie o estilo da feição/); assert.throws(() => C.conferirEstilo(null), /envie o estilo da feição: cor, espessura, traco, preench, opacPreench e raio/);
 });
 
+test('camadas territoriais (F044): o tipo e a cor ficam no estilo da camada, sem mexer no resto', () => {
+  assert.deepStrictEqual(C.TERRITORIAIS.map(t => t.nome), ['Perímetro urbano', 'Faixas de domínio', 'Passeios', 'Rede de água', 'Rede de esgoto', 'Rede de drenagem', 'Rede elétrica', 'Iluminação pública', 'Ciclovias']);
+  assert.deepStrictEqual([undefined, null, '', 'passeios'].map(C.conferirTerritorial), [undefined, null, null, 'passeios']);
+  for (const v of ['ferrovia', 'toString', 7, ['passeios'], {}, false]) assert.throws(() => C.conferirTerritorial(v), e => e.status === 400 && /tipo de camada territorial inválido/.test(e.message));
+  const e = { nomes: { a: 'A' }, territorial: 'passeios' };
+  assert.deepStrictEqual([undefined, null, 'ciclovias'].map(t => C.estiloComTerritorial(e, t)), [e, { nomes: { a: 'A' } }, { nomes: { a: 'A' }, territorial: 'ciclovias' }]);
+  assert.deepStrictEqual(e, { nomes: { a: 'A' }, territorial: 'passeios' });
+  assert.deepStrictEqual([C.territorialDe(e), C.territorialDe({}), C.territorialDe(null), C.territorialDe({ territorial: 'outro' })],
+    [{ territorial: 'passeios', cor: C.TERRITORIAIS[2].cor }].concat(Array(3).fill({ territorial: null, cor: null })));
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });
