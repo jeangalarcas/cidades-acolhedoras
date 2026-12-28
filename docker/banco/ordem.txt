@@ -57,3 +57,4 @@
 2026-12-27_camadas_painel.sql
 2026-12-28_rasters.sql
 2026-12-28_rasters_processamento.sql
+2026-12-28_pesquisas.sql

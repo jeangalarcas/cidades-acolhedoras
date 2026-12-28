@@ -350,7 +350,7 @@ window.ProcessoDigital = {
   /* ── fluxos ────────────────────────────────────────────────────────────── */
   _abaFluxos() {
     const s = this._s, el = this._corpo(), E = x => this.esc(x);
-    this._req('GET', '/fluxos').then(r => {
+    return this._req('GET', '/fluxos').then(r => {
       s.fluxos = r.itens;
       el.innerHTML = '<div class="prc-cx"><b>Fluxos de trabalho</b>' + (r.itens.length ? '<table class="prc-t" id="prc-tab-fl"><thead><tr><th>Fluxo</th><th>Categoria</th><th>Situação</th><th>Atualizado</th><th></th></tr></thead><tbody>' + r.itens.map(f => '<tr><td>' + E(f.nome) +
           '</td><td>' + E(f.categoria || '—') + '</td><td>' + (f.versao_ativa ? '<b style="color:#1f6f43">ativo (versão ' + f.versao_ativa + ')</b>' : f.versoes ? 'desativado' : 'rascunho') + '</td><td>' + new Date(f.atualizado_em).toLocaleString('pt-BR') +
