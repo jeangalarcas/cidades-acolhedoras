@@ -1,22 +1,29 @@
 /**
- * SGA — Imagens TIFF georreferenciadas do município: envio em partes (F066: Luiziana nº 145 a 148) · regras em server/rasters.js · tabelas ras_* e bucket
- * privado "rasters" da migração 2026-12-28_rasters.sql (sem ela, 503). Só o administrador, como nas camadas base.
+ * SGA — Imagens TIFF georreferenciadas do município: envio em partes (F066: Luiziana nº 145 a 148) e processamento (F067: nº 149 a 152) · regras em
+ * server/rasters.js, fila em server/rasterProcesso.js · tabelas ras_* e bucket privado "rasters" das migrações 2026-12-28_rasters.sql e
+ * 2026-12-28_rasters_processamento.sql (sem elas, 503). Só o administrador, como nas camadas base; os tiles, quem tem o endereço.
  *
  * /api/rasters:
- *   GET    /:ibge                          os arquivos do município, com quantas partes chegaram, e o espaço
+ *   GET    /:ibge                          os arquivos do município, com quantas partes chegaram, a situação do processamento e o espaço
  *   POST   /:ibge/verificar                { tamanho, partes } → { raster, cabe }: o arquivo, se já foi enviado (inteiro ou em parte), e se ele cabe
  *   POST   /:ibge                          { nome, tamanho, partes, info } → começa o envio (201) ou devolve o que ficou pela metade (200); já enviado: 409
  *   GET    /:ibge/raster/:id/partes        { enviadas, faltam }: os números das partes
  *   PUT    /:ibge/raster/:id/parte/:n      a parte, em application/octet-stream; repetir uma parte que já chegou não muda nada
- *   DELETE /:ibge/raster/:id               { motivo } — apaga as partes guardadas; o registro fica, como excluído
+ *   DELETE /:ibge/raster/:id               { motivo } — apaga as partes guardadas e o que foi gerado; o registro fica, como excluído
+ *   POST   /:ibge/raster/:id/processar     aprova o processamento (ou pede de novo, depois de uma falha): a imagem entra na fila
+ *   GET    /:ibge/raster/:id/cog           o COG gerado, inteiro
+ *   GET    /tile/:chave/:z/:x/:y.webp      um tile, sem login: o mapa pede a imagem direto, e a chave do endereço só aparece para quem entra no município
  */
 const express = require('express');
 const crypto = require('node:crypto');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const router = express.Router();
 const db = require('../db');
 const { exigirAdmin } = require('../auth');
 const A = require('../armazenamento');
 const R = require('../rasters');
+const P = require('../rasterProcesso');
 const { conferirMotivo } = require('../camadasVetoriais');
 
 const { erroHttp } = R, ARM = { bucket: R.BUCKET, timeoutMs: 120000 };
@@ -40,11 +47,12 @@ async function transacao(fn) {
   finally { cli.release(); }
 }
 const LISTA = `SELECT r.id, r.nome, r.tamanho, r.estado, r.largura, r.altura, r.bandas, r.bits, r.epsg, r.criado_por_email, r.criado_em, r.concluido_em,
-                      count(p.n)::int AS n_partes, count(p.enviada_em)::int AS enviadas
+                      count(p.n)::int AS n_partes, count(p.enviada_em)::int AS enviadas,
+                      (SELECT to_jsonb(s) - 'raster_id' FROM ras_processos s WHERE s.raster_id = r.id) AS processo
                  FROM ras_arquivos r JOIN ras_partes p ON p.raster_id = r.id WHERE r.cod_ibge = $1 AND r.excluido_em IS NULL`;
 const saida = r => Object.assign(r, { id: Number(r.id), tamanho: Number(r.tamanho) });
 const porImpressao = async (q, ibge, impressao) => { const r = (await q(LISTA + ' AND r.impressao = $2 GROUP BY r.id', [ibge, impressao])).rows[0]; return r ? saida(r) : null; };
-const usado = async q => Number((await q('SELECT COALESCE(sum(tamanho), 0) AS n FROM ras_arquivos WHERE excluido_em IS NULL')).rows[0].n);
+const { usado } = P;
 /** as partes do arquivo, na ordem; 404 quando ele não é deste município ou foi excluído */
 async function partesDe(q, ibge, id) {
   const { rows } = await q(`SELECT p.n, p.sha256, p.caminho, p.enviada_em, r.estado FROM ras_partes p JOIN ras_arquivos r ON r.id = p.raster_id
@@ -56,7 +64,7 @@ const andamento = (id, ps) => { const de = ok => ps.filter(p => !!p.enviada_em =
 
 router.get('/:ibge', exigirAdmin, rota(async (req, res, ibge) => {
   const q = db.query.bind(db), { rows } = await q(LISTA + ' GROUP BY r.id ORDER BY r.id DESC', [ibge]);
-  res.set('Cache-Control', 'no-store').json({ habilitado: true, parte_bytes: R.PARTE, limite_bytes: R.limite(), usado_bytes: await usado(q), itens: rows.map(saida) });
+  res.set('Cache-Control', 'no-store').json({ habilitado: true, processa: P.disponivel(), parte_bytes: R.PARTE, limite_bytes: R.limite(), usado_bytes: await usado(q), itens: rows.map(saida) });
 }));
 
 router.post('/:ibge/verificar', exigirAdmin, rota(async (req, res, ibge) => {
@@ -116,12 +124,48 @@ router.delete('/:ibge/raster/:id', exigirAdmin, rota(async (req, res, ibge, id) 
   const motivo = conferirMotivo((req.body || {}).motivo);
   await transacao(async q => {
     await q('SELECT 1 FROM ras_arquivos WHERE id = $1 FOR UPDATE', [id]);
-    const cs = (await partesDe(q, ibge, id)).map(p => p.caminho).filter(Boolean);
+    const cs = (await partesDe(q, ibge, id)).map(p => p.caminho).filter(Boolean), pr = (await q('SELECT estado FROM ras_processos WHERE raster_id = $1 FOR UPDATE', [id])).rows[0];
+    if (pr && pr.estado === 'processando') throw erroHttp(409, 'a imagem está em processamento; espere terminar para excluir');
     await q('UPDATE ras_arquivos SET excluido_em = now(), excluido_por_email = $2, motivo_exclusao = $3 WHERE id = $1', [id, quem(req), motivo]);
+    const { rows: [t] } = await q('DELETE FROM ras_processos WHERE raster_id = $1 RETURNING chave', [id]);
+    if (t) await q("DELETE FROM mapa_camadas_base WHERE cod_ibge = $1 AND position('/api/rasters/tile/' || $2 || '/' IN url) > 0", [ibge, t.chave]);          // a camada base que mostrava a imagem
+    cs.push(...(await q('DELETE FROM ras_produtos WHERE raster_id = $1 RETURNING caminho', [id])).rows.map(d => d.caminho)); await q('DELETE FROM ras_tiles WHERE raster_id = $1', [id]);
     await q('DELETE FROM ras_partes WHERE raster_id = $1', [id]);
     for (let i = 0; i < cs.length; i += 1000) await A.remover(cs.slice(i, i + 1000), ARM);          // por último: se o armazenamento falhar, o registro continua valendo
   });
   res.json({ excluido: id });
 }));
+
+router.post('/:ibge/raster/:id/processar', exigirAdmin, rota(async (req, res, ibge, id) => {
+  const ps = await partesDe(db.query.bind(db), ibge, id);
+  if (ps.some(p => !p.enviada_em)) throw erroHttp(409, 'o envio da imagem ainda não terminou');
+  if (!P.disponivel()) throw erroHttp(503, 'o processamento de imagens não está instalado neste servidor');
+  const { rowCount } = await db.query(`INSERT INTO ras_processos AS p (raster_id, aprovado_por_email) VALUES ($1, $2)
+      ON CONFLICT (raster_id) DO UPDATE SET estado = 'fila', etapa = NULL, percentual = 0, erro = NULL, tentativas = 0, aprovado_por_email = $2, aprovado_em = now(), terminado_em = NULL WHERE p.estado = 'falha'`, [id, quem(req)]);
+  if (!rowCount) throw erroHttp(409, 'esta imagem já foi aprovada');
+  P.seguir();          // segue depois da resposta; o andamento fica no banco
+  res.status(202).json({ id, estado: 'fila' });
+}));
+
+router.get('/:ibge/raster/:id/cog', exigirAdmin, rota(async (req, res, ibge, id) => {
+  const { rows } = await db.query(`SELECT d.caminho, p.cog_bytes, r.nome FROM ras_produtos d JOIN ras_processos p USING (raster_id) JOIN ras_arquivos r ON r.id = d.raster_id
+                                    WHERE r.id = $1 AND r.cod_ibge = $2 AND p.estado = 'concluido' AND d.tipo = 'cog' ORDER BY d.n`, [id, ibge]);
+  if (!rows.length) throw erroHttp(404, 'esta imagem ainda não tem COG');
+  const partes = async function* () { for (const p of rows) yield await A.baixar(p.caminho, ARM); };
+  const it = partes(), primeira = await it.next();          // se o armazenamento falhar já na primeira, a resposta ainda é um erro legível
+  res.set({ 'Content-Type': 'image/tiff', 'Content-Length': rows[0].cog_bytes, 'Cache-Control': 'no-store' }).attachment(rows[0].nome.replace(/\.tif$/, '') + ' COG.tif');
+  await pipeline(Readable.from((async function* () { yield primeira.value; yield* it; })()), res).catch(e => console.error('[rasters] envio do COG interrompido: ' + e.message));
+}));
+
+router.get('/tile/:chave/:z/:x/:y.webp', async (req, res) => {
+  const { chave, z, x, y } = req.params;
+  if (!/^[0-9a-f-]{36}$/.test(chave) || ![z, x, y].every(v => /^\d{1,8}$/.test(v))) return res.status(404).end();
+  try {
+    const { rows: [t] } = await db.query(`SELECT d.caminho, t.pos, t.tam FROM ras_processos p JOIN ras_tiles t USING (raster_id) JOIN ras_produtos d ON d.raster_id = t.raster_id AND d.tipo = 'tiles' AND d.n = t.pacote
+                                           WHERE p.chave::text = $1 AND p.estado = 'concluido' AND t.z = $2 AND t.x = $3 AND t.y = $4`, [chave, z, x, y]);
+    if (!t) return res.status(404).end();
+    res.set({ 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=86400' }).send(await A.baixar(t.caminho, { ...ARM, faixa: [t.pos, t.tam] }));
+  } catch (e) { falha(res, e); }
+});
 
 module.exports = router;

@@ -57,7 +57,7 @@ app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
 app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (ortofotos, WMS, GeoTIFF) do município
-app.use('/api/rasters', require('./routes/rasters'));             // imagens TIFF do município: envio em partes, com retomada (F066)
+app.use('/api/rasters', require('./routes/rasters'));             // imagens TIFF do município: envio em partes, com retomada (F066), e processamento (F067)
 app.use('/api/camadas', require('./routes/camadasPastas'));        // pastas e subpastas das camadas do município e o modo de apresentação (F039)
 app.use('/api/camadas', require('./routes/camadasVetoriais'));   // camadas vetoriais do município: importar, exportar, excluir e alterar propriedades (F035)
 app.use('/api/camadas', require('./routes/camadasAnexos'));        // anexos das feições dessas camadas (F043)
@@ -90,5 +90,7 @@ app.listen(PORT, () => {
   purgarCacheRelatos();   // C03: tira da CDN as fotos de relatos guardadas quando o bucket era público
   // processo digital: a cada minuto, a solicitação com o prazo do temporizador vencido vai sozinha para a fase de destino
   setInterval(() => require('./routes/solicitacoes').vencidosTodos(), 60 * 1000).unref();
+  // imagens TIFF: a cada minuto, segue a fila de processamento e retoma o que um servidor interrompido deixou pela metade
+  setInterval(() => require('./rasterProcesso').seguir(), 60 * 1000).unref();
 });
 

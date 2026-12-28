@@ -344,7 +344,7 @@ window.CamadasBase = {
       (gs.length ? (this._pastas ? arvore() : gs.map(grupo).join('')) : '<div class="cm-nota">' + (this._habilitado ? 'Nenhuma camada base cadastrada para este município.' : 'Camadas base do município: entre com o seu usuário para ver as cadastradas.') + '</div>') +
       '<div class="cm-nota">Em cada grupo, uma camada por vez. Elas ficam sobre o mapa de fundo e sob os vetores.</div>' +
       '<button class="cm-b" id="cb-abrir" onclick="CamadasBase.abrirArquivo()" title="Mostra um GeoTIFF do seu computador como imagem de fundo; vale só nesta sessão e nada é enviado">📁 Abrir GeoTIFF do computador</button> ' +
-      (this._admin ? '<button class="cm-b" id="cb-gerenciar" onclick="CamadasBase.gerenciar()">⚙ Gerenciar camadas base</button> <button class="cm-b" id="cb-raster" onclick="RastersMunicipio.abrir()" title="Envia para o servidor uma imagem TIFF georreferenciada, em partes, com retomada se a conexão cair">⬆ Enviar TIFF do município</button>' : '') +
+      (this._admin ? '<button class="cm-b" id="cb-gerenciar" onclick="CamadasBase.gerenciar()">⚙ Gerenciar camadas base</button> <button class="cm-b" id="cb-raster" onclick="RastersMunicipio.abrir()" title="Envia para o servidor uma imagem TIFF georreferenciada, em partes, e a converte para o mapa">⬆ Enviar TIFF do município</button>' : '') +
       '<style>.cb-tipo{font-size:10px;border:1px solid #c9cfcc;border-radius:8px;padding:0 5px;color:#555}.cb-fora{font-size:10.5px;color:#8f2f00}.cb-n{font-size:10.5px;color:#666}.cb-dentro{margin-left:18px}.cb-aj{margin-top:4px;padding-top:4px;border-top:1px dashed #d5dbd8}</style>';
   },
 
