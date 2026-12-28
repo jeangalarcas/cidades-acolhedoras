@@ -15,7 +15,7 @@ const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
 
-const MODOS = new Set(['classes', 'calor', 'agrupamento']);
+const MODOS = new Set(['classes', 'calor', 'agrupamento', 'gradiente', 'superficie', 'cartograma']);
 const MAX_TEMAS = 100, MAX_BYTES = 30000;
 
 function ibgeDe(req, res) {
@@ -48,6 +48,9 @@ function conferir(corpo) {
     if (!t.classes.every(k => k && typeof k === 'object' && /^#[0-9a-fA-F]{6}$/.test(String(k.cor || '')))) throw erro('classe com cor inválida');
     if (!String(t.campo || '').trim()) throw erro('o tema por classes precisa do atributo');
   }
+  // F092 e F093: gradiente, superfície interpolada e cartograma
+  if ((modo === 'gradiente' || modo === 'superficie') && (!String(t.campo || '').trim() || !Number.isFinite(t.min) || !Number.isFinite(t.max))) throw erro('o tema precisa do atributo e dos limites da escala');
+  if (modo === 'cartograma' && (!Array.isArray(t.atributos) || !t.atributos.length || t.atributos.length > 6 || !t.atributos.every(a => a && String(a.campo || '').trim() && /^#[0-9a-fA-F]{6}$/.test(String(a.cor || ''))) || !(t.max > 0))) throw erro('o cartograma precisa de 1 a 6 atributos, com cor, e do maior valor');
   const config = JSON.parse(JSON.stringify(t));
   ['nome', 'salvoEm', 'qtd', 'grupos', 'semClasse', 'servidorId'].forEach(k => { delete config[k]; });
   (Array.isArray(config.classes) ? config.classes : []).forEach(k => { if (k && typeof k === 'object') delete k.qtd; });
