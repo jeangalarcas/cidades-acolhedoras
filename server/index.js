@@ -57,6 +57,7 @@ app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
 app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (ortofotos, WMS, GeoTIFF) do município
+app.use('/api/pesquisas', require('./routes/pesquisas'));         // pesquisa configurável: camada base e campos escolhidos pelo administrador (F072)
 app.use('/api/rasters', require('./routes/rasters'));             // imagens TIFF do município: envio em partes, com retomada (F066), e processamento (F067)
 app.use('/api/camadas', require('./routes/camadasPastas'));        // pastas e subpastas das camadas do município e o modo de apresentação (F039)
 app.use('/api/camadas', require('./routes/camadasVetoriais'));   // camadas vetoriais do município: importar, exportar, excluir e alterar propriedades (F035)
