@@ -1,0 +1,124 @@
+/**
+ * SGA — Envio de imagens TIFF georreferenciadas do município, em partes (public/src/services/rastersMunicipio.js) — F066: Luiziana nº 145 a 148
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Janela do administrador, aberta em “Camadas e estilos”. O arquivo é lido em partes neste computador: o cabeçalho diz se ele é georreferenciado, e o
+ * SHA-256 de cada parte diz ao servidor se ele já foi enviado, inteiro ou pela metade. Só as partes que faltam são enviadas. Se a conexão cair, cada
+ * parte é tentada de novo; se a página for fechada, basta escolher o mesmo arquivo para continuar. Servidor: /api/rasters (server/routes/rasters.js).
+ */
+const RastersMunicipio = {
+  ESPERAS: [1000, 3000, 9000],          // ms antes de cada nova tentativa de uma parte
+  _cfg: null, _env: null,               // _env: o envio em andamento { arquivo, nome, etapa, feito, total, parado, erro, segue, id, esperado }
+
+  _C() { return window.CadastroMapa; },
+  esc(x) { return CamadasMapa.esc(x); },
+  mb(n) { return (n / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB'; },
+  async _req(metodo, caminho, corpo, ibge) {
+    const C = this._C(), bin = corpo instanceof Blob; let r;
+    try {
+      r = await fetch(C._API + '/api/rasters/' + (ibge || CamadasBase._ibge()) + caminho, { method: metodo, body: corpo && !bin ? JSON.stringify(corpo) : corpo,
+        headers: Object.assign(corpo ? { 'Content-Type': bin ? 'application/octet-stream' : 'application/json' } : {}, C._cab()) });
+    } catch (_) { throw Object.assign(new Error('sem conexão com o servidor'), { denovo: true }); }
+    let j = null; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) throw Object.assign(new Error((j && j.erro) || 'erro ' + r.status), { denovo: r.status >= 500 || r.status === 422, dados: j });
+    return j;
+  },
+
+  /* ── o arquivo neste computador ─────────────────────────────────────── */
+  /** o cabeçalho do TIFF: tamanho, bandas e referência; erro quando ele não é georreferenciado */
+  async lerInfo(arquivo) {
+    await CamadasBase._script(CamadasBase.GEOTIFF_JS, 'GeoTIFF');
+    let im; try { im = await (await GeoTIFF.fromBlob(arquivo)).getImage(0); } catch (_) { throw new Error('o arquivo não é um TIFF legível'); }
+    const fd = im.fileDirectory, gk = im.getGeoKeys() || {};
+    if (!(fd.ModelTiepoint && fd.ModelPixelScale) && !fd.ModelTransformation) throw new Error('o TIFF não é georreferenciado: ele não diz a posição da imagem no terreno');
+    const epsg = gk.ProjectedCSTypeGeoKey || gk.GeographicTypeGeoKey;
+    return { largura: im.getWidth(), altura: im.getHeight(), bandas: im.getSamplesPerPixel(), bits: im.getBitsPerSample(), epsg: epsg >= 1024 && epsg <= 32766 ? epsg : null };
+  },
+  async _sha(blob) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join(''); },
+
+  /* ── envio ──────────────────────────────────────────────────────────── */
+  /** esperado: o id do envio que a pessoa mandou continuar; sem ele, vale o que o conteúdo do arquivo disser */
+  async enviar(arquivo, esperado) {
+    const P = this._cfg.parte_bytes, ibge = CamadasBase._ibge(), n = Math.ceil(arquivo.size / P), parte = i => arquivo.slice(i * P, (i + 1) * P);
+    const E = this._env = { arquivo, nome: arquivo.name, etapa: 'Lendo o cabeçalho', feito: 0, total: 0, id: null, esperado };
+    const sair = e => { e.preventDefault(); }; window.addEventListener('beforeunload', sair);
+    try {
+      this._andar();
+      const info = await this.lerInfo(arquivo), partes = [];
+      E.etapa = 'Conferindo o arquivo'; E.total = n;
+      for (let i = 0; i < n; i++) { if (E.parado) return; partes.push(await this._sha(parte(i))); E.feito = i + 1; this._andar(); }
+      E.etapa = 'Consultando o servidor'; E.total = 0; this._andar();
+      const pedido = { nome: arquivo.name, tamanho: arquivo.size, partes, info };
+      const { raster: ja } = await this._req('POST', '/verificar', pedido, ibge);
+      if (esperado && (!ja || ja.id !== esperado)) throw new Error('este não é o arquivo desse envio; escolha o mesmo arquivo para continuar');
+      const r = await this._req('POST', '', pedido, ibge); E.id = r.id;
+      const { faltam } = await this._req('GET', '/raster/' + r.id + '/partes', null, ibge);
+      E.etapa = 'Enviando'; E.total = n; E.feito = n - faltam.length;
+      for (const k of faltam) {
+        this._andar();
+        for (let t = 0; ; t++) {
+          if (E.parado) return;
+          try { await this._req('PUT', '/raster/' + r.id + '/parte/' + k, parte(k - 1), ibge); break; }
+          catch (e) {
+            if (!e.denovo || t === this.ESPERAS.length) throw e;
+            E.etapa = 'Tentando de novo (' + e.message + ')'; this._andar(); await new Promise(ok => setTimeout(ok, this.ESPERAS[t])); E.etapa = 'Enviando';
+          }
+        }
+        E.feito++;
+      }
+      E.fim = true;
+    } catch (e) { E.erro = e.message; E.segue = !!E.id || !!e.denovo; }          // com o envio já começado, ou sem conexão, dá para continuar com o mesmo arquivo
+    finally {
+      window.removeEventListener('beforeunload', sair);
+      if (E.erro) E.parado = true; else E.segue = true;
+      if (this._env === E) await this.atualizar();
+    }
+  },
+  _andar() {
+    const E = this._env, el = document.getElementById('ras-env'); if (!el || !E) return;
+    const x = this.esc(E.nome), pct = E.total ? Math.floor(100 * E.feito / E.total) : 0, conta = E.total ? E.feito + ' de ' + E.total + ' partes (' + pct + '%)' : '';
+    el.innerHTML = E.fim ? '<div class="ras-ok">“' + x + '” enviado: ' + conta + '.</div>'
+      : '<div><b>' + x + '</b> · ' + (E.parado ? (E.erro ? '<span class="ras-erro">Envio parado: ' + this.esc(E.erro) + '.</span>' : E.segue ? 'Envio pausado.' : 'Pausando…') : this.esc(E.etapa) + '…') + ' ' + conta + '</div>' +
+        (E.total ? '<progress max="' + E.total + '" value="' + E.feito + '"></progress>' : '') +
+        (E.parado ? (E.segue ? '<button class="cdt-b" id="ras-seguir">Continuar</button>' : '') : '<button class="cdt-b" id="ras-pausar">Pausar</button>');
+    const p = el.querySelector('#ras-pausar'), s = el.querySelector('#ras-seguir');
+    if (p) p.onclick = () => { E.parado = true; p.disabled = true; p.textContent = 'Pausando…'; };          // a parte que já está a caminho termina antes
+    if (s) s.onclick = () => this.enviar(E.arquivo, E.id || E.esperado);
+  },
+
+  /* ── janela ─────────────────────────────────────────────────────────── */
+  async abrir() {
+    let d = document.getElementById('ras-modal'); if (d) d.remove();
+    d = document.createElement('div'); d.id = 'ras-modal'; d.className = 'cdt-modal';
+    d.innerHTML = '<style>#ras-modal progress{width:100%;height:14px}#ras-modal .ras-erro{color:#b23b00}#ras-modal .ras-ok{color:#1f6f43}#ras-env{margin:8px 0}#ras-lista{border-collapse:collapse;width:100%;font-size:12px}#ras-lista th{background:#f3f5f4;text-align:left;padding:4px 6px}#ras-lista td{padding:4px 6px;border-bottom:1px solid #eee;vertical-align:top}</style>' +
+      '<div class="cdt-jan"><div class="cdt-barra"><b>Imagens TIFF do município</b><span style="flex:1"></span><button class="cdt-b" id="ras-fechar">Fechar</button></div><div class="cdt-folha" id="ras-folha"><div class="cdt-nota">Carregando…</div></div></div>';
+    document.body.appendChild(d);
+    d.querySelector('#ras-fechar').onclick = () => d.remove();          // o envio segue com a janela fechada
+    await this.atualizar();
+  },
+  async atualizar(aviso) {
+    const folha = document.getElementById('ras-folha'), E = x => this.esc(x); if (!folha) return;
+    let c; try { c = this._cfg = await this._req('GET', ''); } catch (e) { folha.innerHTML = '<div class="cdt-aviso">Não foi possível abrir: ' + E(e.message) + '.</div>'; return; }
+    const ativo = this._env && !this._env.parado && !this._env.fim, data = v => new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    folha.innerHTML = '<div class="cdt-nota">Envie a ortofoto ou outra imagem em TIFF georreferenciado (GeoTIFF). O arquivo vai em partes de ' + this.mb(c.parte_bytes) + ': se a conexão cair ou a página for fechada, escolha o mesmo arquivo e o envio continua de onde parou. ' +
+      'Espaço usado: ' + this.mb(c.usado_bytes) + ' de ' + this.mb(c.limite_bytes) + ', somando todos os municípios.</div>' +
+      '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="ras-novo"' + (ativo ? ' disabled' : '') + '>⬆ Enviar TIFF</button></div><div id="ras-env" role="status"></div><div id="ras-msg"></div>' +
+      (c.itens.length ? '<div style="overflow-x:auto"><table id="ras-lista"><thead><tr><th>Arquivo</th><th>Tamanho</th><th>Imagem</th><th>Referência</th><th>Situação</th><th>Enviado por</th><th></th></tr></thead><tbody>' + c.itens.map(r => '<tr data-id="' + r.id + '"><td><b>' + E(r.nome) + '</b></td><td>' + this.mb(r.tamanho) + '</td><td>' +
+        r.largura.toLocaleString('pt-BR') + ' × ' + r.altura.toLocaleString('pt-BR') + ' · ' + r.bandas + (r.bandas === 1 ? ' banda' : ' bandas') + ' de ' + r.bits + ' bits</td><td>' + (r.epsg ? 'EPSG:' + r.epsg : 'código não informado') + '</td><td>' +
+        (r.estado === 'completo' ? 'enviado em ' + data(r.concluido_em) : r.enviadas + ' de ' + r.n_partes + ' partes') + '</td><td>' + E(r.criado_por_email || '') + '<br><span class="cdt-cinza">' + data(r.criado_em) + '</span></td><td style="white-space:nowrap">' +
+        (ativo ? '' : (r.estado === 'completo' ? '' : '<button class="cdt-b" data-cont="' + r.id + '">Continuar</button> ') + '<button class="cdt-b" data-exc="' + r.id + '">Excluir</button>') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota" id="ras-vazio">Nenhuma imagem enviada.</div>');
+    this._msg(aviso || ''); this._andar();
+    const escolher = id => { const i = document.createElement('input'); i.type = 'file'; i.id = 'ras-file'; i.accept = '.tif,.tiff,image/tiff'; i.hidden = true; folha.appendChild(i);
+      i.onchange = () => { const f = i.files[0]; i.remove(); if (f) { this.enviar(f, id); this.atualizar(); } }; i.click(); };
+    folha.querySelector('#ras-novo').onclick = () => escolher();
+    folha.querySelectorAll('[data-cont]').forEach(b => { b.onclick = () => escolher(+b.dataset.cont); });
+    folha.querySelectorAll('[data-exc]').forEach(b => { b.onclick = () => this.excluir(c.itens.find(r => r.id === +b.dataset.exc)); });
+  },
+  _msg(t, erro) { const m = document.getElementById('ras-msg'); if (m) { m.textContent = t; m.className = erro ? 'ras-erro' : 'ras-ok'; } },
+  async excluir(r) {
+    const motivo = window.prompt('Excluir “' + r.nome + '”: o arquivo é apagado e não volta. Motivo da exclusão:'); if (motivo === null) return;
+    try { await this._req('DELETE', '/raster/' + r.id, { motivo }); } catch (e) { return this._msg('Não foi possível excluir: ' + e.message, true); }
+    if (this._env && this._env.id === r.id) this._env = null;
+    this.atualizar('“' + r.nome + '” excluído.');
+  },
+};
+window.RastersMunicipio = RastersMunicipio;
