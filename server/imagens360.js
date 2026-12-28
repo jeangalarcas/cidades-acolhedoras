@@ -294,6 +294,31 @@ function yawPara(az, direcao) {
   return Math.round(y * 10) / 10;
 }
 
-module.exports = { ACESSOS, TIPOS_CAMADA, RAIO_PADRAO, RAIO_MAX, BUCKET, TAMANHO_MAX, LARGURA_MIN, LARGURA_MAX, EXT_DO_TIPO, MAX_POR_CAMADA,
+/* ── vizinhas e versões (F083: Luiziana nº 196 e 200; F084: Luiziana nº 194, Treze de Maio nº 173) ── */
+const ALTURA_CAMERA = 2.5;           // m; só para o marcador da vizinha cair perto do chão, e não no horizonte
+/**
+ * as vizinhas que ganham marcador: a mais próxima em cada um dos oito rumos (45° cada), para uma foto não ficar atrás da outra.
+ * lista: [{ dist, lon, lat, ... }] em ordem de distância; de: a imagem aberta. Fotos a menos de 0,5 m não têm rumo que valha e ficam de fora.
+ */
+function escolherVizinhas(lista, de) {
+  const rumos = new Set(), out = [];
+  for (const v of lista) {
+    if (!(v.dist >= 0.5)) continue;
+    const az = azimute(de.lon, de.lat, v.lon, v.lat), k = Math.round(az / 45) % 8; if (rumos.has(k)) continue;
+    rumos.add(k); out.push(Object.assign({}, v, { azimute: az, yaw: yawPara(az, de.direcao), pitch: de.aerea ? 0 : -Math.atan2(ALTURA_CAMERA, v.dist) * 180 / Math.PI }));
+  }
+  return out;
+}
+/** conjunto e versão de uma camada: { conjunto, versao, data_ref }, ou null (os dois vazios) para tirar a camada do conjunto */
+function conferirVersao(b) {
+  const conjunto = txt((b || {}).conjunto, 200) || '', versao = txt((b || {}).versao, 200) || '', d = String((b || {}).data_ref || '');
+  if (!conjunto && !versao) return null;
+  if (conjunto.length < 2 || conjunto.length > 80) throw erroHttp(400, 'o nome do conjunto tem de 2 a 80 caracteres');
+  if (!versao || versao.length > 60) throw erroHttp(400, 'dê um nome à versão (até 60 caracteres), por exemplo o ano ou o mês do levantamento');
+  if (d && !(/^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z')) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d)) throw erroHttp(400, 'data da versão inválida');
+  return { conjunto, versao, data_ref: d || null };
+}
+
+module.exports = { escolherVizinhas, conferirVersao, ACESSOS, TIPOS_CAMADA, RAIO_PADRAO, RAIO_MAX, BUCKET, TAMANHO_MAX, LARGURA_MIN, LARGURA_MAX, EXT_DO_TIPO, MAX_POR_CAMADA,
   erroHttp, txt, conferirCamada, conferirDirecao, conferirPosicao, tipoDoConteudo, metadados, conferirPanorama, posicaoEDirecao, azimute, yawPara,
   _t: { segmentosJpeg, blocosPng, blocosWebp, lerTiff, lerGpano } };
