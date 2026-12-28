@@ -16,7 +16,7 @@
  *   DELETE /:ibge/regra/:id                 gravar · { motivo } — exclusão lógica
  */
 const express = require('express');
-const multer = require('multer');
+const envio = require('../envio');
 const crypto = require('node:crypto');
 const router = express.Router();
 const db = require('../db');
@@ -77,7 +77,7 @@ async function regDe(ibge, id, n, comTexto) {
 
 /* o corpo só é lido depois de conferida a permissão */
 const receber = (limite, campos) => {
-  const up = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: limite, fields: campos, fieldSize: 2000 } });
+  const up = envio({ files: 1, fileSize: limite, fields: campos, fieldSize: 2000 });
   return (req, res, next) => up.single('arquivo')(req, res, err => {
     if (!err) return next();
     if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ erro: 'o arquivo passa do limite de ' + Math.round(limite / 1048576) + ' MB' });

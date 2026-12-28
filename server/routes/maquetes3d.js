@@ -18,7 +18,7 @@
  * e quem tem maquetes_gravar veem todas. Maquete que o usuário não vê responde 404, como se não existisse.
  */
 const express = require('express');
-const multer = require('multer');
+const envio = require('../envio');
 const crypto = require('node:crypto');
 const router = express.Router();
 const db = require('../db');
@@ -171,7 +171,7 @@ router.get('/:ibge/maquete/:id/elementos', exigirLogin, rota(async (req, res, ib
 }));
 
 /* o corpo (até 50 MB) só é lido depois de conferida a permissão */
-const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: M.TAMANHO_MAX, fields: 8, fieldSize: 2000 } });
+const upload = envio({ files: 1, fileSize: M.TAMANHO_MAX, fields: 8, fieldSize: 2000 });
 const receber = (req, res, next) => upload.single('arquivo')(req, res, err => {
   if (!err) return next();
   if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ erro: 'o arquivo passa do limite de ' + Math.round(M.TAMANHO_MAX / 1048576) + ' MB' });

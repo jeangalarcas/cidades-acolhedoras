@@ -20,7 +20,7 @@
  * sozinha para a fase ligada à saída do temporizador da etapa.
  */
 const express = require('express');
-const multer = require('multer');
+const envio = require('../envio');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
@@ -389,7 +389,7 @@ router.post('/:ibge/solicitacao/:id/parecer', exigirLogin, rota(async (req, res,
 }));
 
 /* ── arquivo de um campo (PDF ou JPEG) ────────────────────────────────── */
-const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 4, fieldSize: 200 } });
+const upload = envio({ files: 1, fileSize: A.TAMANHO_MAX, fields: 4, fieldSize: 200 });
 const receber = (req, res, next) => upload.single('arquivo')(req, res, e => {
   if (!e) return next();
   res.status(e.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ erro: e.code === 'LIMIT_FILE_SIZE' ? 'arquivo maior que 10 MB' : 'envio inválido' });

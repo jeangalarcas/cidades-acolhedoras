@@ -75,7 +75,7 @@ const B = require('../recadastramentoBic');
 const T = require('../recadastramentoTrajeto');
 const F = require('../recadastramentoFotos');
 const A = require('../armazenamento');
-const multer = require('multer');
+const envio = require('../envio');
 const PERM = require('../permissoes');
 const OFF = require('../recadastramentoOffline');
 const AU = require('../recadastramentoAuditoria');
@@ -563,7 +563,7 @@ router.delete('/:ibge/plano/:id/trajetos', exigirAdmin, rota(async (req, res, ib
 }));
 
 /* ── etapa 4: fotos tiradas pelo aplicativo e ligadas ao cadastro (F146) ─────────────────────────────────────────── */
-const uploadFoto = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 10, fieldSize: 2000 } });
+const uploadFoto = envio({ files: 1, fileSize: A.TAMANHO_MAX, fields: 10, fieldSize: 2000 });
 /** o lote do plano (e se foi retirado do cadastro); 404 se não está no plano */
 async function loteDoPlano(id, lid, q = db.query.bind(db)) {
   const { rows } = await q(`SELECT (l.id IS NULL) AS retirado FROM rec_plano_lotes pl LEFT JOIN cad_lotes l ON l.id = pl.lote_id AND l.cod_ibge = pl.cod_ibge WHERE pl.plano_id = $1 AND pl.lote_id = $2`, [id, lid]);

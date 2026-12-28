@@ -16,7 +16,7 @@
  * REQUISITOS DE AMBIENTE (Render):
  *   SUPABASE_URL          ex.: https://rprlpowscrnkomzapivy.supabase.co
  *   SUPABASE_SERVICE_KEY  (service_role — Settings → API; NUNCA no front)
- * DEPENDÊNCIA: multer  →  npm install multer
+ * DEPENDÊNCIA: multer, pelo envio comum (server/envio.js)
  * LGPD: coleta mínima (nome/telefone), consentimento obrigatório, dados
  * pessoais nunca expostos sem chave; fotos entregues ao gestor por URL
  * assinada de validade curta (server/fotosAssinadas.js) — o bucket "relatos"
@@ -27,12 +27,14 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const multer = require('multer');
+const envio = require('../envio');
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { files: 3, fileSize: 4 * 1024 * 1024 },   // 3 fotos · 4 MB cada
-  fileFilter: (req, f, cb) => cb(null, /^image\//.test(f.mimetype)),
+const upload = envio({ files: 3, fileSize: 4 * 1024 * 1024, fields: 40 },   // 3 fotos · 4 MB cada
+  { fileFilter: (req, f, cb) => cb(null, /^image\//.test(f.mimetype)) }).array('fotos', 3);
+const receber = (req, res, next) => upload(req, res, e => {
+  if (!e) return next();
+  if (e.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ erro: 'cada foto pode ter até 4 MB' });
+  res.status(400).json({ erro: /^LIMIT_(FILE_COUNT|UNEXPECTED_FILE)$/.test(e.code) ? 'envie até 3 fotos' : 'envio inválido' });
 });
 
 /* ── Formulários por fenômeno (COBRADE verificado) ────────────────────────── */
@@ -130,7 +132,7 @@ router.get('/municipios', async (req, res) => {
 });
 
 /* ── POST /api/cidadao/relato (multipart) ─────────────────────────────────── */
-router.post('/relato', upload.array('fotos', 3), async (req, res) => {
+router.post('/relato', receber, async (req, res) => {
   try {
     const b = req.body || {};
     if (b.consentimento !== 'sim')

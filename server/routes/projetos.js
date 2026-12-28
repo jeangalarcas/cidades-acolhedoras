@@ -15,7 +15,7 @@
  */
 const express = require('express');
 const router = express.Router();
-const multer = require('multer');
+const envio = require('../envio');
 const db = require('../db');
 const { exigirAdmin } = require('../auth');
 const A = require('../armazenamento');
@@ -137,7 +137,7 @@ async function trocar(ibge, qual, json, quem) {
 
 /* o corpo (até 3 MB) só é lido depois de conferido o perfil admin */
 const MAIOR = Math.max(...Object.values(P.IMAGENS).map(L => L.bytes));
-const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: MAIOR, fields: 2, fieldSize: 200 } });
+const upload = envio({ files: 1, fileSize: MAIOR, fields: 2, fieldSize: 200 });
 const receber = (req, res, next) => upload.single('arquivo')(req, res, err => {
   if (!err) return next();
   if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ erro: 'a imagem passa do limite de ' + (MAIOR / 1048576) + ' MB' });
