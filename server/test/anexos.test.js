@@ -231,6 +231,11 @@ test('temas: definição conferida e limpa antes de gravar', () => {
   assert.ok(!('semClasse' in c.config) && !('salvoEm' in c.config) && !('qtd' in c.config.classes[0]), 'contagens da tela não são guardadas');
   assert.strictEqual(tema.classes[0].qtd, 9, 'o objeto recebido não é alterado');
   assert.strictEqual(T.conferir({ nome: 'Calor', tema: { id: 'x', camadaNome: 'X', modo: 'calor', raio: 30 } }).config.modo, 'calor');
+  // F092 e F093: gradiente e superfície com os limites da escala; cartograma com 1 a 6 atributos coloridos
+  const g = { id: 'x', camadaNome: 'X', modo: 'gradiente', campo: 'v', min: 0, max: 5 }, k = { id: 'x', camadaNome: 'X', modo: 'cartograma', atributos: [{ campo: 'a', cor: '#ff0000' }], max: 9 };
+  for (const t of [g, { ...g, modo: 'superficie', raio: 300 }, k, { ...k, atributos: Array(6).fill(k.atributos[0]) }]) assert.strictEqual(T.conferir({ nome: 'abc', tema: t }).config.modo, t.modo);
+  for (const t of [{ ...g, campo: ' ' }, { ...g, min: null }, { ...g, max: '5' }, { ...g, modo: 'superficie', min: undefined }, { ...k, atributos: [] }, { ...k, atributos: 'a' }, { ...k, atributos: Array(7).fill(k.atributos[0]) }, { ...k, atributos: [null] }, { ...k, atributos: [{ campo: 'a', cor: 'red' }] }, { ...k, atributos: [{ campo: '', cor: '#ff0000' }] }, { ...k, max: 0 }])
+    assert.throws(() => T.conferir({ nome: 'abc', tema: t }), e => e.status === 400, JSON.stringify(t));
   const ruins = [{ nome: 'a', tema }, { nome: 'abc' }, { nome: 'abc', tema: [] }, { nome: 'abc', tema: { ...tema, modo: 'outro' } }, { nome: 'abc', tema: { ...tema, id: '' } },
     { nome: 'abc', tema: { ...tema, classes: [] } }, { nome: 'abc', tema: { ...tema, classes: [{ cor: 'javascript:alert(1)' }] } }, { nome: 'abc', tema: { ...tema, campo: '' } },
     { nome: 'abc', tema: { id: 'x', camadaNome: 'X', modo: 'calor', lixo: 'x'.repeat(40000) } }, { nome: 'x'.repeat(81), tema }];
