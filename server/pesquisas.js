@@ -31,6 +31,8 @@ const numero = v => {
   const n = Number(s.includes(',') || /^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s);
   if (!Number.isFinite(n)) throw erroHttp(400, 'número inválido: ' + limpo(s, 30)); return n;
 };
+/** o valor de um texto como número (ponto ou vírgula decimal), em SQL; nulo quando não é número */
+const NUMERO = e => `(CASE WHEN ${e} ~ '^\\s*-?[0-9]+([.,][0-9]+)?\\s*$' THEN replace(${e}, ',', '.')::numeric END)`;
 /**
  * as condições da busca. campos: os da configuração; valores: um por campo, na ordem (texto, ou { de, ate } na faixa), e o vazio não filtra;
  * expr(campo): a expressão SQL do campo real, em texto; param(v): guarda o valor e devolve $n
@@ -42,7 +44,7 @@ function condicoes(campos, valores, expr, param) {
     const v = valores[i];          // o campo só vai para o SQL quando tem valor: parâmetro sem uso é erro no PostgreSQL
     if (c.modo === 'faixa') {
       const de = numero((v || {}).de), ate = numero((v || {}).ate); if (de == null && ate == null) return;
-      const e = expr(c.campo), n = `(CASE WHEN ${e} ~ '^\\s*-?[0-9]+([.,][0-9]+)?\\s*$' THEN replace(${e}, ',', '.')::numeric END)`;
+      const e = expr(c.campo), n = NUMERO(e);
       if (de != null && ate != null && de > ate) throw erroHttp(400, 'em “' + c.rotulo + '”, o valor inicial é maior que o final');
       if (de != null) cs.push(`${n} >= ${param(de)}::numeric`); if (ate != null) cs.push(`${n} <= ${param(ate)}::numeric`);
       return;
@@ -55,4 +57,4 @@ function condicoes(campos, valores, expr, param) {
   return cs;
 }
 
-module.exports = { MAX_PESQUISAS, MAX_CAMPOS, MAX_COLUNAS, MAX_RESULTADOS, MODOS, erroHttp, texto, numero, conferir, condicoes };
+module.exports = { MAX_PESQUISAS, MAX_CAMPOS, MAX_COLUNAS, MAX_RESULTADOS, MODOS, erroHttp, texto, limpo, norma, numero, NUMERO, conferir, condicoes };

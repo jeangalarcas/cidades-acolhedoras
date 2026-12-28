@@ -58,3 +58,4 @@
 2026-12-28_rasters.sql
 2026-12-28_rasters_processamento.sql
 2026-12-28_pesquisas.sql
+2026-12-28_painel_indicadores.sql

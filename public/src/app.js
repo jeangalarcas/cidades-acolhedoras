@@ -114,6 +114,7 @@ const App = {
           ${CanaisPage.render()}
           ${MunicipioPage.render()}
           ${RelatorioPage.render()}
+          ${IndicadoresPage.render()}
           ${AcessosPage.render()}
         </div>
       </div>

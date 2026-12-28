@@ -107,6 +107,7 @@ const Sidebar = {
       { id:'hidroweb',   icon:'H',  label:'ANA HidroWeb' },
       { id:'geodados',   icon:'G',  label:'Geodados e Sociais' },
       { id:'municipio',  icon:'MU', label:'Municipio Ativo', badge:'LIVE', badgeClass:'r' },
+      { id:'indicadores', icon:'In', label:'Indicadores do Municipio' },
       { id:'relatorio',  icon:'R',  label:'Relatorios e Log' },
       { id:'acessos',    icon:'AC', label:'Acessos e Uso', badge:'ADMIN', badgeClass:'b', oculto:true },
     ]},
