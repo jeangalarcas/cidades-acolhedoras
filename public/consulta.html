@@ -174,7 +174,8 @@
     };
     // o símbolo da camada na lista (F042; Luiziana nº 71), com as cores do desenho (mostrarCamada): a forma segue o tipo de geometria
     const corVet = c => c.cor || COR_VET;          // a camada territorial tem a cor do tipo dela (F044)
-    const simboloVet = c => SimboloCamada.svg(c.geometria, { cor: corVet(c), preench: corVet(c), opacPreench: 0.12, espessura: 2 }, { cor: corVet(c), preench: corVet(c), opacPreench: 1 });
+    // vale o estilo gravado na camada, o da faixa de zoom ou o geral (F048; Luiziana nº 90 a 94); sem nenhum, a cor da camada
+    const simboloVet = c => { const s = SimboloCamada.valendo(c, mapa.getZoom()); return s ? SimboloCamada.svg(c.geometria, s) : SimboloCamada.svg(c.geometria, { cor: corVet(c), preench: corVet(c), opacPreench: 0.12, espessura: 2 }, { cor: corVet(c), preench: corVet(c), opacPreench: 1 }); };
     const zoomVet = c => { const f = faixaVet(c, 0); return [f.de, f.ate]; };
     async function carregarCamadas() {
       let ap = {};
@@ -205,6 +206,10 @@
       };
       ctl.addTo(mapa);
       camVet.filter(c => c.visivel_inicial && c.n_feicoes).forEach(c => mostrarCamada(c.id, true));
+      mapa.on('zoomend', () => camVet.filter(c => (c.estilos_zoom || []).length).forEach(c => {          // outra faixa de zoom, outro estilo
+        document.querySelector('#cvet [data-linha="' + c.id + '"] svg').outerHTML = simboloVet(c);
+        const v = gruposVet[c.id]; if (v) [v.baixo, v.alto].forEach(g => g.eachLayer(l => g.resetStyle(l)));
+      }));
       mapa.on('moveend', () => Object.keys(gruposVet).forEach(id => buscarCamada(+id)));
     }
     /** põe as linhas nos lugares da árvore (em cada nível, as pastas e depois as camadas; em lista simples, ou com a API de antes, nenhuma camada tem pasta)
@@ -255,9 +260,10 @@
         ly.bindPopup('<div class="cvet-pop"><b>' + esc(c.nome) + '</b>' + (linhas ? '<table>' + linhas + '</table>' : '') + '</div>', { maxWidth: 340 });
       };
       const poligono = f => /Polygon/.test(f.geometry.type);
-      const cor = corVet(c), proprio = geral => f => (f.estilo ? SimboloCamada.opcoes(f.estilo) : geral);          // a feição com estilo próprio sai com o dela (F043)
+      // a feição com estilo próprio sai com o dela (F043); sem ele, com o que vale para a camada neste zoom
+      const cor = corVet(c), proprio = padrao => f => { const s = f.estilo || SimboloCamada.valendo(c, mapa.getZoom()); return s ? SimboloCamada.opcoes(s) : padrao; };
       const baixo = L.geoJSON(null, { pane: 'vetBaixo', filter: poligono, style: proprio({ color: cor, weight: 2, fillOpacity: 0.12 }), onEachFeature: balao }).addTo(mapa);
-      const alto = L.geoJSON(null, { pane: 'vetAlto', filter: f => !poligono(f), style: proprio({ color: cor, weight: 3 }), onEachFeature: balao,
+      const alto = L.geoJSON(null, { pane: 'vetAlto', filter: f => !poligono(f), style: proprio({ color: cor, weight: 3, radius: 6, fillColor: cor, fillOpacity: 1 }), onEachFeature: balao,
         pointToLayer: (f, ll) => L.circleMarker(ll, { pane: 'vetAlto', radius: 6, color: '#fff', weight: 2, fillColor: cor, fillOpacity: 1 }) }).addTo(mapa);
       gruposVet[id] = { baixo, alto, c, porArea: c.n_feicoes > VET_INTEIRA, vez: 0, dados: null, desenhada: false, pedindo: 0, vista: null };
       buscarCamada(id);

@@ -23,11 +23,14 @@
  *   DELETE /:ibge/camada/:id/registro/:rid     camadas_gravar · apaga o registro
  *   GET    /:ibge/camada/:id/feicao/:fid/historico   auditoria ou camadas_gravar (de quem vê a camada) · as alterações da feição, da mais recente para a mais antiga (até 100), e o total
  *
+ *   PUT    /:ibge/camada/:id/estilos                 camadas_gravar · { geral: estilo ou null, zooms: [{ de, ate, estilo }] } — o estilo geral da camada e os das faixas de zoom
  *   PUT    /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · { estilo: { cor, espessura, traco, preench, opacPreench, raio } } — o estilo próprio da feição
  *   DELETE /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · tira o estilo próprio: a feição volta a seguir o da camada
  *
  * Camadas territoriais (F044: Nova Prata NP16): a camada pode ter um tipo (territorial: perímetro urbano, faixas de domínio, passeios, redes, iluminação, ciclovias), que
  * vem na criação e nas propriedades e dá a cor do desenho; a lista dos tipos sai com as camadas. É só a classificação: os campos são os do arquivo importado.
+ * Estilos em três níveis (F048: Luiziana nº 90 a 94; Treze de Maio nº 99 a 103): vale o da feição; sem ele, o da faixa de zoom; sem ele, o geral da camada; sem ele, o padrão
+ * do SGA. O geral e os das faixas ficam em estilo.geral e estilo.zooms e saem com a camada (estilo_geral e estilos_zoom), no painel e na consulta pública.
  * Estilo próprio (F043: Luiziana nº 74 e 75; Treze de Maio nº 83 e 84): fica em cam_estilos e sai com a feição (membro "estilo", ao lado de properties), no painel e na
  * consulta pública; a exportação não o leva. Sem a tabela, as feições não são lidas (503): a migração 2026-12-27_camadas_painel.sql é necessária.
  * Histórico (F043: Luiziana nº 73; Treze de Maio nº 82): cada alteração dos atributos e dos registros de uma feição entra em cam_historico na mesma transação, com
@@ -96,7 +99,7 @@ async function transacao(fn) {
 const COLS = `c.id, c.nome, c.descricao, c.geometria, c.n_feicoes, c.campos, c.arquivo, c.estado, c.visivel_inicial, c.zoom_min, c.zoom_max, c.estilo, c.criado_por_email, c.criado_em, c.atualizado_por_email, c.atualizado_em`;
 const saida = r => {
   const o = { id: Number(r.id), nome: r.nome, descricao: r.descricao, geometria: r.geometria, n_feicoes: Number(r.n_feicoes), campos: r.campos || [], arquivo: r.arquivo, estado: r.estado, visivel_inicial: r.visivel_inicial,
-    zoom_min: r.zoom_min, zoom_max: r.zoom_max, ...C.zoomFonte(r.estilo), nomes_campos: C.nomesDe(r.estilo), ...C.territorialDe(r.estilo), criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em };
+    zoom_min: r.zoom_min, zoom_max: r.zoom_max, ...C.zoomFonte(r.estilo), nomes_campos: C.nomesDe(r.estilo), ...C.territorialDe(r.estilo), ...C.estilosDe(r.estilo), criado_por_email: r.criado_por_email, criado_em: r.criado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em };
   if (r.w != null) o.area = [Number(r.w), Number(r.s), Number(r.l), Number(r.n)];
   return o;
 };
@@ -253,6 +256,16 @@ router.get('/:ibge/camada/:id/exportar', exigirLogin, rota(async (req, res, ibge
   const c = await colecao(ibge, id, null, C.MAX_FEICOES, estados);
   res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'application/geo+json; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + C.nomeArquivo(cam.nome) + '"' })
     .send(JSON.stringify({ type: 'FeatureCollection', name: cam.nome, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::4674' } }, features: c.features.map(f => ({ type: 'Feature', properties: f.properties, geometry: f.geometry })) }));
+}));
+
+// ── estilo geral da camada e por faixa de zoom (F048: Luiziana nº 90 a 94) ──────────────────────────────────────
+router.put('/:ibge/camada/:id/estilos', exigirLogin, rota(async (req, res, ibge, id) => {
+  await exigir(req, ibge, 'camadas_gravar');
+  const e = C.conferirEstilos(req.body);
+  res.json(saida(await transacao(async q => {
+    const cam = await camadaDe(q, ibge, id, true);
+    return (await q(`UPDATE cam_camadas AS c SET estilo = $2::jsonb, atualizado_por_email = $3, atualizado_em = now() WHERE c.id = $1 RETURNING ${COLS}`, [id, JSON.stringify(C.estiloComEstilos(cam.estilo, e)), quem(req)])).rows[0];
+  })));
 }));
 
 // ── estilo próprio da feição (F043, parte 3: Luiziana nº 74 e 75) ───────────────────────────────────────────────

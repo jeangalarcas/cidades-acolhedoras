@@ -22,6 +22,8 @@
  *   da feição (Luiziana nº 74 e 75; Treze de Maio nº 83 e 84) e o histórico de alterações.
  * Camadas territoriais (F044: Nova Prata NP16): a camada pode ter um tipo (perímetro urbano, faixas de domínio, passeios, redes, ciclovias), que dá a cor dela; o
  *   quadro da janela reúne os tipos com os logradouros, os bairros e o zoneamento, que são do cadastro, e diz o que o município já tem.
+ * Estilos em três níveis (F048: Luiziana nº 90 a 94; Treze de Maio nº 99 a 103): em “Estilos”, o geral da camada e os das faixas de zoom, gravados no servidor
+ *   para todos; vale o da feição, depois o da faixa, depois o geral, depois o padrão.
  * Servidor: /api/camadas (server/routes/camadasVetoriais.js). Importar, alterar e excluir pedem a permissão "camadas_gravar".
  * Camada de até 5.000 feições vem inteira; maior, vem a área do mapa e recarrega quando o mapa para.
  */
@@ -145,14 +147,12 @@ window.CamadasMunicipio = {
     if (this._pf.previa) { this._pf.previa = false; this._redesenhar(id, f.id); }
     d.querySelector('summary').textContent = '🎨 Estilo da feição' + (f.estilo ? ' (próprio)' : '');
     if (!d.open) return;
-    const ponto = /Point/.test(f.geometry.type), linha = /Line/.test(f.geometry.type);
-    const cor = k => '<label>' + this.ESTILO[k] + '<input type="color" data-es="' + k + '" value="' + E(s[k]) + '"></label>', num = (k, min, max, passo) => '<label>' + this.ESTILO[k] + '<input type="number" data-es="' + k + '" min="' + min + '" max="' + max + '" step="' + passo + '" value="' + E(s[k]) + '"></label>';
+    const g = /Point/.test(f.geometry.type) ? 'ponto' : /Line/.test(f.geometry.type) ? 'linha' : 'poligono';
     c.innerHTML = '<div class="cdt-nota">' + (f.estilo ? 'Esta feição tem estilo próprio e não acompanha as mudanças de estilo da camada.' : 'Esta feição segue o estilo da camada. Ao gravar, passa a ter um estilo próprio, que vale para todos.') + '</div><div class="cmu-es">' +
-      cor('cor') + num('espessura', 0, 12, 0.5) + '<label>' + this.ESTILO.traco + '<select data-es="traco">' + Object.entries({ solida: 'sólido', tracejada: 'tracejado', pontilhada: 'pontilhado' }).map(([k, t]) => '<option value="' + k + '"' + (k === s.traco ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
-      (linha ? '' : cor('preench') + num('opacPreench', 0, 1, 0.05)) + (ponto ? num('raio', 1, 30, 1) : '') + '</div>' +
+      this._camposEstilo(s, g) + '</div>' +
       '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="cmu-es-gravar">Gravar</button><button class="cdt-b" id="cmu-es-clonar" title="Copia para esta feição o estilo que a camada tem agora no mapa">Clonar estilo da camada</button>' +
       (f.estilo ? '<button class="cdt-b" id="cmu-es-redefinir" title="Tira o estilo próprio: a feição volta a seguir o da camada">Redefinir</button>' : '') + '</div><span id="cmu-es-msg" class="cdt-cinza">' + E(aviso || '') + '</span>';
-    const lido = () => { const o = Object.assign({}, s); c.querySelectorAll('[data-es]').forEach(i => { o[i.dataset.es] = i.type === 'number' ? i.valueAsNumber : i.value; }); return o; };
+    const lido = () => this._lerEstilo(c, s);
     c.querySelector('.cmu-es').oninput = () => {          // experimenta no mapa, sem gravar
       const o = lido(); if (Object.values(o).some(v => v !== v)) return;          // número pela metade
       this._pf.previa = true; this._desenhos(id, f.id).forEach(x => x.setStyle(SimboloCamada.opcoes(o)));
@@ -162,6 +162,53 @@ window.CamadasMunicipio = {
     const r = c.querySelector('#cmu-es-redefinir'); if (r) r.onclick = () => this._gravarEstilo(null, 'A feição voltou a seguir o estilo da camada.');
   },
   /** grava o estilo próprio da feição do painel, ou o tira (nulo) */
+  /** os campos de um estilo, conforme o tipo de geometria (na mista, todos), e a leitura deles; o que não tem campo fica como em s */
+  _camposEstilo(s, g) {
+    const E = x => this.esc(x);
+    const cor = k => '<label>' + this.ESTILO[k] + '<input type="color" data-es="' + k + '" value="' + E(s[k]) + '"></label>', num = (k, min, max, passo) => '<label>' + this.ESTILO[k] + '<input type="number" data-es="' + k + '" min="' + min + '" max="' + max + '" step="' + passo + '" value="' + E(s[k]) + '"></label>';
+    return cor('cor') + num('espessura', 0, 12, 0.5) + '<label>' + this.ESTILO.traco + '<select data-es="traco">' + Object.entries({ solida: 'sólido', tracejada: 'tracejado', pontilhada: 'pontilhado' }).map(([k, t]) => '<option value="' + k + '"' + (k === s.traco ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+      (g === 'linha' ? '' : cor('preench') + num('opacPreench', 0, 1, 0.05)) + (g === 'ponto' || g === 'mista' ? num('raio', 1, 30, 1) : '');
+  },
+  _lerEstilo(el, s) { const o = Object.assign({}, s); el.querySelectorAll('[data-es]').forEach(i => { o[i.dataset.es] = i.type === 'number' ? i.valueAsNumber : i.value; }); return o; },
+  /** o estilo geral de uma camada, ligada ou não, com o que foi escolhido em “Camadas e estilos” nesta tela */
+  _geralDe(d) {
+    const s = CamadasMapa._geral({ id: 'mun:' + d.id, estiloPadrao: this._estilo(d) }), o = {};
+    Object.keys(this.ESTILO).forEach(k => { o[k] = k === 'cor' || k === 'preench' ? CamadasMapa._hex(s[k]) : k === 'traco' ? s[k] : +s[k]; });
+    return o;
+  },
+  /* ── estilo geral e por faixa de zoom (F048) ──────────────────────────── */
+  _faixaHtml(d, f) {
+    const E = x => this.esc(x), z = (k, t) => '<label class="z">' + t + '<input type="number" min="0" max="24" step="1" data-fz="' + k + '" value="' + E(f[k] == null ? '' : f[k]) + '"></label>';
+    return z('de', 'Do zoom') + z('ate', 'até o zoom') + this._camposEstilo(f.estilo, d.geometria) + '<button class="cdt-b" data-fz-tira="1">Tirar a faixa</button>';
+  },
+  _formEstilos(d) {
+    const g = d.estilo_geral, faixas = d.estilos_zoom.map(f => '<div class="cmu-es cmu-fz">' + this._faixaHtml(d, f) + '</div>').join('');
+    return '<tr class="cmu-sub" data-sub="' + d.id + '"><td colspan="6"><div class="cdt-nota">Gravados na camada, valem para todos, no painel e na consulta pública. Vale primeiro o estilo próprio da feição; sem ele, o da faixa em que o mapa está; sem ela, o geral. Zoom atual do mapa: ' +
+      (this._mapa() ? this._mapa().getZoom() : '—') + '.</div><label class="cx"><input type="checkbox" id="cmue-tem"' + (g ? ' checked' : '') + '> Estilo geral da camada (desmarcado, vale o padrão do sistema)</label>' +
+      '<div class="cmu-es" id="cmue-geral"' + (g ? '' : ' hidden') + '>' + this._camposEstilo(this._geralDe(d), d.geometria) + '</div><div id="cmue-faixas">' + faixas + '</div>' +
+      '<div class="lin"><button class="cdt-b" id="cmue-mais">＋ Faixa de zoom</button><button class="cdt-b cdt-pri" id="cmue-gravar">Gravar</button><button class="cdt-b" data-cancela="1">Cancelar</button></div></td></tr>';
+  },
+  _ligarEstilos(folha, d) {
+    const q = s => folha.querySelector(s), cx = q('#cmue-faixas');
+    q('#cmue-tem').onchange = () => { q('#cmue-geral').hidden = !q('#cmue-tem').checked; };
+    cx.onclick = e => { if (e.target.dataset.fzTira) e.target.parentElement.remove(); };
+    q('#cmue-mais').onclick = () => {          // a faixa nova parte do estilo geral
+      const n = document.createElement('div'); n.className = 'cmu-es cmu-fz';
+      n.innerHTML = this._faixaHtml(d, { estilo: this._lerEstilo(q('#cmue-geral'), this._geralDe(d)) }); cx.appendChild(n); n.querySelector('input').focus();
+    };
+    q('#cmue-gravar').onclick = () => this._gravarEstilos(d);
+  },
+  async _gravarEstilos(d) {
+    const q = s => document.querySelector(s), s = this._geralDe(d), id = d.id, geral = q('#cmue-tem').checked ? this._lerEstilo(q('#cmue-geral'), s) : null;
+    const zooms = [...document.querySelectorAll('.cmu-fz')].map(f => ({ de: f.querySelector('[data-fz=de]').valueAsNumber, ate: f.querySelector('[data-fz=ate]').valueAsNumber, estilo: this._lerEstilo(f, s) }));
+    try {
+      const r = await this._req('PUT', '/camada/' + id + '/estilos', { geral, zooms }), e = CamadasMapa._est['mun:' + id], n = this._no[id];
+      if (geral && e) Object.keys(this.ESTILO).forEach(k => { delete e[k]; });          // o que era só desta tela já está no estilo gravado
+      if (n) { n.d = Object.assign({}, n.d, r); n.camada.eachLayer(l => n.camada.resetStyle(l)); CamadasMapa._aplicarEstilo('mun:' + id); CamadasMapa._agendar(); }
+      await this.listar(); this._linha = null; this._pintar();
+      this._msgLinha(id, 'Estilos gravados.');
+    } catch (e) { this._msgLinha(id, 'Não foi possível gravar: ' + e.message, true); }
+  },
   async _gravarEstilo(estilo, aviso) {
     const pf = this._pf, { id, l } = pf, f = l.feature;
     try { await this._req(estilo ? 'PUT' : 'DELETE', '/camada/' + id + '/feicao/' + f.id + '/estilo', estilo ? { estilo } : undefined); }
@@ -350,12 +397,12 @@ window.CamadasMunicipio = {
   paraPainel() {
     return Object.keys(this._no).map(id => {
       const n = this._no[id], fx = this.faixa(n.d, this._mapa().getZoom());
-      return { id: +id, nome: n.d.nome + ' (município)', camada: n.camada, geometria: n.d.geometria, estilo: this._estilo(n.d), zoom: [fx.de, fx.ate], fora: !!fx.fora,
+      return { id: +id, nome: n.d.nome + ' (município)', camada: n.camada, geometria: n.d.geometria, estilo: this._estilo(n.d), porZoom: SimboloCamada.daFaixa(n.d, this._mapa().getZoom()), zoom: [fx.de, fx.ate], fora: !!fx.fora,
         proprio: x => x.feature.estilo && SimboloCamada.opcoes(x.feature.estilo), proprias: n.camada.getLayers().filter(x => x.feature.estilo).length };
     });
   },
   /** o estilo de fábrica, pelo tipo de geometria */
-  _estilo(d) { return { color: d.cor || this.COR, weight: 2, opacity: 1, dashArray: null, fillColor: null, fillOpacity: d.geometria === 'ponto' ? 0.6 : 0.15, radius: 5 }; },
+  _estilo(d) { return d.estilo_geral ? SimboloCamada.opcoes(d.estilo_geral) : { color: d.cor || this.COR, weight: 2, opacity: 1, dashArray: null, fillColor: null, fillOpacity: d.geometria === 'ponto' ? 0.6 : 0.15, radius: 5 }; },
   noMapa(id) { const n = this._no[id], m = this._mapa(); return !!(n && m && m.hasLayer(n.camada)); },
   desligar(id) {
     const n = this._no[id]; if (!n) return;
@@ -368,10 +415,10 @@ window.CamadasMunicipio = {
   async ligar(id) {
     const d = this._dados(id), m = this._mapa(); if (!d || !m) return;
     this.desligar(id);
-    const estilo = this._estilo(d);
+    const estilo = () => this._estilo(this._no[id].d);          // lido na hora: o geral pode mudar com a camada ligada
     const camada = L.geoJSON(null, {
-      style: f => (f.estilo ? SimboloCamada.opcoes(f.estilo) : estilo),
-      pointToLayer: (f, ll) => L.circleMarker(ll, estilo),
+      style: f => (f.estilo ? SimboloCamada.opcoes(f.estilo) : estilo()),
+      pointToLayer: (f, ll) => L.circleMarker(ll, estilo()),
       onEachFeature: (f, l) => { l.on('click', e => { L.DomEvent.stop(e); this.painel(id, l); }); },
     });
     if (window.CamadasMapa) CamadasMapa.entrarMunicipio(id, this._cfg.camadas.map(c => c.id));
@@ -384,7 +431,7 @@ window.CamadasMunicipio = {
   _desenhar(id, dados) {
     this._no[id].camada.addData(dados);
     if (!window.CamadasMapa || !CamadasMapa._map) return;
-    if (CamadasMapa._est['mun:' + id]) CamadasMapa._aplicarEstilo('mun:' + id);          // o estilo escolhido vale também para as feições que chegam
+    CamadasMapa._aplicarEstilo('mun:' + id);          // o estilo da faixa de zoom e o escolhido valem também para as feições que chegam
     CamadasMapa._reordenar('mun:' + id);
   },
   /** põe a camada de acordo com o zoom e a área do mapa: fora da faixa, sai do desenho; dentro, busca o que falta
@@ -631,7 +678,7 @@ window.CamadasMunicipio = {
       '#cmu-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0}', '#cmu-folha .lin label{display:flex;flex-direction:column;font-size:11px;color:#445;flex:1;min-width:180px;gap:2px}',
       '#cmu-folha .lin label.cx{flex-direction:row;align-items:center;flex:0 0 auto;min-width:0;gap:4px;cursor:pointer}', '#cmu-folha .lin label.z{flex:0 0 auto;min-width:0;width:150px}', '#cmu-folha .lin label.nc{flex:0 0 auto;min-width:0;width:230px}',
       '#cmu-feicao label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px;margin:6px 0}', '#cmu-feicao label small{color:#889}', '#cmu-painel .err{color:#b23b00}',
-      '#cmu-hist,#cmu-est{margin-top:8px}', '#cmu-terr{margin:8px 0;border:1px solid #dde3e0;border-radius:6px;padding:6px 8px}', '#cmu-terr summary{cursor:pointer}', '#cmu-terr label{display:block;cursor:pointer}', '#cmu-terr th{width:170px;font-size:12px;color:#222;font-weight:400}', '#cmu-terr i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}', '.cmu-es{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;align-items:end}', '.cmu-es label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px}', '.cmu-es input,.cmu-es select{font:inherit;font-size:12px;border:1px solid #bbb;border-radius:4px;height:26px;padding:2px 4px;width:100%;box-sizing:border-box}', '.cmu-h{border-top:1px solid #e3e8e5;padding:5px 0;overflow-wrap:anywhere}', '.cmu-h small{display:block;color:#667;font-size:10.5px}',
+      '#cmu-hist,#cmu-est{margin-top:8px}', '.cmu-fz{border-top:1px solid #dde3e0;margin-top:6px;padding-top:6px}', '#cmu-folha .cmu-es{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));align-items:end}', '#cmu-folha .cmu-es[hidden]{display:none}', '#cmu-terr{margin:8px 0;border:1px solid #dde3e0;border-radius:6px;padding:6px 8px}', '#cmu-terr summary{cursor:pointer}', '#cmu-terr label{display:block;cursor:pointer}', '#cmu-terr th{width:170px;font-size:12px;color:#222;font-weight:400}', '#cmu-terr i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}', '.cmu-es{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;align-items:end}', '.cmu-es label{display:flex;flex-direction:column;font-size:11px;color:#445;gap:2px}', '.cmu-es input,.cmu-es select{font:inherit;font-size:12px;border:1px solid #bbb;border-radius:4px;height:26px;padding:2px 4px;width:100%;box-sizing:border-box}', '.cmu-h{border-top:1px solid #e3e8e5;padding:5px 0;overflow-wrap:anywhere}', '.cmu-h small{display:block;color:#667;font-size:10.5px}',
       '#cmu-feicao input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;box-sizing:border-box}',
       '#cmurg-folha .lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}', '#cmurg-folha .err{color:#b23b00}', '#cmurg-filtro{flex:1;min-width:180px}',
       '#cmurg-folha input[type=text]{font:inherit;font-size:12px;padding:4px 6px;border:1px solid #bbb;border-radius:4px;box-sizing:border-box}',
@@ -764,7 +811,7 @@ window.CamadasMunicipio = {
         '<td class="bt"><label class="cx" style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;margin-right:6px"><input type="checkbox" data-mapa="' + c.id + '"' + (lig ? ' checked' : '') + (c.n_feicoes ? '' : ' disabled') + '> No mapa</label>' +
         (c.area ? '<button class="cdt-b" data-ir="' + c.id + '" title="Fecha a janela e leva o mapa até a camada">Ir até</button>' : '') +
         '<button class="cdt-b" data-exp="' + c.id + '" title="Baixa a camada inteira em GeoJSON (SIRGAS 2000, em graus)">Exportar GeoJSON</button>' +
-        (grava ? '<button class="cdt-b" data-prop="' + c.id + '">Propriedades</button><button class="cdt-b" data-exc="' + c.id + '">Excluir</button>' : '') +
+        (grava ? '<button class="cdt-b" data-prop="' + c.id + '">Propriedades</button>' + (c.estilos_zoom ? '<button class="cdt-b" data-estl="' + c.id + '" title="O estilo geral da camada e os das faixas de zoom, para todos">Estilos</button>' : '') + '<button class="cdt-b" data-exc="' + c.id + '">Excluir</button>' : '') +
         (grava && arv ? '<button class="cdt-b" data-cpasta="' + c.id + '" title="Põe a camada numa pasta, ou tira da pasta">Pasta</button>' : '') + '</td></tr>' +
         (A && A.modo === 'cam' && A.id === c.id ? formPasta(vet) : '');
       if (L_ && L_.id === c.id && L_.modo === 'prop')
@@ -779,6 +826,7 @@ window.CamadasMunicipio = {
           '<label class="cx"><input type="checkbox" id="cmup-vis"' + (c.visivel_inicial ? ' checked' : '') + '> Ligada ao abrir o mapa</label>' +
           '<button class="cdt-b cdt-pri" id="cmup-gravar">Gravar</button><button class="cdt-b" data-cancela="1">Cancelar</button></div>' +
           '<div class="cdt-nota" id="cmup-quem"></div></td></tr>';
+      if (L_ && L_.id === c.id && L_.modo === 'estl') l += this._formEstilos(c);
       if (L_ && L_.id === c.id && L_.modo === 'exc')
         l += '<tr class="cmu-sub" data-sub="' + c.id + '"><td colspan="6"><div>Excluir a camada “' + E(c.nome) + '”: as ' + this.num(c.n_feicoes) + ' feições e os arquivos anexados a elas são apagados e não voltam; fica só o registro de que a camada existiu, com quem excluiu e o motivo.</div>' +
           '<div class="lin"><label>Motivo da exclusão<input type="text" id="cmux-motivo" maxlength="300"></label><button class="cdt-b cdt-pri" id="cmux-excluir">Excluir a camada</button><button class="cdt-b" data-cancela="1">Cancelar</button></div></td></tr>';
@@ -835,6 +883,8 @@ window.CamadasMunicipio = {
     folha.querySelectorAll('[data-ir]').forEach(b => { b.onclick = () => this.irAte(+b.dataset.ir); });
     folha.querySelectorAll('[data-exp]').forEach(b => { b.onclick = () => this.exportar(+b.dataset.exp); });
     folha.querySelectorAll('[data-prop]').forEach(b => { b.onclick = () => repinta(+b.dataset.prop, 'prop'); });
+    folha.querySelectorAll('[data-estl]').forEach(b => { b.onclick = () => repinta(+b.dataset.estl, 'estl'); });
+    if (L_ && L_.modo === 'estl' && this._dados(L_.id)) this._ligarEstilos(folha, this._dados(L_.id));
     folha.querySelectorAll('[data-exc]').forEach(b => { b.onclick = () => repinta(+b.dataset.exc, 'exc'); });
     folha.querySelectorAll('[data-cancela]').forEach(b => { b.onclick = () => repinta(null, null); });
     // pastas: o modo de apresentação, as ações de cada pasta e a pasta de cada camada

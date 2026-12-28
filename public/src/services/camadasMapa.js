@@ -55,7 +55,10 @@ const CamadasMapa = {
     this._inicio = JSON.parse(JSON.stringify({ camadas: this._persistentes(), base: this._base || {} }));   // para saber o que mudou antes da resposta do servidor
     this._carregarServidor();
     this._lgRot = L.layerGroup().addTo(m);
-    m.on('zoomend', () => { this._aplicarZoom(); this._rotular(); });
+    m.on('zoomend', () => {
+      this._aplicarZoom(); this._rotular();
+      this.lista().forEach(c => { if (c.camada && (c.porZoom || null) !== (c.camada._cmZoom || null)) this._aplicarEstilo(c.id); });          // outra faixa de zoom, outro estilo (F048)
+    });
     m.on('moveend', () => this._rotular());
     m.on('layeradd layerremove', () => this._agendar());
     m.on('baselayerchange', e => { if (window.SGA && SGA.maps) SGA.maps.baseAtual = e.layer; this._aplicarBase(); });
@@ -136,7 +139,7 @@ const CamadasMapa = {
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom[c._cmId] });
     });
     if (window.CamadasMunicipio) CamadasMunicipio.paraPainel().forEach(c => {     // camadas vetoriais gravadas do município (F035), enquanto ligadas
-      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: c.zoom, proprio: c.proprio, proprias: c.proprias,
+      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: c.zoom, proprio: c.proprio, proprias: c.proprias, porZoom: c.porZoom,
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['mun:' + c.id] || c.fora });
     });
     if (window.CadastroMapa) CadastroMapa.camadasParaPainel().forEach(c => {     // cadastro imobiliário do município
@@ -186,14 +189,16 @@ const CamadasMapa = {
     return { cor: o.color || '#3388ff', espessura: o.weight != null ? o.weight : 2, traco: !o.dashArray ? 'solida' : parseFloat(o.dashArray) >= 5 ? 'tracejada' : 'pontilhada',
       preench: o.fillColor || o.color || '#3388ff', opacPreench: o.fillOpacity != null ? o.fillOpacity : 0.2, raio: o.radius || 5 };
   },
-  estilo(c) {     // o padrão é lido uma vez, antes de qualquer mudança de estilo
-    return Object.assign({}, this._padraoDe(c), this._est[c.id] || {});
-  },
+  /** o estilo geral da camada: o padrão dela com o que foi escolhido nesta tela */
+  _geral(c) { return Object.assign({}, this._padraoDe(c), this._est[c.id] || {}); },
+  /** o que vale agora: o da faixa de zoom em que o mapa está (F048), quando a camada tem um, ou o geral */
+  estilo(c) { return Object.assign(this._geral(c), c.porZoom || {}); },
   _padraoDe(c) {   // só guarda o padrão quando há de onde ler: camada ainda vazia não fixa o azul genérico
-    if (!c.camada) return this._padrao(c);
+    if (!c.camada || c.estiloPadrao) return this._padrao(c);          // o que a camada informa vale sempre: o estilo gravado dela pode mudar (F048)
+    // o padrão das demais é lido uma vez, antes de qualquer mudança de estilo
     if (c.camada._cmPadrao) return c.camada._cmPadrao;
     const p = this._padrao(c);
-    if (c.estiloPadrao || (c.camada.getLayers && c.camada.getLayers().length)) c.camada._cmPadrao = p;
+    if (c.camada.getLayers && c.camada.getLayers().length) c.camada._cmPadrao = p;
     return p;
   },
   _hex(cor) {      // o seletor de cor do navegador só aceita #rrggbb
@@ -202,15 +207,16 @@ const CamadasMapa = {
     const cx = document.createElement('canvas').getContext('2d'); cx.fillStyle = cor; return cx.fillStyle;
   },
   _aplicarEstilo(id) {
-    const c = this._por(id), e = this._est[id];
+    const c = this._por(id), e = this._est[id] || {};
     if (!c || !c.camada) return;
+    c.camada._cmZoom = c.porZoom;
     if (!c.camada._cmOrig) c.camada._cmOrig = { style: c.camada.options.style };
     this._padraoDe(c);
-    if (!e || !Object.keys(e).some(k => !/^(zmin|zmax|rotulo|rotuloZoom)$/.test(k))) {
+    if (!c.porZoom && !Object.keys(e).some(k => !/^(zmin|zmax|rotulo|rotuloZoom)$/.test(k))) {
       if (c.camada.resetStyle && c.camada._cmEstilizada) { c.camada.eachLayer(l => c.camada.resetStyle(l)); c.camada._cmEstilizada = false; }
       return;
     }
-    const s = Object.assign({}, c.camada._cmPadrao, e);
+    const s = this.estilo(c);
     const st = { color: s.cor, weight: +s.espessura, dashArray: SimboloCamada.TRACO[s.traco] || null, fillColor: s.preench, fillOpacity: +s.opacPreench, opacity: 1 };
     // a feição com estilo próprio (F043) fica com o dela
     c.camada.eachLayer(l => { const p = c.proprio && c.proprio(l); if (l.setStyle) l.setStyle(p || st); if (l.setRadius && s.raio && !p) l.setRadius(+s.raio); });
@@ -238,9 +244,10 @@ const CamadasMapa = {
     delete this._est[id]; this._guardar();
     const c = this._por(id);
     if (c && c.camada && c.camada.resetStyle) {
-      const pad = c.camada._cmPadrao;
+      const pad = this._padraoDe(c);
       c.camada.eachLayer(l => { c.camada.resetStyle(l); if (l.setRadius && pad && pad.raio && !(c.proprio && c.proprio(l))) l.setRadius(pad.raio); });
       c.camada._cmEstilizada = false;
+      if (c.porZoom) this._aplicarEstilo(id);
     }
     this._aplicarZoom(); this._rotular(); this._legenda(); this._desenhar();
   },
@@ -550,11 +557,11 @@ const CamadasMapa = {
   },
 
   _formEstilo(c) {
-    const s = this.estilo(c), e = this._est[c.id] || {}, g = this._geom(c), a = "'" + c.id + "'", E = x => this.esc(x);
+    const s = this._geral(c), e = this._est[c.id] || {}, g = this._geom(c), a = "'" + c.id + "'", E = x => this.esc(x);
     const cor = (k, rot) => '<label>' + rot + ' <input type="color" value="' + this._hex(s[k]) + '" onchange="CamadasMapa.definir(' + a + ',\'' + k + '\',this.value)"></label>';
     const num = (k, rot, min, max, passo, v) => '<label>' + rot + ' <input type="number" min="' + min + '" max="' + max + '" step="' + passo + '" value="' + (v != null ? v : '') +
       '" onchange="CamadasMapa.definir(' + a + ',\'' + k + '\',this.value)"></label>';
-    return '<div class="cm-caixa">' +
+    return '<div class="cm-caixa">' + (c.porZoom ? '<div class="cm-nota">Neste zoom vale o estilo da faixa gravada na camada; o que mudar aqui aparece nos demais.</div>' : '') +
       cor('cor', g === 'poligono' ? 'Cor da borda' : g === 'linha' ? 'Cor da linha' : 'Cor do contorno') +
       num('espessura', 'Espessura (px)', 0, 12, 0.5, s.espessura) +
       '<label>Traço <select onchange="CamadasMapa.definir(' + a + ',\'traco\',this.value)">' +

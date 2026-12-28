@@ -252,6 +252,20 @@ test('camadas territoriais (F044): o tipo e a cor ficam no estilo da camada, sem
     [{ territorial: 'passeios', cor: C.TERRITORIAIS[2].cor }].concat(Array(3).fill({ territorial: null, cor: null })));
 });
 
+test('estilos da camada (F048): o geral e os das faixas de zoom, em ordem e sem se sobrepor', () => {
+  const s = { cor: '#ff00aa', espessura: 2, traco: 'solida', preench: '#000000', opacPreench: 0, raio: 5 }, f = (de, ate) => ({ de, ate, estilo: s });
+  assert.deepStrictEqual(C.conferirEstilos({ geral: s, zooms: [f(11, 24), f(0, 10)] }), { geral: s, zooms: [f(0, 10), f(11, 24)] });
+  assert.deepStrictEqual(C.conferirEstilos({ geral: null, zooms: [] }), { geral: null, zooms: [] });
+  const recusa = (b, texto) => assert.throws(() => C.conferirEstilos(b), e => e.status === 400 && texto.test(e.message));
+  for (const b of [undefined, null, {}, { zooms: [] }, { geral: null }, { geral: null, zooms: 'x' }]) recusa(b, /envie geral/);
+  for (const z of [f(-1, 2), f(0, 25), f(3, 2), f(1.5, 2), f('1', 2), null]) recusa({ geral: null, zooms: [z] }, /faixa de zoom inválida/);
+  recusa({ geral: null, zooms: [f(0, 10), f(10, 12)] }, /sobrepor/); recusa({ geral: null, zooms: [{ de: 1, ate: 2 }] }, /envie o estilo/); recusa({ geral: {}, zooms: [] }, /envie o estilo/);
+  const e = { nomes: { a: 'A' }, geral: s, zooms: [f(0, 1)] };
+  assert.deepStrictEqual(C.estiloComEstilos(e, { geral: null, zooms: [] }), { nomes: { a: 'A' } });
+  assert.deepStrictEqual(C.estiloComEstilos({ nomes: { a: 'A' } }, { geral: s, zooms: [f(0, 1)] }), e);
+  assert.deepStrictEqual([C.estilosDe(e), C.estilosDe({}), C.estilosDe(null)], [{ estilo_geral: s, estilos_zoom: [f(0, 1)] }].concat(Array(2).fill({ estilo_geral: null, estilos_zoom: [] })));
+});
+
 test('limites publicados', () => {
   assert.deepStrictEqual([C.MAX_CAMADAS, C.MAX_FEICOES, C.MAX_POR_CHAMADA, C.MAX_VERTICES, C.MAX_CAMPOS, C.MAX_TEXTO], [200, 50000, 500, 20000, 80, 2000]);
 });
