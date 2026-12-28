@@ -1,12 +1,18 @@
 /**
- * SGA — Envio de imagens TIFF georreferenciadas do município, em partes (public/src/services/rastersMunicipio.js) — F066: Luiziana nº 145 a 148
+ * SGA — Imagens TIFF georreferenciadas do município: envio em partes (F066: Luiziana nº 145 a 148) e processamento (F067: nº 149 a 152)
+ * (public/src/services/rastersMunicipio.js)
  * ─────────────────────────────────────────────────────────────────────────────
  * Janela do administrador, aberta em “Camadas e estilos”. O arquivo é lido em partes neste computador: o cabeçalho diz se ele é georreferenciado, e o
  * SHA-256 de cada parte diz ao servidor se ele já foi enviado, inteiro ou pela metade. Só as partes que faltam são enviadas. Se a conexão cair, cada
  * parte é tentada de novo; se a página for fechada, basta escolher o mesmo arquivo para continuar. Servidor: /api/rasters (server/routes/rasters.js).
+ * Depois do envio, a imagem espera aprovação; aprovada, o servidor a converte em COG, reprojeta e gera os tiles WebP, e a janela mostra situação, etapa e
+ * percentual. Pronta, ela entra no mapa como camada base do município (camadasBase.js), com o endereço dos tiles.
  */
 const RastersMunicipio = {
   ESPERAS: [1000, 3000, 9000],          // ms antes de cada nova tentativa de uma parte
+  ETAPAS: { baixando: 'Lendo a imagem enviada', convertendo: 'Convertendo para COG e reprojetando', tiles: 'Gerando os tiles WebP', guardando: 'Guardando o resultado' },
+  INTERVALO: 2000,                      // ms entre as consultas do andamento, com a janela aberta
+  _vez: 0,                              // só a consulta mais nova redesenha a janela: uma resposta atrasada não traz de volta dados antigos
   _cfg: null, _env: null,               // _env: o envio em andamento { arquivo, nome, etapa, feito, total, parado, erro, segue, id, esperado }
 
   _C() { return window.CadastroMapa; },
@@ -85,6 +91,48 @@ const RastersMunicipio = {
     if (s) s.onclick = () => this.enviar(E.arquivo, E.id || E.esperado);
   },
 
+  /* ── processamento ──────────────────────────────────────────────────── */
+  _data(v) { return new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); },
+  _noMapa(p) { return CamadasBase._lista.some(c => String(c.url).includes('/api/rasters/tile/' + p.chave + '/')); },
+  /** a situação do processamento de uma imagem, com o que dá para fazer nela */
+  _processo(r) {
+    const p = r.processo, b = (acao, t) => '<button class="cdt-b" data-acao="' + acao + '" data-r="' + r.id + '">' + t + '</button>';
+    if (r.estado !== 'completo') return '—';
+    if (!p) return 'espera aprovação<br>' + (this._cfg.processa ? b('aprovar', 'Aprovar') : '<span class="cdt-cinza">o processamento não está instalado neste servidor</span>');
+    if (p.estado === 'fila') return 'na fila';
+    if (p.estado === 'processando') return this.esc(this.ETAPAS[p.etapa] || p.etapa) + ' · ' + p.percentual + '%<progress max="100" value="' + p.percentual + '"></progress>';
+    if (p.estado === 'falha') return '<span class="ras-erro">falhou: ' + this.esc(p.erro) + '</span><br>' + b('aprovar', 'Tentar de novo');
+    return 'concluído em ' + this._data(p.terminado_em) + '<br><span class="cdt-cinza">' + p.tiles.toLocaleString('pt-BR') + ' tiles, até o zoom ' + p.zoom_max + '</span><br>' + (this._noMapa(p) ? '✓ nas camadas base' : b('mapa', 'Pôr no mapa')) + ' ' + b('cog', '⬇ COG (' + this.mb(p.cog_bytes) + ')');
+  },
+  /** com a janela aberta e alguma imagem na fila ou em processamento, consulta o servidor e redesenha só a coluna do processamento */
+  _vigiar() {
+    clearTimeout(this._relogio);
+    const anda = () => this._cfg.itens.some(r => r.processo && /^(fila|processando)$/.test(r.processo.estado));
+    if (!document.getElementById('ras-lista') || !anda()) return;
+    this._relogio = setTimeout(async () => {
+      const vez = this._vez; let c; try { c = await this._req('GET', ''); } catch (_) { return this._vigiar(); }          // sem resposta: tenta na próxima vez
+      if (vez !== this._vez) return; this._cfg = c;
+      if (!anda()) return this.atualizar();
+      this._cfg.itens.forEach(r => { const td = document.querySelector('#ras-lista [data-proc="' + r.id + '"]'); if (td) td.innerHTML = this._processo(r); });
+      this._vigiar();
+    }, this.INTERVALO);
+  },
+  async _acao(acao, r) {
+    const nome = r.nome.replace(/\.tif$/, '');
+    try {
+      if (acao === 'aprovar') { await this._req('POST', '/raster/' + r.id + '/processar'); return this.atualizar(); }
+      if (acao === 'mapa') {
+        const p = r.processo, C = this._C();
+        const c = await CamadasBase._req('POST', '', { nome: nome.slice(0, 80), tipo: 'xyz', url: new URL(C._API + '/api/rasters/tile/', location.href).href + p.chave + '/{z}/{x}/{y}.webp', oeste: p.oeste, sul: p.sul, leste: p.leste, norte: p.norte, zoom_max: 24, zoom_nativo_max: p.zoom_max });
+        await CamadasBase.carregar(); return this.atualizar('“' + c.nome + '” está em “Imagens e mapas do município”, no grupo “' + c.grupo + '”.');
+      }
+      this._msg('Baixando o COG de “' + r.nome + '”…');
+      const x = await fetch(this._C()._API + '/api/rasters/' + CamadasBase._ibge() + '/raster/' + r.id + '/cog', { headers: this._C()._cab() }); if (!x.ok) throw new Error((await x.json()).erro);
+      const u = URL.createObjectURL(await x.blob()), a = document.createElement('a'); a.href = u; a.download = nome + ' COG.tif'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+      this._msg('COG de “' + r.nome + '” baixado.');
+    } catch (e) { this._msg('Não foi possível ' + { aprovar: 'aprovar', mapa: 'pôr no mapa', cog: 'baixar o COG' }[acao] + ': ' + e.message, true); }
+  },
+
   /* ── janela ─────────────────────────────────────────────────────────── */
   async abrir() {
     let d = document.getElementById('ras-modal'); if (d) d.remove();
@@ -97,16 +145,18 @@ const RastersMunicipio = {
   },
   async atualizar(aviso) {
     const folha = document.getElementById('ras-folha'), E = x => this.esc(x); if (!folha) return;
-    let c; try { c = this._cfg = await this._req('GET', ''); } catch (e) { folha.innerHTML = '<div class="cdt-aviso">Não foi possível abrir: ' + E(e.message) + '.</div>'; return; }
-    const ativo = this._env && !this._env.parado && !this._env.fim, data = v => new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-    folha.innerHTML = '<div class="cdt-nota">Envie a ortofoto ou outra imagem em TIFF georreferenciado (GeoTIFF). O arquivo vai em partes de ' + this.mb(c.parte_bytes) + ': se a conexão cair ou a página for fechada, escolha o mesmo arquivo e o envio continua de onde parou. ' +
+    const vez = ++this._vez; let c; try { c = await this._req('GET', ''); } catch (e) { if (vez !== this._vez) return; folha.innerHTML = '<div class="cdt-aviso">Não foi possível abrir: ' + E(e.message) + '.</div>'; return; }
+    if (vez !== this._vez) return; this._cfg = c;
+    const ativo = this._env && !this._env.parado && !this._env.fim, data = this._data;
+    folha.innerHTML = '<div class="cdt-nota">Envie a ortofoto ou outra imagem em TIFF georreferenciado (GeoTIFF). O arquivo vai em partes de ' + this.mb(c.parte_bytes) + ': se a conexão cair ou a página for fechada, escolha o mesmo arquivo e o envio continua de onde parou. Depois de aprovada, a imagem é convertida para o mapa no servidor, mesmo com esta janela fechada. ' +
       'Espaço usado: ' + this.mb(c.usado_bytes) + ' de ' + this.mb(c.limite_bytes) + ', somando todos os municípios.</div>' +
       '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="ras-novo"' + (ativo ? ' disabled' : '') + '>⬆ Enviar TIFF</button></div><div id="ras-env" role="status"></div><div id="ras-msg"></div>' +
-      (c.itens.length ? '<div style="overflow-x:auto"><table id="ras-lista"><thead><tr><th>Arquivo</th><th>Tamanho</th><th>Imagem</th><th>Referência</th><th>Situação</th><th>Enviado por</th><th></th></tr></thead><tbody>' + c.itens.map(r => '<tr data-id="' + r.id + '"><td><b>' + E(r.nome) + '</b></td><td>' + this.mb(r.tamanho) + '</td><td>' +
+      (c.itens.length ? '<div style="overflow-x:auto"><table id="ras-lista"><thead><tr><th>Arquivo</th><th>Tamanho</th><th>Imagem</th><th>Referência</th><th>Envio</th><th>Processamento</th><th>Enviado por</th><th></th></tr></thead><tbody>' + c.itens.map(r => '<tr data-id="' + r.id + '"><td><b>' + E(r.nome) + '</b></td><td>' + this.mb(r.tamanho) + '</td><td>' +
         r.largura.toLocaleString('pt-BR') + ' × ' + r.altura.toLocaleString('pt-BR') + ' · ' + r.bandas + (r.bandas === 1 ? ' banda' : ' bandas') + ' de ' + r.bits + ' bits</td><td>' + (r.epsg ? 'EPSG:' + r.epsg : 'código não informado') + '</td><td>' +
-        (r.estado === 'completo' ? 'enviado em ' + data(r.concluido_em) : r.enviadas + ' de ' + r.n_partes + ' partes') + '</td><td>' + E(r.criado_por_email || '') + '<br><span class="cdt-cinza">' + data(r.criado_em) + '</span></td><td style="white-space:nowrap">' +
+        (r.estado === 'completo' ? 'enviado em ' + data(r.concluido_em) : r.enviadas + ' de ' + r.n_partes + ' partes') + '</td><td data-proc="' + r.id + '">' + this._processo(r) + '</td><td>' + E(r.criado_por_email || '') + '<br><span class="cdt-cinza">' + data(r.criado_em) + '</span></td><td style="white-space:nowrap">' +
         (ativo ? '' : (r.estado === 'completo' ? '' : '<button class="cdt-b" data-cont="' + r.id + '">Continuar</button> ') + '<button class="cdt-b" data-exc="' + r.id + '">Excluir</button>') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota" id="ras-vazio">Nenhuma imagem enviada.</div>');
-    this._msg(aviso || ''); this._andar();
+    this._msg(aviso || ''); this._andar(); this._vigiar();
+    const lista = folha.querySelector('#ras-lista'); if (lista) lista.onclick = e => { const b = e.target.closest('[data-acao]'); if (b) { b.disabled = true; this._acao(b.dataset.acao, this._cfg.itens.find(r => r.id === +b.dataset.r)).finally(() => { b.disabled = false; }); } };
     const escolher = id => { const i = document.createElement('input'); i.type = 'file'; i.id = 'ras-file'; i.accept = '.tif,.tiff,image/tiff'; i.hidden = true; folha.appendChild(i);
       i.onchange = () => { const f = i.files[0]; i.remove(); if (f) { this.enviar(f, id); this.atualizar(); } }; i.click(); };
     folha.querySelector('#ras-novo').onclick = () => escolher();
@@ -118,6 +168,7 @@ const RastersMunicipio = {
     const motivo = window.prompt('Excluir “' + r.nome + '”: o arquivo é apagado e não volta. Motivo da exclusão:'); if (motivo === null) return;
     try { await this._req('DELETE', '/raster/' + r.id, { motivo }); } catch (e) { return this._msg('Não foi possível excluir: ' + e.message, true); }
     if (this._env && this._env.id === r.id) this._env = null;
+    if (r.processo && this._noMapa(r.processo)) await CamadasBase.carregar();
     this.atualizar('“' + r.nome + '” excluído.');
   },
 };

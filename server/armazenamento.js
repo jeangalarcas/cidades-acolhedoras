@@ -116,16 +116,17 @@ async function assinar(caminho, nomeDownload, opts) {
   return { url: abs + (nomeDownload ? '&download=' + encodeURIComponent(nomeDownload) : ''), expira_em_s: validade };
 }
 
-/** Conteúdo do arquivo, lido com a chave de serviço (rota oficial de leitura de bucket privado: /object/authenticated/…). */
+/** Conteúdo do arquivo, lido com a chave de serviço (rota oficial de leitura de bucket privado: /object/authenticated/…). opts.faixa: [início, tamanho], para ler só um trecho. */
 async function baixar(caminho, opts) {
-  const { base, chave, fetchFn, bucket } = cfg(opts);
+  const { base, chave, fetchFn, bucket } = cfg(opts), [ini, tam] = (opts && opts.faixa) || [];
   let r;
   try {
-    r = await fetchFn(base + '/storage/v1/object/authenticated/' + bucket + '/' + codPath(caminho), { headers: cab(chave), signal: AbortSignal.timeout(15000) });
+    r = await fetchFn(base + '/storage/v1/object/authenticated/' + bucket + '/' + codPath(caminho), { headers: cab(chave, tam ? { Range: 'bytes=' + ini + '-' + (ini + tam - 1) } : {}), signal: AbortSignal.timeout((opts && opts.timeoutMs) || 15000) });
   } catch (_) { throw erroArm('o armazenamento de arquivos não respondeu'); }
   if (r.status === 400 || r.status === 404) throw erroArm('o arquivo não foi encontrado no armazenamento', 404);
   if (!r.ok) { console.error('[anexos] leitura recusada pelo armazenamento: HTTP ' + r.status); throw erroArm('o armazenamento de arquivos recusou a leitura'); }
-  return Buffer.from(await r.arrayBuffer());
+  const b = Buffer.from(await r.arrayBuffer());
+  return tam && r.status === 200 ? b.subarray(ini, ini + tam) : b;          // 200: o armazenamento mandou o arquivo inteiro, e não o trecho
 }
 
 async function remover(caminhos, opts) {
