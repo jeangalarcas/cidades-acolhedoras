@@ -18,13 +18,14 @@ window.Visualizador360 = {
   num(v, d) { return Number(v).toLocaleString('pt-BR', { maximumFractionDigits: d || 0 }); },
 
   _carregarLib() {
-    if (window.pannellum) return Promise.resolve();
     if (this._lib) return this._lib;
+    // espera também a folha de estilo: sem ela o visualizador nasce com outra medida e os marcadores saem do lugar
     this._lib = new Promise((ok, falhou) => {
-      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = this.BASE + 'pannellum.css'; document.head.appendChild(css);
+      let faltam = 2; const pronto = () => { if (!--faltam) ok(); }, erro = () => { this._lib = null; css.remove(); s.remove(); falhou(new Error('não foi possível carregar o visualizador 360° (sem internet?)')); };
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = this.BASE + 'pannellum.css';
       const s = document.createElement('script'); s.src = this.BASE + 'pannellum.js';
-      s.onload = () => ok(); s.onerror = () => { this._lib = null; falhou(new Error('não foi possível carregar o visualizador 360° (sem internet?)')); };
-      document.head.appendChild(s);
+      css.onload = s.onload = pronto; css.onerror = s.onerror = erro;
+      document.head.append(css, s);
     });
     return this._lib;
   },
@@ -53,6 +54,9 @@ window.Visualizador360 = {
       '#v360-msg{position:absolute;left:0;right:0;top:40%;text-align:center;padding:10px;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}',
       '#v360 .v360-ctl{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;background:#1a2c24}', '#v360 .v360-ctl .esp{flex:1}',
       '#v360 .v360-pe{padding:4px 8px 6px;background:#1a2c24;font-size:12px;color:#d6e4dc}', '#v360-info{font-variant-numeric:tabular-nums;color:#fff}',
+      '.v360-viz{width:0;height:0;cursor:pointer}.v360-viz button{box-sizing:border-box;position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;padding:0!important;min-width:0!important;border-radius:50%!important;background:rgba(255,255,255,.88)!important;color:#1d3b2f!important;border:2px solid #2fbf8f!important;box-shadow:0 1px 6px rgba(0,0,0,.6);line-height:1}',
+      '.v360-viz button:hover,.v360-viz button:focus{background:#2fbf8f!important}.v360-viz span{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:11px;color:#fff;text-shadow:0 1px 3px #000,0 0 2px #000}',
+      '#v360-prox{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:3px}#v360-prox:empty{display:none}#v360-prox button{padding:1px 7px;font-size:11.5px}#v360-prox select{font:inherit;background:#24463a;color:#fff;border:1px solid #4b6b5c;border-radius:5px;max-width:220px}',
       '@media (max-width:720px){#v360{left:0!important;top:auto!important;right:0;bottom:0;width:100vw;height:62vh;border-radius:10px 10px 0 0}#v360 .v360-barra{cursor:default}}',
     ].join('');
     document.head.appendChild(s);
@@ -70,7 +74,7 @@ window.Visualizador360 = {
       '<button id="v360-mais" title="Aproximar">＋</button><button id="v360-menos" title="Afastar">－</button><span class="esp"></span>' +
       '<button id="v360-reset" title="Voltar à vista inicial">⟲ Vista inicial</button><button id="v360-tela" title="Tela cheia">⛶ Tela cheia</button>' +
       '<button id="v360-baixar" title="Baixar o arquivo original da imagem 360°">⬇ Baixar</button></div>' +
-      '<div class="v360-pe"><div id="v360-info" aria-live="off">—</div><div id="v360-dados"></div></div>';
+      '<div class="v360-pe"><div id="v360-info" aria-live="off">—</div><div id="v360-dados"></div><div id="v360-prox"></div></div>';
     document.body.appendChild(d);
     const $ = id => d.querySelector('#' + id);
     $('v360-x').onclick = () => this.fechar();
@@ -109,7 +113,8 @@ window.Visualizador360 = {
 
   /**
    * abre a imagem: o = { imagem: { id, nome, largura, altura, direcao_graus, capturada_em, recorte, camada, altitude_m, posicao_origem, direcao_origem },
-   *                      link(baixar) → Promise<{ url, nome }>, yaw (ângulo inicial na imagem), alvo (frase sobre o ponto procurado) }
+   *                      link(baixar) → Promise<{ url, nome }>, yaw (ângulo inicial na imagem), alvo (frase sobre o ponto procurado),
+   *                      vizinhas() → Promise<{ vizinhas, versoes }> e ir(imagem, { yaw }), para andar entre as fotos (F083) e trocar de versão (F084) }
    */
   async abrir(o) {
     this._destruir();
@@ -124,7 +129,7 @@ window.Visualizador360 = {
     dados.push(img.direcao_graus == null ? 'direção da foto não informada' : 'centro da imagem a ' + this.num(img.direcao_graus, 1) + '° do norte');
     if (o.alvo) dados.push(E(o.alvo));
     d.querySelector('#v360-dados').innerHTML = dados.join(' · ');
-    d.querySelector('#v360-info').textContent = '—';
+    d.querySelector('#v360-info').textContent = '—'; d.querySelector('#v360-prox').innerHTML = '';
     ['v360-reset', 'v360-tela', 'v360-esq', 'v360-dir', 'v360-cima', 'v360-baixo', 'v360-mais', 'v360-menos'].forEach(id => { d.querySelector('#' + id).disabled = true; });
     d.querySelector('#v360-baixar').disabled = !o.link;
     this._msg('Carregando a imagem 360°…');
@@ -166,10 +171,29 @@ window.Visualizador360 = {
       this._msg('');
       ['v360-reset', 'v360-tela', 'v360-esq', 'v360-dir', 'v360-cima', 'v360-baixo', 'v360-mais', 'v360-menos'].forEach(id => { d.querySelector('#' + id).disabled = false; });
       this._info();
+      this._proximas(o, v);
       clearInterval(this._timer); this._timer = setInterval(() => this._info(), 200);
     });
     v.on('error', m => { if (this._v === v) this._msg(String(m || 'erro ao mostrar a imagem').replace(/<[^>]+>/g, ' ')); });
   },
+  /** diâmetro do marcador da vizinha (Luiziana nº 200): 60 px até 5 m, diminuindo com a raiz da distância, até 22 px */
+  tamanhoMarcador(m) { return Math.round(Math.max(22, Math.min(60, 60 * Math.sqrt(5 / Math.max(m, 5))))); },
+  /** marcadores das fotos vizinhas dentro da imagem, a lista delas embaixo e as outras versões do mesmo lugar */
+  async _proximas(o, v) {
+    if (!o.vizinhas || !o.ir) return; let r; try { r = await o.vizinhas(); } catch (_) { return; }          // sem as vizinhas, a foto continua valendo
+    if (this._v !== v) return; const el = document.getElementById('v360-prox'), E = x => this.esc(x), dir = o.imagem.direcao_graus; if (!el) return;
+    const nome = x => this.num(x.distancia_m, x.distancia_m < 10 ? 1 : 0) + ' m ' + this.cardeal(x.azimute_graus);
+    if (dir != null) r.vizinhas.forEach((x, i) => v.addHotSpot({ id: 'viz' + i, yaw: x.yaw, pitch: x.pitch, cssClass: 'v360-viz', createTooltipFunc: div => {
+      const t = this.tamanhoMarcador(x.distancia_m), b = document.createElement('button'), s = document.createElement('span'); b.type = 'button'; b.style.width = b.style.height = t + 'px'; b.style.fontSize = Math.round(t * .5) + 'px'; b.textContent = '➤'; b.style.transform = 'translate(-50%,-50%) rotate(-90deg)';
+      b.title = 'Ir para ' + x.imagem.nome; b.setAttribute('aria-label', 'Ir para a foto a ' + nome(x)); s.textContent = nome(x); s.style.marginTop = t / 2 + 'px'; div.append(b, s); b.onclick = e => { e.stopPropagation(); this._irPara(o, x.imagem); }; } }));
+    const vs = r.versoes;
+    el.innerHTML = (vs.length > 1 ? '<label>Versão <select id="v360-versao">' + vs.map((x, i) => '<option value="' + i + '"' + (x.atual ? ' selected' : x.imagem ? '' : ' disabled') + '>' + E(x.versao) + (x.atual ? '' : x.imagem ? ' (foto a ' + this.num(x.distancia_m, 1) + ' m)' : ' (sem foto perto daqui)') + '</option>').join('') + '</select></label>' : '') +
+      (r.vizinhas.length ? '<span>Fotos próximas:</span>' + r.vizinhas.map((x, i) => '<button data-viz="' + i + '" title="' + E(x.imagem.nome) + '">' + E(nome(x)) + '</button>').join('') : '');
+    el.querySelectorAll('[data-viz]').forEach(b => { b.onclick = () => this._irPara(o, r.vizinhas[+b.dataset.viz].imagem); });
+    const s = el.querySelector('#v360-versao'); if (s) s.onchange = () => this._irPara(o, vs[+s.value].imagem);
+  },
+  /** abre outra foto olhando para o mesmo lado, quando as duas têm a direção informada */
+  _irPara(o, img) { const w = this.vista(), az = w && w.azimute, d = img.direcao_graus; o.ir(img, az == null || d == null ? {} : { yaw: ((az - d + 180) % 360 + 360) % 360 - 180 }); },
   /** ângulos da vista agora: { yaw, azimute (null sem direção), pitch, hfov } */
   vista() {
     if (!this._v || !this._v.isLoaded()) return null;

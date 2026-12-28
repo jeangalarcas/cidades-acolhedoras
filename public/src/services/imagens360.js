@@ -72,7 +72,7 @@ window.Imagens360 = {
       (g ? '<button class="cdt-b cdt-pri" id="i360-nova">＋ Nova camada</button>' : '') + '</div>' +
       (this._camadas.length ? '<table class="i360-t" id="i360-tab"><thead><tr><th>No mapa</th><th>Camada</th><th>Tipo</th><th>Acesso</th><th>Imagens</th><th>Raio da melhor foto</th><th></th></tr></thead><tbody>' +
         this._camadas.map(c => '<tr data-cid="' + c.id + '"><td><input type="checkbox" data-cmapa="' + c.id + '"' + (this._grupos[c.id] ? ' checked' : '') + ' aria-label="Mostrar ' + E(c.nome) + ' no mapa"></td>' +
-          '<td><i class="i360-cor" style="background:' + this.CORES[c.tipo] + '"></i><b>' + E(c.nome) + '</b>' + (c.descricao ? '<div class="cdt-cinza">' + E(c.descricao) + '</div>' : '') + '</td>' +
+          '<td><i class="i360-cor" style="background:' + this.CORES[c.tipo] + '"></i><b>' + E(c.nome) + '</b>' + (c.versao ? '<div class="cdt-cinza" data-cversao>' + E(c.versao.conjunto) + ' · versão ' + E(this._versao(c.versao)) + '</div>' : '') + (c.descricao ? '<div class="cdt-cinza">' + E(c.descricao) + '</div>' : '') + '</td>' +
           '<td>' + E(this._cfg.tipos[c.tipo]) + '</td><td>' + E(c.acesso === 'perfil' ? 'restrito ao perfil' : c.acesso === 'logado' ? 'usuários do município' : 'público') + '</td>' +
           '<td>' + c.n_imagens + '</td><td>' + c.raio_busca_m.toLocaleString('pt-BR') + ' m</td><td style="white-space:nowrap"><button class="cdt-b" data-cab="' + c.id + '">Abrir</button></td></tr>').join('') + '</tbody></table>'
         : '<div class="cdt-nota">Nenhuma camada de imagens 360° que você possa ver neste município.</div>') +
@@ -83,6 +83,7 @@ window.Imagens360 = {
     if (el.querySelector('#i360-nova')) el.querySelector('#i360-nova').onclick = () => this._formNova();
   },
 
+  _versao(v) { return v.versao + (v.data_ref ? ' (' + v.data_ref.split('-').reverse().join('/') + ')' : ''); },
   _opcoes(obj, sel) { return Object.keys(obj).map(k => '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + this.esc(obj[k]) + '</option>').join(''); },
   _campos(c) {
     const cfg = this._cfg;
@@ -124,6 +125,9 @@ window.Imagens360 = {
       '<label><input type="checkbox" id="i360-mapa"' + (this._grupos[id] ? ' checked' : '') + '> Mostrar no mapa</label>' +
       (g ? '<button class="cdt-b" id="i360-cex">Excluir a camada</button>' : '') + '</div><div id="i360-cconf"></div>' +
       (g ? '<div id="i360-cdados">' + this._campos(c) + '</div><div class="cdt-cinza" id="i360-cest" style="min-height:16px"></div>' : '<div class="cdt-cinza" id="i360-cresumo">' + E(this._cfg.tipos[c.tipo]) + ' · ' + E(this._cfg.acessos[c.acesso]) + ' · raio da melhor foto ' + c.raio_busca_m.toLocaleString('pt-BR') + ' m</div>') + '</div>' +
+      (g ? '<div class="i360-cx"><b>Versão</b> <span class="cdt-cinza">— para guardar mais de um levantamento do mesmo lugar: use o mesmo conjunto nas camadas e um nome de versão para cada levantamento. Camadas com o mesmo conjunto e a mesma versão valem juntas.</span>' +
+        '<div class="i360-lin"><label>Conjunto <input type="text" id="i360-vconj" list="i360-vlista" maxlength="80" style="width:200px" value="' + E(c.versao ? c.versao.conjunto : '') + '" placeholder="ex.: Centro"></label><datalist id="i360-vlista">' + [...new Map(this._camadas.filter(x => x.versao).map(x => [x.versao.conjunto.toLowerCase(), x.versao.conjunto])).values()].map(x => '<option value="' + E(x) + '">').join('') + '</datalist>' +
+        '<label>Versão <input type="text" id="i360-vnome" maxlength="60" style="width:130px" value="' + E(c.versao ? c.versao.versao : '') + '" placeholder="ex.: 2026"></label><label>Data <input type="date" id="i360-vdata" value="' + E((c.versao && c.versao.data_ref) || '') + '"></label><button class="cdt-b" id="i360-vgravar">Gravar a versão</button></div></div>' : '') +
       (g ? '<div class="i360-cx"><b>Enviar imagens 360°</b> <span class="cdt-cinza">— panoramas equiretangulares (largura = 2 × altura) em JPEG, PNG ou WebP, até ' + Math.round(this._cfg.tamanho_max / 1048576) + ' MB cada. ' +
         'A posição vem do GPS gravado na foto; sem GPS, o envio pede o local no mapa.</span>' +
         '<div class="i360-lin"><input type="file" id="i360-arq" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple>' +
@@ -144,6 +148,11 @@ window.Imagens360 = {
     this._avisoPublico(q('#i360-cdados'));
     SalvamentoAutomatico.formulario({ raiz: q('#i360-cdados'), estado: q('#i360-cest'), ler: () => ({ dados: this._lerCampos(q('#i360-cdados')) }),
       salvar: dd => this._req('PUT', '/camada/' + id, dd), aoSalvo: () => { if (this._grupos[id]) this.mostrar(id, true); } });
+    q('#i360-vgravar').onclick = async () => {
+      const dd = { conjunto: q('#i360-vconj').value, versao: q('#i360-vnome').value, data_ref: q('#i360-vdata').value };
+      try { const r = await this._req('PUT', '/camada/' + id + '/versao', dd); await this._camada(id, r.versao ? 'Versão gravada: ' + r.versao.conjunto + ', ' + this._versao(r.versao) + '.' : 'A camada ficou sem versão.'); this._legendaAtualizar(); }
+      catch (e) { this._msg(e.message, true); }
+    };
     q('#i360-env').onclick = () => this._enviar(id, Array.from(q('#i360-arq').files || []), q('#i360-adir').value);
     q('#i360-cex').onclick = () => {
       const cx = q('#i360-cconf');
@@ -283,6 +292,14 @@ window.Imagens360 = {
       const d = L.DomUtil.create('div', 'i360-legenda');
       d.innerHTML = '<b>Imagens 360°</b><br>' + ids.map(id => { const c = this._camadas.find(x => x.id === id); return c ? '<i class="i360-cor" style="background:' + this.CORES[c.tipo] + '"></i>' + E(c.nome) + ' (' + this._grupos[id].getLayers().length + ')' : ''; }).join('<br>') +
         '<br><span style="color:#556">clique num ponto para ver</span>';
+      // conjunto com mais de uma versão: trocar a versão liga as camadas dela e desliga as das outras
+      const chave = x => x.toLowerCase(), conj = new Map(); this._camadas.filter(c => c.versao).forEach(c => { const k = chave(c.versao.conjunto); if (!conj.has(k)) conj.set(k, []); conj.get(k).push(c); });
+      conj.forEach(cs => {
+        const vs = new Map(); cs.forEach(c => { const k = chave(c.versao.versao), v = vs.get(k); if (!v || (!v.data_ref && c.versao.data_ref)) vs.set(k, c.versao); }); const on = cs.find(c => ids.includes(c.id)); if (vs.size < 2 || !on) return;
+        const l = L.DomUtil.create('label', '', d), s = document.createElement('select'); l.style.cssText = 'display:block;margin-top:3px'; l.append(cs[0].versao.conjunto + ': ', s);
+        vs.forEach((v, k) => { const o = document.createElement('option'); o.value = k; o.textContent = this._versao(v); o.selected = k === chave(on.versao.versao); s.appendChild(o); });
+        s.onchange = async () => { for (const c of cs) await this.mostrar(c.id, chave(c.versao.versao) === s.value); };
+      });
       L.DomEvent.disableClickPropagation(d); return d;
     };
     this._legenda.addTo(m);
@@ -291,7 +308,7 @@ window.Imagens360 = {
   /* ── visualizador e melhor foto ────────────────────────────────────────── */
   abrirImagem(img, extra) {
     extra = extra || {};
-    return Visualizador360.abrir({ imagem: img, yaw: extra.yaw, alvo: extra.alvo, link: baixar => this._req('GET', '/imagem/' + img.id + '/link' + (baixar ? '?baixar=1' : '')) });
+    return Visualizador360.abrir({ imagem: img, yaw: extra.yaw, alvo: extra.alvo, vizinhas: () => this._req('GET', '/imagem/' + img.id + '/vizinhas'), ir: (i, e) => this.abrirImagem(i, e), link: baixar => this._req('GET', '/imagem/' + img.id + '/link' + (baixar ? '?baixar=1' : '')) });
   },
   /** abre a melhor foto para o ponto (a mais próxima no raio da camada), olhando para ele quando a direção da foto é conhecida */
   async melhorNoPonto(lat, lon, rotulo) {

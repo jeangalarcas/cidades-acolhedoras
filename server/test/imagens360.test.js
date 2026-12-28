@@ -193,3 +193,18 @@ test('azimute e ângulo do visualizador para olhar o ponto', () => {
   assert.strictEqual(I.yawPara(90, null), null);
   assert.strictEqual(I.yawPara(null, 10), null);
 });
+
+test('vizinhas: a mais próxima de cada rumo, com o ângulo na imagem aberta (F083)', () => {
+  const O = { lon: -51.3, lat: -29.2, direcao: 90, aerea: false }, m = 1 / 111320, P = (n, norte, leste) => ({ n, lat: O.lat + norte * m, lon: O.lon + leste * m / Math.cos(O.lat * Math.PI / 180), dist: Math.hypot(norte, leste) });
+  const l = [P('mesma', 0.2, 0), P('L', 0, 10), P('L longe', 1, 20), P('NE', 20, 20), P('S', -40, 0)], v = I.escolherVizinhas(l, O);
+  assert.deepStrictEqual(v.map(x => [x.n, Math.round(x.azimute), Math.round(x.yaw), Math.round(x.pitch)]), [['L', 90, 0, -14], ['NE', 45, -45, -5], ['S', 180, 90, -4]]);
+  assert.deepStrictEqual(I.escolherVizinhas(l, { ...O, direcao: null, aerea: true }).map(x => [x.yaw, x.pitch]), [[null, 0], [null, 0], [null, 0]]);
+  assert.strictEqual(I.escolherVizinhas([P('a', 0.5, 0)], O).length, 1);
+});
+
+test('versão da camada: conjunto e nome conferidos; os dois vazios tiram a camada do conjunto (F084)', () => {
+  assert.deepStrictEqual(I.conferirVersao({ conjunto: ' Centro ', versao: ' 2026 ', data_ref: '2026-02-28' }), { conjunto: 'Centro', versao: '2026', data_ref: '2026-02-28' });
+  for (const b of [null, {}, { conjunto: ' ', versao: '', data_ref: '2026-01-01' }]) assert.strictEqual(I.conferirVersao(b), null);
+  for (const [b, m] of [[{ versao: '1' }, 'conjunto'], [{ conjunto: 'C', versao: '1' }, 'conjunto'], [{ conjunto: 'C'.repeat(81), versao: '1' }, 'conjunto'], [{ conjunto: 'Centro' }, 'versão'], [{ conjunto: 'Centro', versao: 'v'.repeat(61) }, 'versão'], ...['2026-02-30', '26-01-01', 'x'].map(d => [{ conjunto: 'Centro', versao: '1', data_ref: d }, 'data'])])
+    assert.throws(() => I.conferirVersao(b), e => e.status === 400 && e.message.includes(m), JSON.stringify(b));
+});

@@ -315,6 +315,7 @@
       ctl.addTo(mapa);
     }
     const link360 = id => baixar => pedir('/api/publico/' + IBGE + '/imagens360/imagem/' + id + '/link' + (baixar ? '?baixar=1' : ''));
+    const ver360 = (img, extra) => Visualizador360.abrir(Object.assign({ imagem: img, link: link360(img.id), vizinhas: () => pedir('/api/publico/' + IBGE + '/imagens360/imagem/' + img.id + '/vizinhas'), ir: ver360 }, extra));
     async function mostrar360(id, ligar) {
       if (grupos360[id]) { grupos360[id].remove(); delete grupos360[id]; }
       if (!ligar) return;
@@ -324,7 +325,7 @@
         const g = L.layerGroup();
         j.itens.forEach(i => {
           const mk = L.circleMarker([i.lat, i.lon], { pane: 'i360Pane', radius: 7, color: '#fff', weight: 2, fillColor: CORES360[c.tipo], fillOpacity: 1 }).bindTooltip(esc(i.nome));
-          mk.on('click', ev => { L.DomEvent.stop(ev); Visualizador360.abrir({ imagem: Object.assign({ camada: c }, i), link: link360(i.id) }); });
+          mk.on('click', ev => { L.DomEvent.stop(ev); ver360(Object.assign({ camada: c }, i)); });
           g.addLayer(mk);
         });
         g.addTo(mapa); grupos360[id] = g;
@@ -336,7 +337,7 @@
         const r = await pedir('/api/publico/' + IBGE + '/imagens360/melhor?lon=' + lon.toFixed(7) + '&lat=' + lat.toFixed(7));
         if (!r.imagem) return status('Nenhuma imagem 360° pública perto deste lote.');
         const d = r.distancia_m.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
-        Visualizador360.abrir({ imagem: r.imagem, yaw: r.yaw, link: link360(r.imagem.id),
+        ver360(r.imagem, { yaw: r.yaw,
           alvo: r.azimute_graus == null ? 'foto a menos de 1 m do ponto clicado' : 'foto a ' + d + ' m do ponto clicado' + (r.yaw == null ? ' (a direção da foto não está informada)' : ', vista voltada para ele') });
       } catch (e) { status(e.message); }
     }
