@@ -86,7 +86,7 @@ app.get('/health', (req, res) =>
 );
 
 const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => {
+const servidor = app.listen(PORT, () => {
   console.log(`SGA API rodando na porta ${PORT}`);
   auditoria.iniciarLimpeza();   // a cada hora, apaga as requisições que passaram do prazo de guarda ou do limite de registros
   purgarCacheRelatos();   // C03: tira da CDN as fotos de relatos guardadas quando o bucket era público
@@ -95,4 +95,6 @@ app.listen(PORT, () => {
   // imagens TIFF: a cada minuto, segue a fila de processamento e retoma o que um servidor interrompido deixou pela metade
   setInterval(() => require('./rasterProcesso').seguir(), 60 * 1000).unref();
 });
-
+// o proxy do Render reaproveita conexões paradas por até 120 s, e o Node as fecha em 5 s: a que ele reaproveita bem nessa hora cai (502 de vez em quando).
+// fonte: https://community.render.com/t/some-percentage-of-requests-are-returning-502/281
+servidor.keepAliveTimeout = 125000; servidor.headersTimeout = 130000;
