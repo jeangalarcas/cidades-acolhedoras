@@ -50,6 +50,7 @@ O navegador fala só com o endereço do painel. O Nginx repassa `/api/` para a A
    ```
    - Obrigatórios: `POSTGRES_PASSWORD`, `SUPABASE_URL` e `SUPABASE_ANON_KEY`.
    - Para anexos, fotos e convites: `SUPABASE_SERVICE_KEY`.
+   - Para enviar mais de 500 MB de imagens TIFF: `RASTER_TOTAL_MB`, conforme o espaço contratado.
    - Para os links dos convites e da consulta pública: `SGA_FRONT_URL`, o endereço do painel.
    - O `.env` tem senhas e chaves e nunca vai para o repositório: ele está no `.gitignore`.
 4. Construa as imagens e suba:
@@ -112,7 +113,7 @@ Guarde as cópias fora do servidor.
 
 Ambiente de teste: Ubuntu 24.04, Docker Engine 29.10.1, Docker Compose v5.8.1. Imagens `postgis/postgis:17-3.5` (PostgreSQL 17.5, PostGIS 3.5.2), `node:24-alpine` (Node.js 24.24.0) e `nginx:stable-alpine` (Nginx 1.30.9). O teste `t_docker.py` sobe este `docker-compose.yml` sem mudança e confere:
 
-- todas as migrações de `docker/banco/ordem.txt` aplicadas na criação (54 no teste de 27/12/2026, com a do painel lateral da feição das camadas do município), PostGIS no esquema `extensions`, e nenhuma migração aplicada de novo quando os contêineres são recriados;
+- todas as migrações de `docker/banco/ordem.txt` aplicadas na criação (55 no teste de 27/12/2026, com a do painel lateral da feição das camadas do município), PostGIS no esquema `extensions`, e nenhuma migração aplicada de novo quando os contêineres são recriados;
 - a API sem usuário root e saudável;
 - os endereços trocados no painel;
 - `/api/` pelo Nginx, com o IP do navegador na auditoria (um `X-Forwarded-For` falso mandado pelo navegador é ignorado);
