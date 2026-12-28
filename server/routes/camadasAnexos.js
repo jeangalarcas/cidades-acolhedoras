@@ -13,7 +13,7 @@
  * transação. Excluir a camada apaga os arquivos dela (routes/camadasVetoriais.js). Não saem na consulta pública nem na exportação.
  */
 const express = require('express');
-const multer = require('multer');
+const envio = require('../envio');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin } = require('../auth');
@@ -24,7 +24,7 @@ const { rota, numero, quem, exigirLer, camadaDe, feicaoDe, anotar, transacao, po
 
 const { erroHttp } = C;
 const MAX_POR_FEICAO = 30;          // o mesmo limite dos anexos do cadastro
-const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 4, fieldSize: 2000 } }).single('arquivo');
+const upload = envio({ files: 1, fileSize: A.TAMANHO_MAX, fields: 4, fieldSize: 2000 }).single('arquivo');
 const COLS = 'id, nome, tipo, tamanho, descricao, enviado_por_email, enviado_em';
 const saida = r => Object.assign(r, { id: Number(r.id) });
 

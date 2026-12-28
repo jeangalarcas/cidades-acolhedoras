@@ -11,7 +11,7 @@
  * Sem a migração 2026-12-18_temas_e_anexos.sql as rotas respondem 503 e nada é gravado.
  */
 const express = require('express');
-const multer = require('multer');
+const envio = require('../envio');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
@@ -20,7 +20,7 @@ const A = require('../armazenamento');
 
 const TABELAS = { lotes: 'cad_lotes', quadras: 'cad_quadras', logradouros: 'cad_logradouros', edificacoes: 'cad_edificacoes', secoes: 'cad_secoes', rural: 'rur_imoveis' };
 const MAX_POR_FEICAO = 30;
-const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: A.TAMANHO_MAX, fields: 8, fieldSize: 2000 } });
+const upload = envio({ files: 1, fileSize: A.TAMANHO_MAX, fields: 8, fieldSize: 2000 });
 
 function ibgeDe(req, res) {
   const s = String(req.params.ibge || '');
