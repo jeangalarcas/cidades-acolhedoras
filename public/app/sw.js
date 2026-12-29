@@ -1,6 +1,6 @@
 /* SGA Cidadão — service worker: casca offline; API sempre pela rede */
-const CACHE = 'sga-cidadao-v21'; /* v21: a foto enviada com rede leva a chave do envio (25/12/2026) */
-const SHELL = ['/app/', '/app/servicos.js', '/app/recOffline.js', '/app/recFundo.js', '/app/recBackup.js', '/app/servidor.js', '/app/conta.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
+const CACHE = 'sga-cidadao-v22'; /* v22: árvores e postes em campo (29/12/2026) */
+const SHELL = ['/app/', '/app/servicos.js', '/app/recOffline.js', '/app/recFundo.js', '/app/recBackup.js', '/app/campo.js', '/app/servidor.js', '/app/conta.js', '/app/manifest.webmanifest', '/app/icon-192.png', '/app/icon-512.png'];
 /* A biblioteca do mapa (Leaflet, do unpkg) também fica guardada, para o mapa do plano de recadastramento abrir sem rede (F145).
    Se o unpkg não responder na instalação, o aplicativo instala assim mesmo e guarda a biblioteca no primeiro uso. */
 const MAPA = ['https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'];

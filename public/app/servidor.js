@@ -46,12 +46,13 @@
     topo.innerHTML = '<div class="card"><h2>🏛️ Área do servidor</h2><div class="aviso" id="v-quem">Conectado como <b>' + E(s.email || '') + '</b></div>' +
       '<label>Município</label><select id="v-mun"><option value="">Selecione o município…</option>' + az.map(m => '<option value="' + m.cod_ibge + '"' + (String(atual) === String(m.cod_ibge) ? ' selected' : '') + '>' + E(m.nome) + '</option>').join('') + '</select>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px"><button class="btn btn-p" id="v-aba-sol" style="padding:9px">Solicitações</button><button class="btn btn-s" id="v-aba-novo" style="padding:9px">Novo pedido</button>' +
-      '<button class="btn btn-s" id="v-aba-rec" style="padding:9px">🧭 Recadastramento</button><button class="btn btn-s" id="v-sair" style="padding:9px">Sair</button></div></div>';
+      '<button class="btn btn-s" id="v-aba-rec" style="padding:9px">🧭 Recadastramento</button><button class="btn btn-s" id="v-aba-campo" style="padding:9px">🌳 Árvores e postes</button><button class="btn btn-s" id="v-sair" style="padding:9px;grid-column:1/-1">Sair</button></div></div>';
     document.getElementById('v-sair').onclick = () => { localStorage.removeItem('sga_session'); V.ibge = null; srvInicio(); };
     document.getElementById('v-mun').onchange = e => { V.ibge = e.target.value; localStorage.setItem('sga_srv_mun', V.ibge); abrirAba(V.aba); };
     document.getElementById('v-aba-sol').onclick = () => abrirAba('sol');
     document.getElementById('v-aba-novo').onclick = () => abrirAba('novo');
     document.getElementById('v-aba-rec').onclick = () => abrirAba('rec');
+    document.getElementById('v-aba-campo').onclick = () => abrirAba('campo');
     V.ibge = document.getElementById('v-mun').value || null;
     mostrar('t-srv'); abrirAba(V.aba);
   };
@@ -66,9 +67,11 @@
   };
   function abrirAba(aba) {
     V.aba = aba;
-    ['sol', 'novo', 'rec'].forEach(k => { const b = document.getElementById('v-aba-' + k); if (b) b.className = 'btn ' + (k === aba ? 'btn-p' : 'btn-s'); });
+    ['sol', 'novo', 'rec', 'campo'].forEach(k => { const b = document.getElementById('v-aba-' + k); if (b) b.className = 'btn ' + (k === aba ? 'btn-p' : 'btn-s'); });
     if (aba !== 'rec') recParar();
+    if (aba !== 'campo') sgaCampo.parar();
     const corpo = document.getElementById('v-corpo'); svcErro('v-erro');
+    if (aba === 'campo') return sgaCampo.abrir(corpo, V.ibge);          // árvores e postes (F151), em campo.js
     if (!V.ibge) { corpo.innerHTML = '<div class="aviso">Escolha o município.</div>'; return; }
     if (aba === 'novo') return novoPedido(corpo);
     if (aba === 'rec') return recPlanos(corpo);
@@ -862,12 +865,14 @@
   function guardadosLigar(raiz, lista) { raiz.querySelectorAll('[data-voff]').forEach(c => { c.onclick = () => recGuardado(lista[+c.dataset.voff]); }); }
   /** sem sessão: o que este aparelho guarda — envios à espera (de quem) e os planos do último login, que abrem sem rede */
   async function semSessao() {
-    const off = OFF(), eu = quemSou(); if (!off) return;
+    sgaCampo.parar(); const off = OFF(), eu = quemSou(); if (!off) return;
     let lista = [], donos = {}; try { donos = await off.filaPorDono(); if (eu) lista = await off.planosDe(eu); } catch (_) { return; }
+    const campo = await sgaCampo.porDono(); Object.keys(campo).forEach(e => { donos[e] = (donos[e] || 0) + campo[e]; });          // árvores e postes também esperam o envio
     const el = document.getElementById('v-semsessao'), n = Object.keys(donos).sort(); if (!el) return;
     el.innerHTML = (n.length ? '<div class="card aviso" id="v-offpend" style="color:#8a5a00">⏳ Há registros guardados neste aparelho aguardando envio: ' + n.map(e => '<b>' + donos[e] + '</b> de ' + E(e)).join('; ') + '. Entre com o mesmo usuário para enviar.</div>' : '') +
       (lista.length ? guardadosHtml(lista, '📴 Sem sinal? Estes planos de <b>' + E(eu) + '</b> estão guardados neste aparelho e abrem sem login. O que você marcar fica guardado e só é enviado depois que você entrar.') : '');
     guardadosLigar(el, lista);
+    const c = document.createElement('div'); c.id = 'v-offcampo'; el.appendChild(c); if (eu) sgaCampo.guardadas(c, document.getElementById('v-corpo'));
   }
   /** grava a cópia do plano aberto no aparelho; sinc = acabou de vir do servidor (marca a hora da cópia) */
   async function copiaGravar(sinc) {
@@ -1095,15 +1100,17 @@
     let pend = 0; try { pend = (await off.filaDe(eu)).filter(x => x.estado === 'pendente').length; } catch (_) { return null; }
     if (!pend) return null;
     if (!sessao()) { filaTela('Entre de novo para enviar o que está guardado.'); return null; }
+    // se outra pessoa entrar neste aparelho no meio do envio, o que falta não segue com o login dela
+    const seu = (...a) => { if (quemSou() !== eu) throw Object.assign(new Error('outra pessoa entrou neste aparelho'), { status: 401 }); return recReq(...a); };
     const r = await off.filaEnviar(eu, async it => {
-      if (it.tipo === 'auditoria') return recReq(it.ibge, 'POST', '/plano/' + it.plano_id + '/lote/' + it.lote_id + '/auditoria', Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em } }));
-      if (it.tipo !== 'foto') return recReq(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id + (it.tipo === 'bic' ? '/bic' : ''), Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } }));
+      if (it.tipo === 'auditoria') return seu(it.ibge, 'POST', '/plano/' + it.plano_id + '/lote/' + it.lote_id + '/auditoria', Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em } }));
+      if (it.tipo !== 'foto') return seu(it.ibge, 'PUT', '/plano/' + it.plano_id + '/lote/' + it.lote_id + (it.tipo === 'bic' ? '/bic' : ''), Object.assign({}, it.corpo, { offline: { chave: it.chave, feito_em: it.feito_em, forcar: !!it.forcar } }));
       const f = await off.fotoLer(it.chave);
       if (!f) throw Object.assign(new Error('a imagem desta foto não está mais guardada no aparelho'), { status: 410 });
       const fd = new FormData(); fd.append('arquivo', new Blob([f.dados], { type: f.tipo }), 'foto.jpg');
       Object.keys(it.corpo).forEach(k => { if (it.corpo[k] != null && it.corpo[k] !== '') fd.append(k, it.corpo[k]); });
       fd.append('offline_chave', it.chave); fd.append('offline_feito_em', it.feito_em);
-      return recReq(it.ibge, 'POST', '/plano/' + it.plano_id + '/lote/' + it.lote_id + '/fotos', fd);
+      return seu(it.ibge, 'POST', '/plano/' + it.plano_id + '/lote/' + it.lote_id + '/fotos', fd);
     });
     const p = r.parou;
     r.msg = ((r.enviados ? 'Enviado: ' + r.enviados + (r.enviados === 1 ? ' registro. ' : ' registros. ') : '') + (r.recusados ? r.recusados + (r.recusados === 1 ? ' não foi aceito' : ' não foram aceitos') + ': veja acima. ' : '') +
@@ -1457,4 +1464,5 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) trjEnviar(); });
 
   if (location.hash === '#servidor') setTimeout(() => { history.replaceState(null, '', location.pathname); srvInicio(); }, 0);
+  window.srvFerramentas = { sessao, quemSou, quando, fotoReduzida, persistir };          // usado por campo.js
 })();
