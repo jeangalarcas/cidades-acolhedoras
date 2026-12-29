@@ -797,9 +797,11 @@ const CamadasMapa = {
   // Desenha a vista num canvas, plano por plano, na posição em que cada peça está na
   // tela: imagens dos mapas base (com os ajustes e o comparador), vetores (SVG ou
   // canvas do Leaflet), marcadores e rótulos. Controles e popups ficam fora.
-  async gerarPNG() {
+  // op (croqui de localização): k = pontos da imagem por ponto da tela; semFaixa = sem a faixa de título e créditos
+  async gerarPNG(op) {
+    op = op || {};
     const m = this._map, el = m.getContainer(), R = el.getBoundingClientRect();
-    const k = Math.min(2, window.devicePixelRatio || 1), W = Math.round(R.width), H = Math.round(R.height), faixa = 34;
+    const k = op.k || Math.min(2, window.devicePixelRatio || 1), W = Math.round(R.width), H = Math.round(R.height), faixa = op.semFaixa ? 0 : 34;
     const cv = document.createElement('canvas'); cv.width = W * k; cv.height = (H + faixa) * k;
     const cx = cv.getContext('2d'); cx.scale(k, k);
     cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, W, H + faixa);
@@ -872,6 +874,7 @@ const CamadasMapa = {
     cx.restore();
 
     // faixa com título, data, escala e créditos dos mapas base
+    if (!op.semFaixa) {
     cx.fillStyle = '#1b2a22'; cx.textAlign = 'left'; cx.textBaseline = 'middle';
     const mun = (window.SGA && SGA.config && SGA.config.municipioAtivo) ? SGA.config.municipioAtivo.nome : 'Rio Grande do Sul';
     const esc = window.FerramentasMapa && FerramentasMapa._map ? Math.round(FerramentasMapa.escalaNumerica() / 100) * 100 : null;
@@ -880,6 +883,7 @@ const CamadasMapa = {
     const creditos = [this._baseAtual(), this._cmpCamada].filter(Boolean).map(b => (b.options.attribution || '').replace(/<[^>]+>/g, '')).filter(Boolean).join(' · ');
     cx.font = '10px system-ui, sans-serif'; cx.fillStyle = '#555';
     cx.fillText(creditos.slice(0, Math.floor(W / 5.2)), 8, H + faixa * 0.74);
+    }
     return await new Promise((ok, falha) => {
       try { cv.toBlob(bl => bl ? ok(bl) : falha(new Error('o navegador não gerou a imagem')), 'image/png'); }
       catch (e) { falha(new Error('um dos mapas base não permite cópia da imagem')); }
