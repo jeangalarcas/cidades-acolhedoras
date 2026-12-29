@@ -61,3 +61,4 @@
 2026-12-28_painel_indicadores.sql
 2026-12-28_imagens_360_versoes.sql
 2026-12-28_patrimonio_publico.sql
+2026-12-28_api_integracao.sql

@@ -232,3 +232,4 @@ router.get('/:ibge/viabilidade/ponto', exigirLogin, async (req, res) => {
 });
 
 module.exports = router;
+module.exports._consultar = consultar;                // usado pela API de integração (routes/integracao.js)
