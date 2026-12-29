@@ -33,14 +33,13 @@ window.ProcessoDigital = {
   _css() {
     if (document.getElementById('prc-css')) return;
     const s = document.createElement('style'); s.id = 'prc-css';
-    s.textContent = ['.cdt-folha{width:min(1140px,calc(100% - 24px));padding:14px 16px}', '.prc-abas{display:flex;gap:4px;margin:2px 0 8px;flex-wrap:wrap}', '.prc-abas button.on{background:#244a7a;color:#fff}',
+    s.textContent = window.CadastroMapa.escopo('#prc-modal', ['.cdt-folha{width:min(1140px,calc(100% - 24px));padding:14px 16px}', '.prc-abas{display:flex;gap:4px;margin:2px 0 8px;flex-wrap:wrap}', '.prc-abas button.on{background:#244a7a;color:#fff}',
       '.prc-cx{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin:8px 0}', 'table.prc-t{border-collapse:collapse;width:100%;font-size:12.5px}', '.prc-t th,.prc-t td{border-bottom:1px solid #e3e7e5;padding:3px 6px;text-align:left;vertical-align:top}',
       '.prc-t th{background:#f4f6f5}', '.prc-lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}', 'input[type=text],select,textarea{padding:4px 6px;border:1px solid #bbb;border-radius:4px;font:inherit}',
       '.prc-cor{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:middle;border:1px solid #888}', '.prc-ed{display:flex;gap:10px;align-items:stretch}',
       '#prc-canvas{flex:1;height:480px;border:1px solid #c9d1cd;border-radius:6px;background:#fff;position:relative}', '#prc-props{width:290px;flex:none;border:1px solid #d5dbd8;border-radius:6px;padding:8px;font-size:12.5px;overflow:auto;max-height:480px}',
       '#prc-props label{display:block;margin:5px 0}', '.prc-err{color:#b23b00}', '.prc-av{color:#8a6100}', '.prc-campo{border:1px solid #e0e4e2;border-radius:5px;padding:6px 8px;margin:5px 0;background:#fafbfa}',
-      '.prc-form .prc-q{margin:8px 0}', '.prc-form .prc-q>label{font-weight:600;display:block;margin-bottom:3px}', '.prc-form .prc-e{color:#b23b00;font-size:12px}', '.prc-ico{width:20px;height:20px;object-fit:contain;vertical-align:middle}']
-      .map(r => '#prc-modal ' + r).join('');
+      '.prc-form .prc-q{margin:8px 0}', '.prc-form .prc-q>label{font-weight:600;display:block;margin-bottom:3px}', '.prc-form .prc-e{color:#b23b00;font-size:12px}', '.prc-ico{width:20px;height:20px;object-fit:contain;vertical-align:middle}']);
     document.head.appendChild(s);
   },
   _carregar(url, tipo) {

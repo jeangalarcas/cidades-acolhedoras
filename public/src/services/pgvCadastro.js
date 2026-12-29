@@ -45,12 +45,11 @@ window.PgvCadastro = {
   _css() {
     if (document.getElementById('pgv-css')) return;
     const s = document.createElement('style'); s.id = 'pgv-css';
-    s.textContent = ['.pgv-abas{display:flex;gap:4px;margin:4px 0 8px}', '.pgv-abas button.on{background:#1d4f8f;color:#fff}', '.pgv-caixa{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin:8px 0}',
+    s.textContent = window.CadastroMapa.escopo('#pgv-modal', ['.pgv-abas{display:flex;gap:4px;margin:4px 0 8px}', '.pgv-abas button.on{background:#1d4f8f;color:#fff}', '.pgv-caixa{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin:8px 0}',
       'table.pgv-t{border-collapse:collapse;width:100%;font-size:12.5px}', '.pgv-t th,.pgv-t td{border-bottom:1px solid #e3e7e5;padding:3px 6px;text-align:left;vertical-align:top}', '.pgv-t th{background:#f4f6f5;position:sticky;top:0}',
       '.pgv-t td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}', 'select,input[type=text],input[type=date],input[type=number]{padding:4px 6px;border:1px solid #bbb;border-radius:4px;font:inherit}',
       '.pgv-rol{max-height:240px;overflow:auto}', '.pgv-sit{display:inline-block;padding:0 6px;border-radius:9px;color:#fff;font-size:11.5px}', '.pgv-esp{color:#b23b00;font-weight:600}', '.pgv-eq{font:600 14px/1.4 ui-monospace,Consolas,monospace}',
-      '.pgv-lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}', '.pgv-leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin:2px 0 4px}', '.pgv-leg i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}']
-      .map(r => '#pgv-modal ' + r).join('') + '.pgv-mk{width:12px;height:12px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45)}.pgv-polo{font:700 20px/20px system-ui;color:#7a1fa2;text-shadow:0 0 3px #fff,0 0 3px #fff;text-align:center}';
+      '.pgv-lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}', '.pgv-leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin:2px 0 4px}', '.pgv-leg i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}']) + '.pgv-mk{width:12px;height:12px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45)}.pgv-polo{font:700 20px/20px system-ui;color:#7a1fa2;text-shadow:0 0 3px #fff,0 0 3px #fff;text-align:center}';
     document.head.appendChild(s);
   },
 

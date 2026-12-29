@@ -28,11 +28,11 @@ window.MesclagemCadastro = {
     this._s = null;
     let d = document.getElementById('mcl-modal'); if (d) d.remove();
     d = document.createElement('div'); d.id = 'mcl-modal'; d.className = 'cdt-modal'; document.body.appendChild(d);
-    const st = document.createElement('style'); st.textContent = ['.imc-passo{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin:8px 0}', '.imc-passo h4{margin:0 0 6px;font-size:13.5px}',
+    const st = document.createElement('style'); st.textContent = window.CadastroMapa.escopo('#mcl-modal', ['.imc-passo{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin:8px 0}', '.imc-passo h4{margin:0 0 6px;font-size:13.5px}',
       'table{border-collapse:collapse;width:100%;font-size:12.5px}', 'th,td{border-bottom:1px solid #e3e7e5;padding:4px 6px;text-align:left;vertical-align:top}', 'th{background:#f4f6f5}',
       'select,input[type=text]{padding:4px 6px;border:1px solid #bbb;border-radius:4px;font:inherit}', '.imc-msg{font-size:12.5px;min-height:16px;color:#1f6f43;margin:4px 0}', '.imc-msg.erro{color:#b23b00}',
       '.imc-barra{height:8px;background:#e3e7e5;border-radius:4px;overflow:hidden;margin:6px 0}', '.imc-barra i{display:block;height:100%;background:#257de0;width:0}', '.imc-n{font-variant-numeric:tabular-nums}', '.imc-cinza{color:#667}',
-      '.mcl-tab{max-height:220px;overflow:auto}', '.mcl-de{color:#b23b00}', '.mcl-para{color:#1f6f43}'].map(r => '#mcl-modal ' + r).join('');
+      '.mcl-tab{max-height:220px;overflow:auto}', '.mcl-de{color:#b23b00}', '.mcl-para{color:#1f6f43}']);
     d.appendChild(st);
     const j = document.createElement('div'); j.className = 'cdt-jan'; d.appendChild(j);
     j.innerHTML = '<div class="cdt-barra"><b>Mesclar planilha no cadastro</b><span style="flex:1"></span><button class="cdt-b" id="mcl-fechar">Fechar</button></div><div class="cdt-folha">' +
