@@ -6,6 +6,7 @@
  *   GET  /                               o módulo (campos, tipos de chamado), o que a pessoa pode e os totais
  *   GET  /itens?bbox=                    até 3.000 itens que tocam a área, em GeoJSON · GET /itens/lista?q&retirados&apos  100 por vez
  *   GET  /perto?lon&lat                  o lote no ponto (ou o mais próximo, até 20 m) e o logradouro mais próximo (até 50 m), para sugerir o vínculo e o endereço
+ *   GET  /area?bbox=                     tudo dos itens da área (até 3.000), com os chamados em andamento, para o aplicativo guardar no aparelho
  *   GET, PUT, DELETE /item/:id · POST /itens { codigo, endereco, observacao, dados, lote_id, lon, lat }
  *   GET  /chamados?situacao&tipo · GET /chamado/:id · POST /chamados · PUT /chamado/:id/recusar { motivo }
  *   GET  /ordens?situacao · GET /ordem/:id · POST /ordens { chamados, equipe, prevista_para, observacao } · PUT /ordem/:id/concluir · PUT /ordem/:id/cancelar { motivo }
@@ -14,7 +15,8 @@
  *   GET  /relatorio?de&ate               itens por espécie ou lâmpada, chamados por tipo e situação, e o tempo médio até o serviço feito
  *
  * Solicitante e contato do chamado são dado pessoal: só o administrador e os técnicos responsáveis informam e veem, e a consulta fica registrada. Nada daqui sai na
- * consulta pública. A numeração de chamados e ordens é uma sequência por município e módulo.
+ * consulta pública. O aplicativo de campo (F151: Nova Prata NP45) manda em cada gravação o objeto offline { chave, feito_em, forcar }, como no recadastramento: a mesma chave
+ * não grava duas vezes, e a correção de um item que mudou no servidor depois de visto_em volta com 409 e conflito. A numeração de chamados e ordens é uma sequência por município e módulo.
  */
 const express = require('express');
 const router = express.Router();
@@ -25,18 +27,19 @@ const PERM = require('../permissoes');
 const A = require('../armazenamento');
 const BIC = require('./bic');
 const { dia } = require('../patrimonio');
+const { conferirOffline } = require('../recadastramentoOffline');
 const M = require('../manutencao');
 
 const { erroHttp } = M, X = 'extensions.', MAX_MAPA = 3000, PAGINA = 100;
 const hoje = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const quem = req => (req.usuario.email ? String(req.usuario.email).toLowerCase() : null);
 const q0 = (s, p) => db.query(s, p);
-const upload = envio({ files: 1, fileSize: A.TAMANHO_MAX, fields: 2, fieldSize: 500 }).single('arquivo');
+const upload = envio({ files: 1, fileSize: A.TAMANHO_MAX, fields: 3, fieldSize: 500 }).single('arquivo');
 const PONTO = (a, b) => `${X}ST_SetSRID(${X}ST_MakePoint($${a}::float8, $${b}::float8), 4674)`;
 const LL = t => `${X}ST_X(${t}.geom) AS lon, ${X}ST_Y(${t}.geom) AS lat`, DIA = (c, n) => `to_char(${c}, 'YYYY-MM-DD') AS ${n || c.split('.').pop()}`;
 
 function falha(res, e) {
-  if (e && e.status) return res.status(e.status).json({ erro: e.message });
+  if (e && e.status) return res.status(e.status).json(Object.assign({ erro: e.message }, e.conflito ? { conflito: true } : {}));
   if (e && e.code === '42P01' && /"mnt_/.test(e.message)) return res.status(503).json({ erro: 'este módulo ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '23505') return res.status(409).json({ erro: e.constraint === 'mnt_itens_codigo' ? 'já existe um item com esse código' : e.constraint === 'mnt_materiais_nome' ? 'já existe um material com esse nome' : 'registro repetido' });
   console.error('[manutencao]', e && e.message);
@@ -59,6 +62,17 @@ async function transacao(fn) {
   finally { cli.release(); }
 }
 const anotar = (q, req, item, acao, detalhe) => q('INSERT INTO mnt_historico (item_id, acao, detalhe, por_email) VALUES ($1, $2, $3, $4)', [item, acao, detalhe || null, quem(req)]);
+const doAparelho = o => (o ? 'pelo aplicativo, em ' + new Date(o.feito_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : null);
+/** grava uma vez só por chave do aparelho; o reenvio recebe a resposta da primeira vez */
+async function umaVez(q, req, c, alvo, off, fazer) {
+  if (!off) return fazer();
+  const n = await q('INSERT INTO mnt_envios (chave, cod_ibge, modulo, alvo, feito_em, por_email) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (chave) DO NOTHING RETURNING chave', [off.chave, c.ibge, c.m, alvo, off.feito_em, quem(req)]);
+  if (!n.rows[0]) {
+    const r = (await q('SELECT resposta FROM mnt_envios WHERE chave = $1 AND cod_ibge = $2 AND modulo = $3 AND alvo = $4 AND por_email IS NOT DISTINCT FROM $5', [off.chave, c.ibge, c.m, alvo, quem(req)])).rows[0];
+    if (!r) throw erroHttp(409, 'esta chave de envio já foi usada'); return Object.assign({}, r.resposta, { repetido: true });
+  }
+  const r = await fazer(); await q('UPDATE mnt_envios SET resposta = $2 WHERE chave = $1', [off.chave, JSON.stringify(r)]); return r;
+}
 const motivoDe = b => { const t = String((b || {}).motivo || '').replace(/\s+/g, ' ').trim(); if (t.length < 5 || t.length > 300) throw erroHttp(400, 'informe o motivo (de 5 a 300 caracteres)'); return t; };
 /** próximo número da sequência; a trava dura até o fim da transação */
 async function proximo(q, tabela, c) {
@@ -86,6 +100,7 @@ async function perto(ibge, lon, lat) {
           ORDER BY ${X}ST_Distance(geom::${X}geography, ${PONTO(2, 3)}::${X}geography) LIMIT 1`, [ibge, lon, lat])]);
   return { lote: l.rows[0] || null, logradouro: r.rows[0] ? r.rows[0].nome : null };
 }
+const loteDoPonto = async (ibge, x, y) => { const l = (await perto(ibge, x, y)).lote; return l ? l.id : null; };
 const pontoObrigatorio = b => { const p = M.pontoDe(b || {}); if (!p) throw erroHttp(400, 'marque o lugar no mapa'); return p; };
 
 router.get('/:ibge/:modulo', rota(false, async (req, res, c) => {
@@ -93,8 +108,14 @@ router.get('/:ibge/:modulo', rota(false, async (req, res, c) => {
   const [itens, abertos, ordens] = await Promise.all([n('SELECT count(*)::int AS n FROM mnt_itens WHERE cod_ibge = $1 AND modulo = $2 AND excluido_em IS NULL AND retirado_em IS NULL', k), n(`SELECT count(*)::int AS n FROM mnt_chamados WHERE cod_ibge = $1 AND modulo = $2 AND situacao = 'aberto'`, k), n(`SELECT count(*)::int AS n FROM mnt_ordens WHERE cod_ibge = $1 AND modulo = $2 AND situacao = 'aberta'`, k)]);
   res.json({ habilitado: true, modulo: c.mod, prioridades: M.PRIORIDADES, sit_chamado: M.SIT_CHAMADO, sit_ordem: M.SIT_ORDEM, max_fotos: M.MAX_FOTOS, hoje: hoje(), grava: await PERM.pode(req, c.ibge, c.mod.recurso), pessoais: await BIC.vePessoais(req.usuario, c.ibge), totais: { itens, abertos, ordens } });
 }));
+const caixaDe = v => { const b = String(v || '').split(',').map(Number); if (b.length !== 4 || !b.every(Number.isFinite) || !(b[0] < b[2] && b[1] < b[3])) throw erroHttp(400, 'bbox inválido (oeste,sul,leste,norte)'); return b; };
+router.get('/:ibge/:modulo/area', rota(false, async (req, res, c) => {
+  const { rows } = await q0(`SELECT ${ITEM}, i.observacao, i.atualizado_em, coalesce((SELECT json_agg(json_build_object('numero', h.numero, 'tipo', h.tipo, 'prioridade', h.prioridade, 'situacao', h.situacao, 'descricao', h.descricao) ORDER BY h.id) FROM mnt_chamados h WHERE h.item_id = i.id AND h.situacao IN ('aberto', 'em_ordem')), '[]') AS chamados
+      FROM mnt_itens i WHERE i.cod_ibge = $1 AND i.modulo = $2 AND i.excluido_em IS NULL AND i.retirado_em IS NULL AND i.geom OPERATOR(${X}&&) ${X}ST_MakeEnvelope($3, $4, $5, $6, 4674) ORDER BY i.id LIMIT ${MAX_MAPA + 1}`, [c.ibge, c.m, ...caixaDe(req.query.bbox)]);
+  const truncado = rows.length > MAX_MAPA; if (truncado) rows.length = MAX_MAPA; res.json({ truncado, itens: rows });
+}));
 router.get('/:ibge/:modulo/itens', rota(false, async (req, res, c) => {
-  const b = String(req.query.bbox || '').split(',').map(Number); if (b.length !== 4 || !b.every(Number.isFinite) || !(b[0] < b[2] && b[1] < b[3])) throw erroHttp(400, 'bbox inválido (oeste,sul,leste,norte)');
+  const b = caixaDe(req.query.bbox);
   const { rows } = await q0(`SELECT ${ITEM}, (SELECT count(*)::int FROM mnt_chamados h WHERE h.item_id = i.id AND h.situacao IN ('aberto', 'em_ordem')) AS chamados
       FROM mnt_itens i WHERE i.cod_ibge = $1 AND i.modulo = $2 AND i.excluido_em IS NULL AND i.retirado_em IS NULL AND i.geom OPERATOR(${X}&&) ${X}ST_MakeEnvelope($3, $4, $5, $6, 4674) ORDER BY i.id LIMIT ${MAX_MAPA + 1}`, [c.ibge, c.m, ...b]);
   const truncado = rows.length > MAX_MAPA; if (truncado) rows.length = MAX_MAPA;
@@ -116,24 +137,27 @@ router.get('/:ibge/:modulo/item/:id', rota(false, async (req, res, c) => {
   res.json(Object.assign(i, { fotos: f, historico: h.rows, chamados: k.rows }));
 }));
 router.post('/:ibge/:modulo/itens', rota(true, async (req, res, c) => {
-  const d = M.conferirItem(c.mod, req.body, hoje()), [x, y] = pontoObrigatorio(req.body), lote = await loteOk(c.ibge, req.body.lote_id);
-  const id = await transacao(async q => {
+  const d = M.conferirItem(c.mod, req.body, hoje()), [x, y] = pontoObrigatorio(req.body), off = conferirOffline(req.body.offline, Date.now());
+  const lote = off && req.body.lote_id === undefined ? await loteDoPonto(c.ibge, x, y) : await loteOk(c.ibge, req.body.lote_id);          // em campo, sem rede, o aparelho não sabe o lote
+  const r = await transacao(q => umaVez(q, req, c, 'item', off, async () => {
     const r = await q(`INSERT INTO mnt_itens (cod_ibge, modulo, codigo, endereco, observacao, dados, lote_id, geom, criado_por_email, atualizado_por_email) VALUES ($1, $2, $3, $4, $5, $6, $7, ${PONTO(8, 9)}, $10, $10) RETURNING id`, [c.ibge, c.m, d.codigo, d.endereco, d.observacao, JSON.stringify(d.dados), lote, x, y, quem(req)]);
-    await anotar(q, req, r.rows[0].id, 'cadastro'); return Number(r.rows[0].id);
-  });
-  res.status(201).json({ id });
+    await anotar(q, req, r.rows[0].id, 'cadastro', doAparelho(off)); return { id: Number(r.rows[0].id) };
+  }));
+  res.status(201).json(r);
 }));
 router.put('/:ibge/:modulo/item/:id', rota(true, async (req, res, c) => {
-  const d = M.conferirItem(c.mod, req.body, hoje()), p = M.pontoDe(req.body || {}), lote = await loteOk(c.ibge, (req.body || {}).lote_id);
-  await transacao(async q => {
+  const d = M.conferirItem(c.mod, req.body, hoje()), p = M.pontoDe(req.body || {}), b = req.body || {}, off = conferirOffline(b.offline, Date.now()), lote = await loteOk(c.ibge, b.lote_id);
+  const r = await transacao(q => umaVez(q, req, c, 'correcao', off, async () => {
     await itemDe(q, c, c.id, true);
-    const a = (await q('SELECT codigo, endereco, observacao, dados, lote_id::float8 AS lote_id FROM mnt_itens WHERE id = $1', [c.id])).rows[0];
+    const a = (await q('SELECT codigo, endereco, observacao, dados, lote_id::float8 AS lote_id, atualizado_em FROM mnt_itens WHERE id = $1', [c.id])).rows[0];
+    if (off && !off.forcar && new Date(b.visto_em || 0).getTime() !== new Date(a.atualizado_em).getTime()) throw Object.assign(erroHttp(409, 'o cadastro mudou no servidor depois que o aparelho o leu'), { conflito: true });
     await q('UPDATE mnt_itens SET codigo = $2, endereco = $3, observacao = $4, dados = $5, lote_id = $6, atualizado_por_email = $7, atualizado_em = now() WHERE id = $1', [c.id, d.codigo, d.endereco, d.observacao, JSON.stringify(d.dados), lote, quem(req)]);
     if (p) await q(`UPDATE mnt_itens SET geom = ${PONTO(2, 3)} WHERE id = $1`, [c.id, p[0], p[1]]);
     const m = [['código', a.codigo, d.codigo], ['endereço', a.endereco, d.endereco], ['observação', a.observacao, d.observacao], ['lote vinculado', a.lote_id, lote]].concat(c.mod.campos.map(k => [k.rotulo, a.dados[k.chave], d.dados[k.chave]])).filter(k => (k[1] == null ? null : k[1]) !== (k[2] == null ? null : k[2])).map(k => k[0]).concat(p ? ['lugar no mapa'] : []);
-    if (m.length) await anotar(q, req, c.id, 'dados alterados', m.join(', '));
-  });
-  res.json({ id: c.id });
+    if (m.length) await anotar(q, req, c.id, 'dados alterados', [m.join(', '), doAparelho(off)].filter(Boolean).join(' · '));
+    return { id: c.id };
+  }));
+  res.json(r);
 }));
 router.delete('/:ibge/:modulo/item/:id', rota(true, async (req, res, c) => {
   const motivo = motivoDe(req.body);
@@ -165,16 +189,17 @@ router.get('/:ibge/:modulo/chamado/:id', rota(false, async (req, res, c) => {
 router.post('/:ibge/:modulo/chamados', rota(true, async (req, res, c) => {
   const d = M.conferirChamado(c.mod, req.body); if ((d.solicitante || d.contato) && !(await BIC.vePessoais(req.usuario, c.ibge))) throw erroHttp(403, 'só o administrador e os técnicos responsáveis informam o solicitante');
   const rua = d.ponto ? (await perto(c.ibge, d.ponto[0], d.ponto[1])).logradouro : null;
-  const r = await transacao(async q => {
+  const off = conferirOffline(req.body.offline, Date.now());
+  const r = await transacao(q => umaVez(q, req, c, 'chamado', off, async () => {
     let p = d.ponto, endereco = rua;
     if (d.item_id) { const i = await itemDe(q, c, d.item_id, true); if (i.retirado_em) throw erroHttp(409, 'ess' + (c.mod.artigo === 'a' ? 'a ' : 'e ') + c.mod.item + ' já foi retirad' + c.mod.artigo); p = [i.lon, i.lat]; endereco = i.endereco; }
     const n = await proximo(q, 'mnt_chamados', c);
     const h = await q(`INSERT INTO mnt_chamados (cod_ibge, modulo, numero, tipo, item_id, geom, endereco, especie, descricao, prioridade, solicitante, contato, aberto_por_email) VALUES ($1, $2, $3, $4, $5, ${PONTO(6, 7)}, $8, $9, $10, $11, $12, $13, $14) RETURNING id::float8 AS id, numero`,
       [c.ibge, c.m, n, d.tipo, d.item_id, p[0], p[1], endereco, d.especie, d.descricao, d.prioridade, d.solicitante, d.contato, quem(req)]);
     if (d.solicitante || d.contato) await BIC.anotar(q, c.ibge, req.usuario, 'informou o solicitante de chamado de ' + c.mod.nome.toLowerCase(), 'chamado ' + n);
-    if (d.item_id) await anotar(q, req, d.item_id, 'chamado ' + n + ' aberto', c.mod.chamados[d.tipo]);
+    if (d.item_id) await anotar(q, req, d.item_id, 'chamado ' + n + ' aberto', [c.mod.chamados[d.tipo], doAparelho(off)].filter(Boolean).join(' · '));
     return h.rows[0];
-  });
+  }));
   res.status(201).json(r);
 }));
 router.put('/:ibge/:modulo/chamado/:id/recusar', rota(true, async (req, res, c) => {
@@ -284,13 +309,14 @@ for (const [alvo, coluna, tabela] of [['item', 'item_id', 'mnt_itens'], ['chamad
   router.post('/:ibge/:modulo/' + alvo + '/:id/fotos', rota(true, async (req, res, c) => {
     await existe(q0, c); await receber(req, res); const f = req.file; if (!f || !f.size) throw erroHttp(400, 'nenhuma foto recebida');
     const bruto = A.nomeDoEnvio(f.originalname), tipo = A.tipoDoConteudo(f.buffer, bruto); if (!/^image\//.test(tipo || '')) throw erroHttp(415, 'envie uma foto JPEG, PNG ou WebP');
-    const nome = A.nomeLimpo(bruto, tipo), caminho = A.caminhoNovo(c.ibge, c.m, c.id, tipo); await A.enviar(caminho, f.buffer, tipo);
+    const fb = req.body || {}, off = conferirOffline(fb.chave ? { chave: fb.chave, feito_em: fb.feito_em } : null, Date.now()), nome = A.nomeLimpo(bruto, tipo), caminho = A.caminhoNovo(c.ibge, c.m, c.id, tipo); await A.enviar(caminho, f.buffer, tipo);
     try {
-      const r = await transacao(async q => {
+      const r = await transacao(q => umaVez(q, req, c, 'foto', off, async () => {
         await existe(q, c, true); if ((await q(`SELECT count(*)::int AS n FROM mnt_fotos WHERE ${coluna} = $1`, [c.id])).rows[0].n >= M.MAX_FOTOS) throw erroHttp(409, 'limite de ' + M.MAX_FOTOS + ' fotos');
         const x = await q(`INSERT INTO mnt_fotos (cod_ibge, modulo, ${coluna}, nome, tipo, tamanho, caminho, enviada_por_email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id::float8 AS id, nome`, [c.ibge, c.m, c.id, nome, tipo, f.size, caminho, quem(req)]);
-        if (alvo === 'item') await anotar(q, req, c.id, 'foto incluída', nome); return x.rows[0];
-      });
+        if (alvo === 'item') await anotar(q, req, c.id, 'foto incluída', [nome, doAparelho(off)].filter(Boolean).join(' · ')); return x.rows[0];
+      }));
+      if (r.repetido) await A.remover([caminho]);          // a imagem já tinha chegado
       res.status(201).json(r);
     } catch (e) { try { await A.remover([caminho]); } catch (_) { console.error('[manutencao] foto sem registro ficou no armazenamento: ' + caminho); } throw e; }
   }));
