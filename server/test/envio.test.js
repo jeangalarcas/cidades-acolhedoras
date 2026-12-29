@@ -22,7 +22,7 @@ test('nome de campo com colchetes é recusado antes de virar vetor: um índice e
 test('todas as rotas que recebem arquivo usam o envio comum', () => {
   const dir = path.join(__dirname, '../routes'), usam = [];
   for (const f of fs.readdirSync(dir)) { const s = fs.readFileSync(path.join(dir, f), 'utf8'); assert.ok(!/require\('multer'\)/.test(s), f + ' usa o multer direto'); if (/require\('\.\.\/envio'\)/.test(s)) usam.push(f); }
-  assert.strictEqual(usam.length, 10, usam.join(', '));
+  assert.strictEqual(usam.length, 11, usam.join(', '));
 });
 
 test('relato do cidadão (rota pública): o ataque pelo nome do campo, foto grande e fotos demais recebem resposta clara; o relato normal passa', async () => {

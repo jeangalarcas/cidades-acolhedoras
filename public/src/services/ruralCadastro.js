@@ -30,11 +30,10 @@ window.RuralCadastro = {
   _css() {
     if (document.getElementById('rur-css')) return;
     const s = document.createElement('style'); s.id = 'rur-css';
-    s.textContent = ['.rur-abas{display:flex;gap:4px;margin:4px 0 8px;flex-wrap:wrap}', '.rur-abas button.on{background:#2f6b2f;color:#fff}', '.rur-caixa{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin:8px 0}',
+    s.textContent = window.CadastroMapa.escopo('#rur-modal', ['.rur-abas{display:flex;gap:4px;margin:4px 0 8px;flex-wrap:wrap}', '.rur-abas button.on{background:#2f6b2f;color:#fff}', '.rur-caixa{border:1px solid #d5dbd8;border-radius:6px;padding:8px 10px;margin:8px 0}',
       'table.rur-t{border-collapse:collapse;width:100%;font-size:12.5px}', '.rur-t th,.rur-t td{border-bottom:1px solid #e3e7e5;padding:3px 6px;text-align:left;vertical-align:top}', '.rur-t th{background:#f4f6f5}',
       '.rur-t td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}', '.rur-lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}', '.rur-rol{max-height:260px;overflow:auto}',
-      'select,input[type=text]{padding:4px 6px;border:1px solid #bbb;border-radius:4px;font:inherit}', '.rur-cor{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:middle;border:1px solid #888}']
-      .map(r => '#rur-modal ' + r).join('');
+      'select,input[type=text]{padding:4px 6px;border:1px solid #bbb;border-radius:4px;font:inherit}', '.rur-cor{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:middle;border:1px solid #888}']);
     document.head.appendChild(s);
   },
 

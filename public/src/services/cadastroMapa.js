@@ -31,6 +31,8 @@ const CadastroMapa = {
     logradouros: { rotulo: 'Eixos de logradouro', nome: 'Eixos de logradouro (cadastro)', geometria: 'linha',    zmin: 14, estilo: { color: '#37474f', weight: 2, dashArray: '8 6' } },
   },
 
+  /** junta as regras de estilo de uma janela, com o prefixo dela em cada seletor (também depois da vírgula), para o estilo não vazar para o painel */
+  escopo(id, regras) { return regras.map(r => r.replace(/^[^{]+/, s => s.split(',').map(x => id + ' ' + x.trim()).join(','))).join(''); },
   esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
   num(v, casas) {
     const s = Number(v).toFixed(casas == null ? 2 : casas).split('.');
