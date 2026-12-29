@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SGA — API de integração do cadastro</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1b2a22; background: #f4f7f5; }
+    header { background: #1d3b2f; color: #fff; padding: 18px 16px; } header div, main { max-width: 960px; margin: 0 auto; } h1 { font-size: 22px; margin: 0 0 6px; } main { padding: 16px; }
+    a { color: #1d6b4a; } header a { color: #bfe6d3; }
+    section { background: #fff; border: 1px solid #dbe3df; border-radius: 8px; padding: 14px 16px; margin: 0 0 14px; } h2 { font-size: 17px; margin: 0 0 6px; } h3 { font-size: 13.5px; margin: 12px 0 4px; }
+    code, pre { font: 13px/1.5 ui-monospace, Consolas, monospace; } pre { background: #eef3f0; padding: 10px; border-radius: 6px; overflow-x: auto; margin: 6px 0; } .met { background: #1d6b4a; color: #fff; border-radius: 4px; padding: 1px 7px; font-size: 12px; margin-right: 8px; }
+    .rol { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: 13.5px; } th, td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid #e6ece9; }
+  </style>
+</head>
+<body>
+  <header><div><h1 id="titulo">API de integração do cadastro</h1><div id="descricao">Carregando…</div><div><a id="json" href="#">Documento OpenAPI (JSON)</a></div></div></header>
+  <main id="corpo"></main>
+  <script>
+    // Documentação gerada do documento OpenAPI que a API publica: não há texto de operação escrito aqui. Tudo entra como texto, nunca como HTML.
+    const API = window.SGA_API || 'https://sga-api-1705.onrender.com', $ = id => document.getElementById(id);
+    const el = (tag, txt, ...filhos) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; e.append(...filhos); return e; };
+    const tabela = (cab, linhas) => { const t = el('table', null, el('thead', null, el('tr', null, ...cab.map(c => el('th', c)))), el('tbody', null, ...linhas.map(l => el('tr', null, ...l.map(c => el('td', null, c instanceof Node ? c : String(c == null ? '' : c))))))), d = el('div', null, t); d.className = 'rol'; return d; };
+    function montar(d) {
+      $('titulo').textContent = d.info.title; $('descricao').textContent = d.info.description; const url = d.servers[0].url, m = $('corpo');
+      const nome = r => r.$ref.split('/').pop(), esq = s => (s && s.$ref ? d.components.schemas[nome(s)] : s) || {};
+      const tipo = s => (s.$ref ? nome(s) : s.const ? '"' + s.const + '"' : s.enum ? s.enum.map(String).join(' | ') : s.type === 'array' ? 'lista de ' + tipo(s.items || {}) : [].concat(s.type || 'objeto').join(' ou '));
+      const campos = (s, pre) => Object.entries(esq(s).properties || {}).flatMap(([k, v]) => { const x = esq(v), dentro = x.type === 'array' ? esq(x.items) : x, mais = dentro.properties && (pre || '').split('.').length < 4 ? campos(dentro, (pre || '') + k + (x.type === 'array' ? '[].' : '.')) : []; return [[el('code', (pre || '') + k), tipo(v), v.description || x.description || '']].concat(mais); });
+      const ex = el('section', null, el('h2', 'Como usar'), el('p', 'Envie a chave no cabeçalho ' + d.components.securitySchemes.chave.name + '. Quem cria a chave é o administrador do município, no SGA, em Mapa → API de integração.'));
+      ex.append(el('pre', 'curl -H "' + d.components.securitySchemes.chave.name + ': sgaapi_…" \\\n  "' + url.replace('{ibge}', d.servers[0].variables.ibge.default) + '/situacao"')); m.append(ex);
+      for (const [c, p] of Object.entries(d.paths)) {
+        const o = p.get, h = el('h2', null), g = el('span', 'GET'), s = el('section', null, h, el('p', o.summary + '.')); g.className = 'met'; h.append(g, el('code', c)); s.id = o.operationId;
+        if (o.parameters.length) s.append(el('h3', 'Parâmetros'), tabela(['Nome', 'Onde', 'Obrigatório', 'O que é'], o.parameters.map(x => [el('code', x.name), x.in === 'path' ? 'endereço' : 'consulta', x.required ? 'sim' : 'não', x.description + (x.schema.default !== undefined ? ' Padrão: ' + x.schema.default + '.' : '') + (x.schema.maximum && x.schema.type === 'integer' ? ' Máximo: ' + x.schema.maximum + '.' : '')])));
+        const det = el('details', null, el('summary', 'Resposta 200')); det.append(tabela(['Campo', 'Tipo', 'O que é'], campos(o.responses['200'].content['application/json'].schema))); s.append(det); m.append(s);
+      }
+      const op = Object.values(d.paths)[3].get; m.append(el('section', null, el('h2', 'Erros'), el('p', 'O corpo é sempre { "erro": "…" }, com a explicação em português.'), tabela(['Código', 'Quando'], Object.entries(op.responses).filter(([k]) => k !== '200').map(([k, r]) => [k, d.components.responses[nome(r)].description]))));
+    }
+    $('json').href = API + '/api/integracao/openapi.json';
+    fetch($('json').href).then(r => { if (!r.ok) throw new Error('erro ' + r.status); return r.json(); }).then(montar).catch(e => { $('descricao').textContent = 'Não foi possível carregar a documentação: ' + e.message + '. Recarregue a página.'; });
+  </script>
+</body>
+</html>
