@@ -143,4 +143,4 @@ admin.put('/:ibge/consulta-publica', PERM.exigirPermissao('configuracao'), rota(
 
 module.exports = publico;
 module.exports.admin = admin;
-module.exports._t = { MAX_GRAU, MAX_LOTES, TEXTO_MIN, TEXTO_MAX, MAX_FEICOES_CAMADA };
+module.exports._t = { nomeMunicipio, MAX_GRAU, MAX_LOTES, TEXTO_MIN, TEXTO_MAX, MAX_FEICOES_CAMADA };

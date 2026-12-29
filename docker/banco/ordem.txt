@@ -64,3 +64,4 @@
 2026-12-28_api_integracao.sql
 2026-12-29_manutencao_urbana.sql
 2026-12-29_manutencao_envios.sql
+2026-12-29_modelos_documento.sql

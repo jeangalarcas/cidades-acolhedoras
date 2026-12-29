@@ -257,7 +257,8 @@
       const balao = (f, ly) => {
         const pr = f.properties || {};          // os atributos na ordem do arquivo, mostrados como texto (nunca como HTML)
         const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).slice(0, 40).map(k => '<tr><th title="' + esc(k) + '">' + esc(nm[k] || k) + '</th><td>' + esc(pr[k] == null ? '—' : pr[k]) + '</td></tr>').join('');          // o nome de apresentação no lugar da chave (F038)
-        ly.bindPopup('<div class="cvet-pop"><b>' + esc(c.nome) + '</b>' + (linhas ? '<table>' + linhas + '</table>' : '') + '</div>', { maxWidth: 340 });
+        ly.bindPopup('<div class="cvet-pop"><b>' + esc(c.nome) + '</b>' + (linhas ? '<table>' + linhas + '</table>' : '') + '<div class="cvet-doc"></div></div>', { maxWidth: 340 });
+        ly.on('popupopen', ev => documentos(ev.popup.getElement().querySelector('.cvet-doc'), 'mun:' + c.id, f.id));
       };
       const poligono = f => /Polygon/.test(f.geometry.type);
       // a feição com estilo próprio sai com o dela (F043); sem ele, com o que vale para a camada neste zoom
@@ -354,6 +355,21 @@
         status(g.excesso ? 'Muitos lotes nesta área: aproxime o mapa.' : g.features.length + ' lote(s) nesta área. Clique num lote para ver a ficha.');
       } catch (e) { if (minha === carregando) status(e.message); }
     }
+    /* modelos de documento que o município abriu ao público (F125): os botões e a emissão em PDF */
+    async function documentos(el, camada, id) {
+      let l; try { l = (await pedir('/api/publico/' + IBGE + '/documentos?camada=' + encodeURIComponent(camada))).modelos; } catch (_) { return; }          // sem os modelos, a ficha fica como era
+      if (!el || !el.isConnected || !l.length) return;
+      el.innerHTML = l.map(m => '<button type="button" data-doc="' + esc(m.id) + '" style="margin:6px 6px 0 0">📄 ' + esc(m.botao) + '</button>').join('') + '<div role="status" data-doc-msg style="margin-top:4px"></div>';
+      const msg = el.querySelector('[data-doc-msg]');
+      el.querySelectorAll('[data-doc]').forEach(b => { b.onclick = async () => {
+        b.disabled = true; msg.textContent = 'Gerando o documento…';
+        try {
+          const j = await pedir('/api/publico/' + IBGE + '/documento/' + b.dataset.doc + '/feicao/' + id), u = URL.createObjectURL(new Blob([Uint8Array.from(atob(j.pdf), c => c.charCodeAt(0))], { type: 'application/pdf' })), a = document.createElement('a');
+          a.href = u; a.download = j.nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); msg.textContent = 'Documento baixado: ' + j.nome;
+        } catch (e) { msg.textContent = 'Não foi possível gerar: ' + e.message; }
+        b.disabled = false;
+      }; });
+    }
     async function ficha(id, onde) {
       const p = L.popup({ maxWidth: 340 }).setLatLng(onde).setContent('Carregando…').openOn(mapa);
       try {
@@ -361,7 +377,8 @@
         p.setContent('<div class="ficha"><b>Lote nº ' + esc(j.id) + '</b><table>' +
           (j.campos.length ? j.campos.map(x => '<tr><th>' + esc(x.rotulo) + '</th><td>' + esc(x.valor == null || x.valor === '' ? '—' : x.valor) + '</td></tr>').join('')
                            : '<tr><td>Nenhuma informação deste lote está aberta ao público.</td></tr>') + '</table>' +
-          (cam360.length ? '<p style="margin:6px 0 0"><button id="ficha-360">🌐 Imagem 360° mais próxima</button></p>' : '') + '</div>');
+          (cam360.length ? '<p style="margin:6px 0 0"><button id="ficha-360">🌐 Imagem 360° mais próxima</button></p>' : '') + '<div id="ficha-doc"></div></div>');
+        documentos(document.getElementById('ficha-doc'), 'cad:lotes', j.id);
         const b360 = document.getElementById('ficha-360');
         if (b360) b360.onclick = () => { mapa.closePopup(); melhor360(onde.lat, onde.lng); };
       } catch (e) { p.setContent(esc(e.message)); }
