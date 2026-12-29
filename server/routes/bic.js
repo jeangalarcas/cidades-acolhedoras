@@ -327,6 +327,11 @@ router.delete('/:ibge/pessoas/:pid', exigirTecnico, async (req, res) => {
       const n = (await db.query(`SELECT count(*)::int AS n FROM rur_imovel_pessoas WHERE pessoa_id = $1::bigint AND cod_ibge = $2::int AND encerrado_em IS NULL`, [pid, ibge])).rows[0].n;
       if (n > 0) return res.status(409).json({ erro: 'a pessoa ainda está ligada a ' + n + (n === 1 ? ' imóvel rural' : ' imóveis rurais') + ': retire os vínculos antes' });
     }
+    // e os titulares de jazigos (routes/cemiterios.js), do mesmo modo
+    if ((await db.query(`SELECT to_regclass('public.cem_titulares') IS NOT NULL AS t`)).rows[0].t) {
+      const n = (await db.query(`SELECT count(*)::int AS n FROM cem_titulares WHERE pessoa_id = $1::bigint AND cod_ibge = $2::int AND encerrado_em IS NULL`, [pid, ibge])).rows[0].n;
+      if (n > 0) return res.status(409).json({ erro: 'a pessoa ainda é titular de ' + n + (n === 1 ? ' jazigo' : ' jazigos') + ': retire os vínculos antes' });
+    }
     const r = await db.query(`UPDATE cad_pessoas SET excluido_em = now(), excluido_por_email = $3 WHERE id = $1::bigint AND cod_ibge = $2::int AND excluido_em IS NULL RETURNING id`, [pid, ibge, req.usuario.email]);
     if (!r.rows.length) return res.status(404).json({ erro: 'pessoa não encontrada neste município' });
     await anotar(null, ibge, req.usuario, 'excluiu pessoa', 'pessoa ' + pid);

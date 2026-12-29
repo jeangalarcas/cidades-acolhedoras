@@ -31,6 +31,7 @@ const RECURSOS = Object.assign({
   patrimonio_gravar: 'Cadastrar o patrimônio público: finalidades, bens, incorporação, desincorporação, utilidade pública, concessão e documentos',   // F181 (Planalto nº 76 e 77)
   arborizacao_gravar: 'Cuidar da arborização: árvores, fotos, chamados e ordens de serviço',                          // F183 (Nova Prata NP21)
   iluminacao_gravar: 'Cuidar da iluminação pública: postes, fotos, chamados, ordens de serviço e estoque',          // F182 (Nova Prata NP20)
+  cemiterios_gravar: 'Cadastrar os cemitérios: quadras, jazigos, sepultamentos e saídas',                          // F185 (Nova Prata NP25)
   camadas_gravar: 'Criar camadas vetoriais do município por importação de arquivo, alterar as propriedades e excluir',   // F035 (Luiziana nº 48 a 51)
 });
 const TODOS = Object.keys(RECURSOS);
