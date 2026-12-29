@@ -113,13 +113,14 @@ const EdificacoesCadastro = {
         linha('Área construída estimada', N(f.area_construida_estimada_m2, 2) + ' m² (projeção × ' + E(f.pavimentos || '1') + ' pavimento' + ((f.pavimentos || '1') === '1' ? '' : 's') + ')') +
         (f.area_fora_do_lote_m2 > 0.5 ? linha('Fora do lote', '<span style="color:#8f2f00"><b>' + N(f.area_fora_do_lote_m2, 2) + ' m²</b> do contorno ficam fora do lote</span>') : '') + '</table>' +
       '<div class="cdt-nota">Medidas no plano UTM ' + E(f.src.fuso) + ' (SIRGAS 2000, EPSG:' + f.src.epsg + '). A área vem do contorno vetorizado sobre a imagem e está sujeita a conferência em campo.' + (f.origem ? ' Origem: ' + E(f.origem) + '.' : '') + '</div>' +
-      '<div class="cdt-acoes"><button class="cdt-b" id="ed-zoom">🔍 Ver no mapa</button><button class="cdt-b" id="ed-hist">🕘 Histórico</button>' +
+      '<div class="cdt-acoes"><button class="cdt-b" id="ed-zoom">🔍 Ver no mapa</button>' + (f.lote && window.CroquiLocalizacao ? '<button class="cdt-b" id="ed-croqui" title="Croqui de localização do lote com os dados desta unidade">🗺 Croqui</button>' : '') + '<button class="cdt-b" id="ed-hist">🕘 Histórico</button>' +
         (f.situacao === 'irregular' ? '<button class="cdt-b cdt-pri" id="ed-carta">📄 Carta de notificação</button>' : '') +
         (adm ? '<button class="cdt-b" id="ed-corrigir">✎ Corrigir dados</button><button class="cdt-b" id="ed-excluir">🗑 Excluir</button>' : '') + '</div>' +
       '<div id="ed-docs"></div><div class="ed-msg" id="ed-msg">' + E(aviso || '') + '</div><div id="ed-adm"></div><div id="ed-unid"></div><div id="ed-bic"></div><div id="ed-anexos"></div></div>';
     const g = i => folha.querySelector('#' + i), msg = (t, erro) => { const m = g('ed-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); };
     if (g('ed-lote')) g('ed-lote').onclick = () => { d.remove(); C.abrirLote(f.lote.id); };
     g('ed-zoom').onclick = () => { d.remove(); this._irPara(f); };
+    if (g('ed-croqui')) g('ed-croqui').onclick = () => { d.remove(); CroquiLocalizacao.abrir(f.lote.id, { edificacao: f.id }); };
     g('ed-hist').onclick = () => { d.remove(); C.abrirHistorico({ camada: 'edificacoes', id: f.id }); };
     if (g('ed-carta')) g('ed-carta').onclick = () => this.abrirCarta(f);
     if (g('ed-corrigir')) g('ed-corrigir').onclick = () => this._formCorrigir(g('ed-adm'), f, msg);
