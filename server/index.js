@@ -75,6 +75,7 @@ app.use('/api/imagens360', require('./routes/imagens360'));           // imagens
 app.use('/api/maquetes', require('./routes/maquetes3d'));           // maquete digital: elementos GLB georreferenciados, posicionamento e acesso por perfil (F060)
 app.use('/api/bim', require('./routes/bimIfc'));                    // projetos BIM (IFC) e regras de verificação (IDS) (F061)
 app.use('/api/nuvens', require('./routes/nuvemPontos'));             // nuvens de pontos 3D (COPC) do município (F059)
+app.use('/api/patrimonio', require('./routes/patrimonio'));          // patrimônio público: bens por finalidade, incorporação, utilidade pública, concessão e documentos (F181)
 app.use('/api/redesim', require('./routes/locacional'));            // consultas locacionais da REDESIM: recebimento por chave, resposta pelo zoneamento, lista e mapa (F139)
 app.use('/api/app', require('./routes/appCidadao'));               // aplicativo do cidadão: conta, perfil e camadas (F147)
 app.use('/api/sinter', require('./routes/sinter'));                 // SINTER/CIB: correspondência dos campos, envio das unidades imobiliárias e gravação do CIB (F140)
