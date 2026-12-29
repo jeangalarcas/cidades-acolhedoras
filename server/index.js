@@ -13,6 +13,7 @@ app.use((req, res, next) =>
   ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer)|mesclagem\/(conferir|gravar|desfazer))\/?$/.test(req.path)) ||
    (req.method === 'POST' && /^\/api\/rural\/\d+\/imoveis\/importar\/?$/.test(req.path)) ||
    (req.method === 'POST' && /^\/api\/camadas\/\d+\/camada\/\d+\/feicoes\/?$/.test(req.path)) ||
+   (/^(POST|PUT)$/.test(req.method) && /^\/api\/documentos\/\d+\/(modelos|modelo\/\d+|previa)\/?$/.test(req.path)) ||
    (/^(POST|PUT)$/.test(req.method) && /^\/api\/processo\/\d+\/(fluxos|fluxo\/\d+)\/?$/.test(req.path)) ||
    (req.method === 'PUT' && /^\/api\/cadastro\/\d+\/zoneamento\/atividades\/?$/.test(req.path))) ? next() : jsonPadrao(req, res, next));
 
@@ -76,6 +77,8 @@ app.use('/api/maquetes', require('./routes/maquetes3d'));           // maquete d
 app.use('/api/bim', require('./routes/bimIfc'));                    // projetos BIM (IFC) e regras de verificação (IDS) (F061)
 app.use('/api/nuvens', require('./routes/nuvemPontos'));             // nuvens de pontos 3D (COPC) do município (F059)
 app.use('/api/patrimonio', require('./routes/patrimonio'));          // patrimônio público: bens por finalidade, incorporação, utilidade pública, concessão e documentos (F181)
+app.use('/api/documentos', require('./routes/documentos'));          // modelos de documento: editor, imagens, prévia e emissão em PDF (F125 a F127)
+app.use('/api/publico', require('./routes/documentos').publico);     // os modelos públicos, na consulta pública
 app.use('/api/manutencao', require('./routes/manutencao'));          // arborização e iluminação pública: itens, chamados, ordens de serviço, estoque e fotos (F182, F183)
 app.use('/api/integracao', require('./routes/integracao'));         // API de leitura do cadastro para outros sistemas da prefeitura, por chave, com o documento OpenAPI (F138)
 app.use('/api/redesim', require('./routes/locacional'));            // consultas locacionais da REDESIM: recebimento por chave, resposta pelo zoneamento, lista e mapa (F139)

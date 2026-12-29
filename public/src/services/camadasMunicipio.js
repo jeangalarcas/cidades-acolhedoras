@@ -110,13 +110,14 @@ window.CamadasMunicipio = {
     const p = document.createElement('div'); p.id = 'cmu-painel'; p.className = 'cdt-painel';
     (document.querySelector('#p-mapa .map-wrap') || document.body).appendChild(p);
     L.DomEvent.disableClickPropagation(p); L.DomEvent.disableScrollPropagation(p);
-    p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h3>' + E(this._no[id].d.nome) + '</h3><div class="cdt-nota">feição nº ' + E(f.id) + '</div><div id="cmu-atr"></div><div id="cmu-anx"></div>' +
+    p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h3>' + E(this._no[id].d.nome) + '</h3><div class="cdt-nota">feição nº ' + E(f.id) + '</div><div id="cmu-atr"></div><div id="cmu-docs"></div><div id="cmu-anx"></div>' +
       (this._cfg.pode_gravar ? '<details id="cmu-est"><summary></summary><div id="cmu-est-c"></div></details>' : '') +
       (this._cfg.pode_historico ? '<details id="cmu-hist"><summary>🕘 Histórico de alterações</summary><div id="cmu-hist-c"></div></details>' : '');
     p.querySelector('.cdt-x').onclick = () => this.fecharPainel();
     const s = p.querySelector('#cmu-est'); if (s) { s.ontoggle = () => { if (!s.isConnected) return; marca.setStyle({ opacity: s.open ? 0 : 0.75 }); this._verEstilo(); }; this._verEstilo(); }          // com o estilo aberto, o contorno sai da frente do desenho
     const h = p.querySelector('#cmu-hist'); if (h) h.ontoggle = () => this._historico();
     this._verAtributos(); this._anexos();
+    if (window.DocumentosModelos) DocumentosModelos.naFeicao(p.querySelector('#cmu-docs'), 'mun:' + id, f.id);
   },
   fecharPainel() {
     if (!this._pf) return;
