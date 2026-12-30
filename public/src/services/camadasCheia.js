@@ -165,18 +165,32 @@ const CamadasCheia = {
     const sl = document.getElementById('cc-cota');
     sl.min = est.min; sl.max = est.max; sl.step = est.passo; sl.value = est.min;
     this._map().flyTo([est.lat, est.lon], 13);
-    try {
-      const d = await this._rest('cotas_referencia?codigo_estacao=eq.' + est.cod +
-        '&select=cota_atencao_cm,cota_alerta_cm,cota_inundacao_cm');
-      const c = d[0] || {};
-      this._limiares = { atencao:+c.cota_atencao_cm || null, alerta:+c.cota_alerta_cm || null,
-                         inundacao:+c.cota_inundacao_cm || null };
-    } catch (e) { this._limiares = {}; }
+    this._limiares = {}; this._limiaresFalha = false; this._limiaresLendo = true; this._rotuloSituacao();     // enquanto os limiares não chegam, a faixa não diz "normal"
+    const l = await this._limiaresDe(est.cod);
+    const el = document.getElementById('cc-est');
+    if (!el || el.value !== est.cod) return;                                 // a estação mudou (ou o painel fechou) enquanto a resposta vinha
+    this._limiares = l || {}; this._limiaresFalha = !l; this._limiaresLendo = false;
     this._trocaCota();
+  },
+
+  /** Limiares (atenção, alerta e inundação, em cm) da estação, pela API do SGA (/api/ana/panorama-limiares). A tabela
+      cotas_referencia não pode ser lida pela chave pública do navegador (o banco responde 42501): a leitura direta falhava
+      calada e a faixa mostrava sempre "NORMAL". Devolve {} para estação sem limiar cadastrado e null quando a consulta falha. */
+  async _limiaresDe(cod) {
+    const API = (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com';
+    if (!this._panorama) this._panorama = fetch(API + '/api/ana/panorama-limiares')
+      .then(r => { if (!r.ok) throw new Error('panorama-limiares HTTP ' + r.status); return r.json(); });
+    try {
+      const j = await this._panorama, e = ((j && j.estacoes) || []).find(x => String(x.codigo) === String(cod));
+      const n = v => (v == null || !Number.isFinite(+v) ? null : +v);
+      return e ? { atencao: n(e.atencao_cm), alerta: n(e.alerta_cm), inundacao: n(e.inundacao_cm) } : {};
+    } catch (err) { this._panorama = null; console.warn('CamadasCheia limiares:', err.message); return null; }
   },
 
   _corSituacao(cota) {
     const L1 = this._limiares;
+    // sem nenhum limiar não há como dizer que a cota é normal
+    if (L1.inundacao == null && L1.alerta == null && L1.atencao == null) return ['#607d8b', this._limiaresLendo ? 'LENDO LIMIARES…' : this._limiaresFalha ? 'LIMIARES INDISPONÍVEIS' : 'SEM LIMIAR CADASTRADO'];
     if (L1.inundacao != null && cota >= L1.inundacao) return ['#c62828', 'INUNDAÇÃO'];
     if (L1.alerta    != null && cota >= L1.alerta)    return ['#ef6c00', 'ALERTA'];
     if (L1.atencao   != null && cota >= L1.atencao)   return ['#f9a825', 'ATENÇÃO'];
@@ -186,6 +200,10 @@ const CamadasCheia = {
   _trocaCota() {
     clearTimeout(this._deb);
     this._deb = setTimeout(() => this._desenhaMancha(), 250);
+    this._rotuloSituacao();
+  },
+  /** a cota escolhida e a situação dela (pelos limiares da estação) no painel */
+  _rotuloSituacao() {
     const cota = +document.getElementById('cc-cota').value;
     document.getElementById('cc-cota-v').textContent = cota;
     const [cor, rot] = this._corSituacao(cota);
