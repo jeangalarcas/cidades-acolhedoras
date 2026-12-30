@@ -42,6 +42,7 @@ const MapUtils = {
       if (window.FerramentasMapa) FerramentasMapa.iniciar(m);   // escala, vista, coordenadas, busca, importar
       if (window.CamadasMapa) CamadasMapa.iniciar(m);           // painel de camadas, estilos, legenda, exportação
       if (window.CamadasBase) CamadasBase.iniciar(m);           // camadas base do município (ortofotos, WMS, GeoTIFF)
+      if (window.CamadasExternas) CamadasExternas.iniciar(m);   // WMS, WFS e ArcGIS de outros servidores (F032)
       if (window.CadastroMapa) CadastroMapa.iniciar(m);         // cadastro imobiliário: lotes, quadras, logradouros, ficha e memorial
       if (window.CamadasMunicipio) CamadasMunicipio.iniciar();  // camadas do município marcadas "ligada ao abrir o mapa" (F036)
       if (window.EditorMapa) EditorMapa.iniciar(m);             // edição cartográfica: camada de desenho
