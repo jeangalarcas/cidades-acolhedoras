@@ -8,6 +8,9 @@
  *   PUT    /api/cadastro/:ibge/zoneamento/atividades          admin · { sigla, atividades: [{ cnae, descricao, situacao, condicao }] } (troca a tabela toda)
  *   GET    /api/cadastro/:ibge/viabilidade/lote/:id?lotes=&cnae=   login · consulta de viabilidade do lote
  *   GET    /api/cadastro/:ibge/viabilidade/ponto?lat=&lon=&…       login · idem, para o lote que contém o ponto
+ *   POST   /api/cadastro/:ibge/viabilidade/lote/:id/emitir    login · { lotes, cnae } → refaz a consulta, guarda e numera (F164)
+ *   GET    /api/cadastro/:ibge/viabilidade/emitidas?q=        login · as 200 últimas; q: número (12 ou 12/2026), inscrição (a partir de 4 dígitos) ou código do lote
+ *   GET    /api/cadastro/:ibge/viabilidade/emitida/:id        login · a consulta como foi emitida (migração 2026-12-30_edificacao_pessoas_consultas.sql)
  *
  * Os polígonos das zonas são a camada "zonas" das rotas gerais do cadastro (routes/cadastro.js), com histórico.
  * A zona do lote é a que cobre a maior parte da sua área (medida no plano UTM); as demais vêm listadas com a sua parcela.
@@ -31,6 +34,7 @@ const erroHttp = (status, message) => Object.assign(new Error(message), { status
 function falha(res, e) {
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
   if (e && e.code === '42P01' && /"cad_zona/.test(e.message || '')) return res.status(503).json({ erro: 'o zoneamento ainda não foi habilitado neste ambiente', habilitado: false });
+  if (e && e.code === '42P01' && /"cad_consultas_previas"/.test(e.message || '')) return res.status(503).json({ erro: 'o registro das consultas emitidas ainda não foi habilitado neste ambiente', habilitado: false });
   console.error('[viabilidade]', e && e.message);
   res.status(500).json({ erro: 'falha ao tratar a consulta de viabilidade' });
 }
@@ -228,6 +232,42 @@ router.get('/:ibge/viabilidade/ponto', exigirLogin, async (req, res) => {
     const r = await db.query(`SELECT id FROM cad_lotes WHERE cod_ibge = $1 AND extensions.ST_Intersects(geom, extensions.ST_SetSRID(extensions.ST_MakePoint($2::float8, $3::float8), 4674)) ORDER BY extensions.ST_Area(geom) LIMIT 1`, [ibge, lon, lat]);
     if (!r.rows[0]) return res.status(404).json({ erro: 'nenhum lote do cadastro neste ponto' });
     res.set('Cache-Control', 'no-store').json(await consultar(ibge, Number(r.rows[0].id), req.query));
+  } catch (e) { falha(res, e); }
+});
+
+/* ── consultas prévias emitidas: número por ano e o resultado como saiu ─── */
+const NUM = "numero || '/' || ano";
+router.post('/:ibge/viabilidade/lote/:id/emitir', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const id = parseInt(req.params.id, 10); if (!(id > 0)) return res.status(400).json({ erro: 'lote inválido' });
+  try {
+    const dados = await consultar(ibge, id, req.body || {}), por = req.usuario.email ? String(req.usuario.email).toLowerCase() : null;
+    const r = await transacao(async q => {
+      await q(`SELECT pg_advisory_xact_lock(hashtext('cad_consultas_previas'), $1::int)`, [ibge]);          // uma emissão por vez no município: a numeração não repete nem pula
+      const { rows } = await q(`INSERT INTO cad_consultas_previas (cod_ibge, ano, numero, lote_id, inscricao, dados, emitida_por_email, emitida_em)
+        SELECT $1::int, a.ano, coalesce((SELECT max(numero) FROM cad_consultas_previas c WHERE c.cod_ibge = $1::int AND c.ano = a.ano), 0) + 1, $2::bigint, $3, $4::jsonb, $5, $6::timestamptz
+          FROM (SELECT extract(year FROM $6::timestamptz AT TIME ZONE 'America/Sao_Paulo')::int AS ano) a RETURNING id, ${NUM} AS numero`, [ibge, id, dados.lote.inscricao, JSON.stringify(dados), por, dados.emitida_em]);
+      return rows[0];
+    });
+    res.status(201).json(Object.assign(dados, { emissao: { id: Number(r.id), numero: r.numero, por } }));
+  } catch (e) { falha(res, e); }
+});
+router.get('/:ibge/viabilidade/emitidas', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const q = String(req.query.q || '').trim().slice(0, 60), m = /^(\d{1,9})(?:\/(\d{4}))?$/.exec(q);
+  try {
+    const { rows } = await db.query(`SELECT id, ${NUM} AS numero, lote_id, inscricao, dados->'lote'->>'cod_lote' AS cod_lote, dados->'lote'->>'quadra' AS quadra, dados->'zona'->>'sigla' AS zona, emitida_por_email, emitida_em FROM cad_consultas_previas
+        WHERE cod_ibge = $1 AND ($2 = '' OR (numero = $3::int AND ($4::int IS NULL OR ano = $4::int)) OR (length($2) > 3 AND left(inscricao, length($2)) = $2) OR lower(dados->'lote'->>'cod_lote') = lower($2)) ORDER BY ano DESC, numero DESC LIMIT 200`, [ibge, q, m ? m[1] : null, m && m[2] ? m[2] : null]);
+    res.set('Cache-Control', 'no-store').json({ itens: rows.map(r => Object.assign(r, { id: Number(r.id), lote_id: Number(r.lote_id) })) });
+  } catch (e) { falha(res, e); }
+});
+router.get('/:ibge/viabilidade/emitida/:id', exigirLogin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  if (!/^[1-9]\d{0,14}$/.test(req.params.id)) return res.status(400).json({ erro: 'consulta inválida' });
+  try {
+    const { rows: [r] } = await db.query(`SELECT id, ${NUM} AS numero, emitida_por_email AS por, dados FROM cad_consultas_previas WHERE cod_ibge = $1 AND id = $2`, [ibge, req.params.id]);
+    if (!r) throw erroHttp(404, 'consulta não encontrada');
+    res.set('Cache-Control', 'no-store').json(Object.assign(r.dados, { emissao: { id: Number(r.id), numero: r.numero, por: r.por } }));
   } catch (e) { falha(res, e); }
 });
 

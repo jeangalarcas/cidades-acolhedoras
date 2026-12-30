@@ -43,7 +43,7 @@ const BicCadastro = {
     return C.esc(v);
   },
 
-  /** bloco do BIC (lote ou edificação) */
+  /** bloco do BIC (lote, edificação ou seção) */
   _htmlBic(b, adm, aviso) {
     const C = this._C(), E = x => C.esc(x), preenchidos = b.campos.filter(c => b.valores[c.chave] != null).length, grupos = [...new Set(b.campos.map(c => c.grupo))];
     return '<details class="bc-bloco" id="bc-bic"' + (aviso && aviso.onde === 'bic' ? ' open' : '') + '><summary><b>📋 BIC</b> (' + preenchidos + ' de ' + b.campos.length + (b.campos.length === 1 ? ' campo' : ' campos') + ')</summary>' +
@@ -54,21 +54,52 @@ const BicCadastro = {
       '<div class="cdt-acoes">' + (b.podeEditar && b.campos.length ? '<button class="cdt-b" data-bc="editar">✎ Editar BIC</button>' : '') + (adm ? '<button class="cdt-b" data-bc="gestao">⚙ Configurar BIC e técnicos</button>' : '') + '</div>' +
       '<div class="bc-edicao"></div><div class="bc-msg">' + E(aviso && aviso.onde === 'bic' ? aviso.txt : '') + '</div></details>';
   },
-  /* ── BIC da edificação (unidade imobiliária): só o bloco do BIC; as pessoas ficam no lote ── */
-  async naEdificacao(el, id, aviso) {
+  /** bloco das pessoas ligadas ao lote ou à edificação; al: { caminho, este, deste, ao } */
+  _htmlPessoas(p, adm, aviso, al) {
+    const C = this._C(), E = x => C.esc(x);
+    return '<details class="bc-bloco" id="bc-pes"' + (aviso && aviso.onde === 'pes' ? ' open' : '') + '><summary><b>👤 Proprietários e outras pessoas</b> (' + (p.restrito ? p.quantidade : p.itens.length) + ')</summary>' +
+      (p.restrito ? '<div class="bc-restrito">🔒 Dados pessoais: só o administrador e os técnicos responsáveis indicados para este município veem e alteram.' + (p.quantidade ? ' Há ' + p.quantidade + (p.quantidade === 1 ? ' pessoa ligada' : ' pessoas ligadas') + ' a ' + al.este + '.' : '') + '</div>' +
+          (adm ? '<div class="cdt-acoes"><button class="cdt-b" data-bc="gestao">⚙ Indicar técnicos responsáveis</button></div>' : '')
+        : (p.itens.length ? p.itens.map(x => '<div class="bc-p"><span class="bc-n"><b>' + E(x.nome) + '</b> <span class="bc-m">· ' + (x.unidade ? E(x.unidade) + ' · ' : '') + E(this.PAPEIS[x.papel] || x.papel) + (x.percentual != null ? ' · ' + E(C.num(x.percentual, 2)) + '%' : '') + '</span>' +
+              '<br><span class="bc-m">' + (x.cpf_cnpj_formatado ? (x.tipo === 'J' ? 'CNPJ ' : 'CPF ') + E(x.cpf_cnpj_formatado) : 'sem CPF/CNPJ informado') + (x.telefone ? ' · ' + E(x.telefone) : '') + (x.email ? ' · ' + E(x.email) : '') + (x.endereco ? '<br>' + E(x.endereco) : '') + '</span></span>' +
+              '<button class="cdt-b" data-bc="retirar" data-vid="' + E(x.vinculo_id) + '" title="Retira a pessoa ' + al.deste + ' (o registro permanece)">Retirar</button></div>').join('')
+            : '<div class="cdt-nota">Nenhuma pessoa ligada a ' + al.este + '.</div>') +
+          '<div class="cdt-acoes"><button class="cdt-b" data-bc="ligar">＋ Ligar pessoa</button></div><div class="bc-edicao"></div>' +
+          '<div class="cdt-nota">🔒 Dados pessoais: visíveis só para o administrador e os técnicos responsáveis deste município. Cada consulta fica registrada.</div>') +
+      '<div class="bc-msg">' + E(aviso && aviso.onde === 'pes' ? aviso.txt : '') + '</div></details>';
+  },
+  /** os botões do bloco das pessoas; devolve se o clique era de um deles */
+  _acaoPessoas(bt, bloco, msg, refaz, al) {
+    const op = bt.dataset.bc;
+    if (op === 'ligar') { this._formPessoa(bloco.querySelector('.bc-edicao'), al, msg, refaz); return true; }
+    if (op !== 'retirar') return false;
+    if (bt.dataset.certo !== '1') { bt.dataset.certo = '1'; bt.textContent = 'Confirmar'; bt.classList.add('cdt-pri'); return true; }
+    bt.disabled = true;
+    this._req('DELETE', al.caminho + '/pessoas/' + bt.dataset.vid).then(() => refaz('pes', 'Pessoa retirada ' + al.deste + '.')).catch(e => { bt.disabled = false; msg(e.message, true); });
+    return true;
+  },
+  /* ── edificação (unidade imobiliária): o BIC e as pessoas, da edificação inteira ou de cada unidade ── */
+  naEdificacao(el, id, aviso) { return this._naEntidade(el, 'edificacao', id, aviso); },
+  /** seção (face de quadra): só o BIC */
+  naSecao(el, id, aviso) { return this._naEntidade(el, 'secao', id, aviso); },
+  async _naEntidade(el, ent, id, aviso) {
     if (!el) return; this._css();
     const C = this._C(), E = x => C.esc(x);
-    let b; try { b = await this._req('GET', '/bic/edificacao/' + id); }
+    let b; try { b = await this._req('GET', '/bic/' + ent + '/' + id); }
     catch (e) { el.innerHTML = e.status === 503 ? '' : '<div class="cdt-nota">BIC: ' + E(e.message) + '</div>'; return; }
-    if (!el.isConnected) return;
+    if (!el.isConnected || !b || !b.campos) return;
     const adm = await C._admin();
-    el.innerHTML = this._htmlBic(b, adm, aviso);
-    const refaz = (onde, txt) => this.naEdificacao(el, id, { onde, txt });
+    const al = { caminho: '/edificacao/' + id, este: 'esta edificação', deste: 'desta edificação', ao: 'à edificação', unidades: true };
+    let p = null; if (ent === 'edificacao') try { p = await this._req('GET', al.caminho + '/pessoas'); } catch (_) {}          // sem a migração das pessoas da edificação, só o BIC
+    if (!el.isConnected) return;
+    el.innerHTML = this._htmlBic(b, adm, aviso) + (p && (p.restrito || p.itens) ? this._htmlPessoas(p, adm, aviso, al) : '');
+    const refaz = (onde, txt) => this._naEntidade(el, ent, id, { onde, txt });
     el.onclick = ev => {
       const bt = ev.target.closest('[data-bc]'); if (!bt || !el.contains(bt)) return;
       const bloco = bt.closest('.bc-bloco'), msg = (t, erro) => { const m = bloco.querySelector('.bc-msg'); m.textContent = t || ''; m.classList.toggle('erro', !!erro); };
-      if (bt.dataset.bc === 'gestao') return this.abrirGestao(null, 'edificacao');
-      if (bt.dataset.bc === 'editar') return this._formBic(bloco.querySelector('.bc-edicao'), b, id, msg, refaz, '/bic/edificacao/' + id);
+      if (bt.dataset.bc === 'gestao') return this.abrirGestao(null, ent);
+      if (this._acaoPessoas(bt, bloco, msg, refaz, al)) return;
+      if (bt.dataset.bc === 'editar') return this._formBic(bloco.querySelector('.bc-edicao'), b, id, msg, refaz, '/bic/' + ent + '/' + id);
     };
   },
 
@@ -82,16 +113,7 @@ const BicCadastro = {
     if (!el.isConnected) return;
     const adm = await C._admin();
     const bic = this._htmlBic(b, adm, aviso);
-    const pes = '<details class="bc-bloco" id="bc-pes"' + (aviso && aviso.onde === 'pes' ? ' open' : '') + '><summary><b>👤 Proprietários e outras pessoas</b> (' + (p.restrito ? p.quantidade : p.itens.length) + ')</summary>' +
-      (p.restrito ? '<div class="bc-restrito">🔒 Dados pessoais: só o administrador e os técnicos responsáveis indicados para este município veem e alteram.' + (p.quantidade ? ' Há ' + p.quantidade + (p.quantidade === 1 ? ' pessoa ligada' : ' pessoas ligadas') + ' a este lote.' : '') + '</div>' +
-          (adm ? '<div class="cdt-acoes"><button class="cdt-b" data-bc="gestao">⚙ Indicar técnicos responsáveis</button></div>' : '')
-        : (p.itens.length ? p.itens.map(x => '<div class="bc-p"><span class="bc-n"><b>' + E(x.nome) + '</b> <span class="bc-m">· ' + E(this.PAPEIS[x.papel] || x.papel) + (x.percentual != null ? ' · ' + E(C.num(x.percentual, 2)) + '%' : '') + '</span>' +
-              '<br><span class="bc-m">' + (x.cpf_cnpj_formatado ? (x.tipo === 'J' ? 'CNPJ ' : 'CPF ') + E(x.cpf_cnpj_formatado) : 'sem CPF/CNPJ informado') + (x.telefone ? ' · ' + E(x.telefone) : '') + (x.email ? ' · ' + E(x.email) : '') + (x.endereco ? '<br>' + E(x.endereco) : '') + '</span></span>' +
-              '<button class="cdt-b" data-bc="retirar" data-vid="' + E(x.vinculo_id) + '" title="Retira a pessoa deste lote (o registro permanece)">Retirar</button></div>').join('')
-            : '<div class="cdt-nota">Nenhuma pessoa ligada a este lote.</div>') +
-          '<div class="cdt-acoes"><button class="cdt-b" data-bc="ligar">＋ Ligar pessoa</button></div><div class="bc-edicao"></div>' +
-          '<div class="cdt-nota">🔒 Dados pessoais: visíveis só para o administrador e os técnicos responsáveis deste município. Cada consulta fica registrada.</div>') +
-      '<div class="bc-msg">' + E(aviso && aviso.onde === 'pes' ? aviso.txt : '') + '</div></details>';
+    const al = { caminho: '/lote/' + loteId, este: 'este lote', deste: 'deste lote', ao: 'ao lote' }, pes = this._htmlPessoas(p, adm, aviso, al);
     el.innerHTML = bic + pes;
     const refaz = (onde, txt) => this.naFicha(el, loteId, { onde, txt });
     el.onclick = ev => {
@@ -100,12 +122,7 @@ const BicCadastro = {
       const op = bt.dataset.bc;
       if (op === 'gestao') return this.abrirGestao();
       if (op === 'editar') return this._formBic(bloco.querySelector('.bc-edicao'), b, loteId, msg, refaz);
-      if (op === 'ligar') return this._formPessoa(bloco.querySelector('.bc-edicao'), loteId, msg, refaz);
-      if (op === 'retirar') {
-        if (bt.dataset.certo !== '1') { bt.dataset.certo = '1'; bt.textContent = 'Confirmar'; bt.classList.add('cdt-pri'); return; }
-        bt.disabled = true;
-        this._req('DELETE', '/lote/' + loteId + '/pessoas/' + bt.dataset.vid).then(() => refaz('pes', 'Pessoa retirada deste lote.')).catch(e => { bt.disabled = false; msg(e.message, true); });
-      }
+      this._acaoPessoas(bt, bloco, msg, refaz, al);
     };
   },
   _formBic(cx, b, loteId, msg, refaz, caminho) {
@@ -153,10 +170,10 @@ const BicCadastro = {
       msg(r.info && r.info.mensagem ? r.info.mensagem : 'não foi possível gravar', true);
     };
   },
-  _formPessoa(cx, loteId, msg, refaz) {
+  _formPessoa(cx, al, msg, refaz) {
     const C = this._C(), E = x => C.esc(x);
     const papel = '<label>Papel <select id="bcp-papel">' + Object.keys(this.PAPEIS).map(k => '<option value="' + k + '">' + this.PAPEIS[k] + '</option>').join('') + '</select></label>' +
-      '<label>Percentual (opcional) <input id="bcp-perc" type="text" inputmode="decimal" maxlength="7" placeholder="ex.: 50"></label>';
+      '<label>Percentual (opcional) <input id="bcp-perc" type="text" inputmode="decimal" maxlength="7" placeholder="ex.: 50"></label>' + (al.unidades ? '<label id="bcp-un-l" hidden>Unidade <select id="bcp-un"><option value="">A edificação inteira</option></select></label>' : '');
     cx.innerHTML = '<div class="bc-form"><label>Buscar pessoa já cadastrada (nome ou CPF/CNPJ) <span style="display:flex;gap:6px"><input id="bcp-q" type="text" maxlength="80" style="flex:1" autocomplete="off"><button class="cdt-b" id="bcp-buscar">Buscar</button></span></label>' +
       '<div id="bcp-res"></div>' + papel +
       '<details id="bcp-nova"><summary>Cadastrar pessoa nova</summary><div class="bc-form">' +
@@ -164,11 +181,12 @@ const BicCadastro = {
         '<label>Nome ou razão social * <input id="bcp-nome" type="text" maxlength="200" autocomplete="off"></label><label>CPF ou CNPJ <input id="bcp-doc" type="text" maxlength="20" autocomplete="off"></label>' +
         '<label>Telefone <input id="bcp-tel" type="text" maxlength="40" autocomplete="off"></label><label>E-mail <input id="bcp-email" type="text" maxlength="160" autocomplete="off"></label>' +
         '<label>Endereço para correspondência <input id="bcp-end" type="text" maxlength="300" autocomplete="off"></label>' +
-        '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="bcp-criar">Cadastrar e ligar ao lote</button></div></div></details>' +
+        '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="bcp-criar">Cadastrar e ligar ' + al.ao + '</button></div></div></details>' +
       '<div class="cdt-acoes"><button class="cdt-b" id="bcp-nao">Fechar</button></div></div>';
-    const q = s => cx.querySelector(s), vinc = () => ({ papel: q('#bcp-papel').value, percentual: q('#bcp-perc').value.trim() || null });
+    const q = s => cx.querySelector(s), vinc = () => ({ papel: q('#bcp-papel').value, percentual: q('#bcp-perc').value.trim() || null, unidade_id: al.unidades ? +q('#bcp-un').value || null : undefined });
+    if (al.unidades) this._req('GET', al.caminho + '/unidades').then(r => { const s = q('#bcp-un'); if (!s || !(r.itens || []).length) return; r.itens.forEach(u => s.add(new Option(u.identificacao + ' (' + u.pavimento_nome + ')', u.id))); q('#bcp-un-l').hidden = false; }).catch(() => {});
     q('#bcp-nao').onclick = () => { cx.innerHTML = ''; msg(''); };
-    const ligar = async (corpo, bt) => { bt.disabled = true; try { await this._req('POST', '/lote/' + loteId + '/pessoas', Object.assign(corpo, vinc())); await refaz('pes', 'Pessoa ligada a este lote.'); } catch (e) { bt.disabled = false; msg(e.message, true); } };
+    const ligar = async (corpo, bt) => { bt.disabled = true; try { await this._req('POST', al.caminho + '/pessoas', Object.assign(corpo, vinc())); await refaz('pes', 'Pessoa ligada a ' + al.este + '.'); } catch (e) { bt.disabled = false; msg(e.message, true); } };
     const buscar = async () => {
       const t = q('#bcp-q').value.trim(); if (t.length < 3) return msg('Digite pelo menos 3 caracteres do nome ou do CPF/CNPJ.', true);
       msg('Buscando…');
@@ -212,7 +230,7 @@ const BicCadastro = {
     folha.innerHTML = '<style>' + C._cssDoc() + '</style><h2 style="margin:0 0 2px;font-size:16px">BIC e acesso a dados pessoais</h2>' +
       '<div class="cdt-nota" style="margin-top:0">Seu acesso neste município: ' + (eu.admin ? '<b>administrador</b>' : 'usuário') + (eu.tecnico ? ' e <b>técnico responsável</b>' : '') + (eu.pessoais ? ' — vê e altera dados pessoais' : ' — sem acesso a dados pessoais') + '.</div>' +
       '<div class="bc-msg" id="bc-gmsg">' + E(aviso || '') + '</div>' +
-      '<h3 class="bc-sec">Campos do BIC ' + (ent === 'lote' ? 'do lote' : 'da edificação') + ' <select id="bc-ent" style="font-size:12px;margin-left:8px" title="Cada entidade tem os seus campos"><option value="lote"' + (ent === 'lote' ? ' selected' : '') + '>Lote</option><option value="edificacao"' + (ent === 'edificacao' ? ' selected' : '') + '>Edificação</option></select></h3>' +
+      '<h3 class="bc-sec">Campos do BIC ' + { lote: 'do lote', edificacao: 'da edificação', secao: 'da seção (face de quadra)' }[ent] + ' <select id="bc-ent" style="font-size:12px;margin-left:8px" title="Cada entidade tem os seus campos"><option value="lote"' + (ent === 'lote' ? ' selected' : '') + '>Lote</option><option value="edificacao"' + (ent === 'edificacao' ? ' selected' : '') + '>Edificação</option><option value="secao"' + (ent === 'secao' ? ' selected' : '') + '>Seção</option></select></h3>' +
       (cfg
         ? '<div class="cdt-nota">Marque “Sensível” no campo que guarda dado pessoal: só o administrador e os técnicos responsáveis o veem e alteram. Campo desmarcado em “Ativo” some da ficha, mas o que já foi preenchido fica guardado.</div>' +
           '<div style="overflow:auto"><table class="bc-tab" id="bc-campos"><thead><tr><th></th><th>Campo</th><th>Grupo</th><th>Tipo</th><th>Opções da lista</th><th>Obrigatório</th><th>Sensível 🔒</th><th>Ativo</th></tr></thead><tbody>' +

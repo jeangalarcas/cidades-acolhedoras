@@ -147,4 +147,16 @@ const MODELO_EDIFICACAO = [
   { rotulo: 'Observações', grupo: 'Vistoria', tipo: 'texto' },
 ];
 
-module.exports = { soDoc, cpfValido, cnpjValido, formatarDoc, conferirPessoa, conferirCampos, conferirValores, semSensiveis, chaveDe, ENTIDADES, TIPOS, MAX_CAMPOS, MODELO_LOTE, MODELO_EDIFICACAO };
+/** Seção (face de quadra): o que serve a quem tem frente para ela. Sugestão de partida, como os outros modelos. */
+const MODELO_SECAO = [
+  { rotulo: 'Pavimentação', grupo: 'Via', tipo: 'lista', opcoes: ['Asfalto', 'Paralelepípedo', 'Bloco de concreto', 'Cascalho', 'Terra', 'Outra'] },
+  { rotulo: 'Meio-fio', grupo: 'Via', tipo: 'simnao' },
+  { rotulo: 'Passeio público', grupo: 'Via', tipo: 'simnao' },
+  { rotulo: 'Rede de água', grupo: 'Serviços', tipo: 'simnao' },
+  { rotulo: 'Rede de esgoto', grupo: 'Serviços', tipo: 'simnao' },
+  { rotulo: 'Drenagem pluvial', grupo: 'Serviços', tipo: 'simnao' },
+  { rotulo: 'Iluminação pública', grupo: 'Serviços', tipo: 'simnao' },
+  { rotulo: 'Coleta de lixo', grupo: 'Serviços', tipo: 'simnao' },
+];
+
+module.exports = { MODELO_SECAO, soDoc, cpfValido, cnpjValido, formatarDoc, conferirPessoa, conferirCampos, conferirValores, semSensiveis, chaveDe, ENTIDADES, TIPOS, MAX_CAMPOS, MODELO_LOTE, MODELO_EDIFICACAO };

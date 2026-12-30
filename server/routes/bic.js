@@ -18,9 +18,11 @@
  *   GET    /:ibge/bic/modelo/:entidade          admin  → modelo sugerido de campos
  *   GET    /:ibge/bic/lote/:id                  logado → valores (sem os sensíveis para quem não é técnico)
  *   PUT    /:ibge/bic/lote/:id                  admin ou técnico · { valores, motivo }
+ *   …      /:ibge/bic/edificacao/:id e /:ibge/bic/secao/:id   o mesmo, para a edificação e para a seção (face de quadra)
  *   GET    /:ibge/lote/:id/pessoas              logado → admin ou técnico: lista; demais: { restrito, quantidade }
  *   POST   /:ibge/lote/:id/pessoas              admin ou técnico · { pessoa_id | pessoa: {...}, papel, percentual, observacao }
  *   DELETE /:ibge/lote/:id/pessoas/:vid         admin ou técnico
+ *   …      /:ibge/edificacao/:id/pessoas[/:vid]  o mesmo para a edificação; com unidade_id, para uma unidade dela (F135)
  *   GET    /:ibge/pessoas?q=                    admin ou técnico → busca por nome ou CPF/CNPJ
  *   PUT    /:ibge/pessoas/:pid                  admin ou técnico
  *   DELETE /:ibge/pessoas/:pid                  admin ou técnico (só sem vínculo ativo)
@@ -35,7 +37,7 @@ const PERM = require('../permissoes');   // F018: configurar os campos do BIC co
 const P = require('../cadastroPessoas');
 
 const PAPEIS = ['proprietario', 'coproprietario', 'possuidor', 'usufrutuario', 'responsavel'];
-const TABELAS_NOVAS = /"(cad_edificacoes|cad_permissoes|cad_pessoas|cad_lote_pessoas|cad_bic_campos|cad_bic|cad_bic_historico|cad_acessos_pessoais)"/;
+const TABELAS_NOVAS = /"(cad_edificacoes|cad_permissoes|cad_pessoas|cad_lote_pessoas|cad_edificacao_pessoas|cad_bic_campos|cad_bic|cad_bic_historico|cad_acessos_pessoais)"/;
 
 function ibgeDe(req, res) {
   const s = String(req.params.ibge || '');
@@ -90,6 +92,11 @@ async function loteExiste(ibge, id) {
 }
 async function edificacaoExiste(ibge, id) {
   const r = await db.query(`SELECT 1 FROM cad_edificacoes WHERE id = $1::bigint AND cod_ibge = $2::int`, [id, ibge]);
+  return r.rows.length > 0;
+}
+
+async function secaoExiste(ibge, id) {
+  const r = await db.query(`SELECT 1 FROM cad_secoes WHERE id = $1::bigint AND cod_ibge = $2::int`, [id, ibge]);
   return r.rows.length > 0;
 }
 
@@ -153,7 +160,7 @@ router.get('/:ibge/bic/campos/:entidade', exigirLogin, async (req, res) => {
 });
 router.get('/:ibge/bic/modelo/:entidade', PERM.exigirPermissao('configuracao'), (req, res) => {
   const ent = entidadeDe(req, res); if (!ent) return;
-  res.json({ entidade: ent, campos: ent === 'lote' ? P.conferirCampos(P.MODELO_LOTE) : ent === 'edificacao' ? P.conferirCampos(P.MODELO_EDIFICACAO) : [] });
+  res.json({ entidade: ent, campos: ent === 'lote' ? P.conferirCampos(P.MODELO_LOTE) : P.conferirCampos(ent === 'edificacao' ? P.MODELO_EDIFICACAO : P.MODELO_SECAO) });
 });
 router.put('/:ibge/bic/campos/:entidade', PERM.exigirPermissao('configuracao'), async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return; const ent = entidadeDe(req, res); if (!ent) return;
@@ -176,9 +183,8 @@ router.put('/:ibge/bic/campos/:entidade', PERM.exigirPermissao('configuracao'), 
   } catch (e) { falha(res, e); }
 });
 
-/* ── BIC: valores do lote ───────────────────────────────────────────────── */
-for (const ENT of ['lote', 'edificacao']) {
-const NOME = ENT === 'lote' ? 'lote' : 'edificação', A_O = ENT === 'lote' ? 'o lote' : 'a edificação';
+/* ── BIC: valores do lote, da edificação e da seção ───────────────────────────────────────────────── */
+for (const [ENT, NOME, A_O, existe] of [['lote', 'lote', 'o lote', loteExiste], ['edificacao', 'edificação', 'a edificação', edificacaoExiste], ['secao', 'seção', 'a seção', secaoExiste]]) {
 router.get('/:ibge/bic/' + ENT + '/:id', exigirLogin, async (req, res) => {
   const ibge = ibgeDe(req, res); if (ibge == null) return;
   const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: NOME + (ENT === 'lote' ? ' inválido' : ' inválida') });
@@ -199,7 +205,7 @@ router.put('/:ibge/bic/' + ENT + '/:id', exigirLogin, async (req, res) => {
     const tec = await vePessoais(req.usuario, ibge);
     if (!tec) throw erroHttp(403, 'só o administrador ou um técnico responsável altera o BIC');
     if (motivo.length < 5) throw erroHttp(400, 'informe o motivo da alteração (pelo menos 5 caracteres)');
-    if (!(await (ENT === 'lote' ? loteExiste : edificacaoExiste)(ibge, id))) throw erroHttp(404, A_O + ' não existe neste município');
+    if (!(await existe(ibge, id))) throw erroHttp(404, A_O + ' não existe neste município');
     const campos = await camposDe(ibge, ENT);
     if (!campos.some(c => c.ativo)) throw erroHttp(409, 'o BIC deste município ainda não tem campos configurados');
     const r = await transacao(async q => {
@@ -228,68 +234,79 @@ router.put('/:ibge/bic/' + ENT + '/:id', exigirLogin, async (req, res) => {
 const COLS_PESSOA = `p.id, p.tipo, p.nome, p.cpf_cnpj, p.email, p.telefone, p.endereco, p.observacao`;
 const comDoc = p => Object.assign(p, { cpf_cnpj_formatado: P.formatarDoc(p.cpf_cnpj) });
 
-router.get('/:ibge/lote/:id/pessoas', exigirLogin, async (req, res) => {
-  const ibge = ibgeDe(req, res); if (ibge == null) return;
-  const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'lote inválido' });
-  try {
-    const tec = await vePessoais(req.usuario, ibge);
-    if (!tec) {
-      const n = await db.query(`SELECT count(*)::int AS n FROM cad_lote_pessoas WHERE cod_ibge = $1::int AND lote_id = $2::bigint AND encerrado_em IS NULL`, [ibge, id]);
-      return res.set('Cache-Control', 'no-store').json({ habilitado: true, restrito: true, quantidade: n.rows[0].n, admin: !!req.usuario.admin });
-    }
-    const r = await db.query(
-      `SELECT v.id AS vinculo_id, v.papel, v.percentual::float8 AS percentual, v.observacao AS vinculo_observacao, ${COLS_PESSOA}
-         FROM cad_lote_pessoas v JOIN cad_pessoas p ON p.id = v.pessoa_id
-        WHERE v.cod_ibge = $1::int AND v.lote_id = $2::bigint AND v.encerrado_em IS NULL ORDER BY (v.papel = 'proprietario') DESC, v.id`, [ibge, id]);
-    if (r.rows.length) await anotar(null, ibge, req.usuario, 'consultou as pessoas do lote', 'lote ' + id);
-    res.set('Cache-Control', 'no-store').json({ habilitado: true, restrito: false, itens: r.rows.map(comDoc) });
-  } catch (e) { falha(res, e); }
-});
-router.post('/:ibge/lote/:id/pessoas', exigirTecnico, async (req, res) => {
-  const ibge = req.ibge, id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: 'lote inválido' });
-  try {
-    const b = req.body || {}, papel = String(b.papel || 'proprietario');
-    if (!PAPEIS.includes(papel)) throw erroHttp(400, 'papel inválido');
-    let perc = null;
-    if (b.percentual != null && b.percentual !== '') { perc = Number(String(b.percentual).replace(',', '.')); if (!Number.isFinite(perc) || perc <= 0 || perc > 100) throw erroHttp(400, 'o percentual vai de 0,001 a 100'); }
-    const obs = String(b.observacao || '').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
-    const nova = b.pessoa_id == null ? P.conferirPessoa(b.pessoa) : null, pidPedido = b.pessoa_id == null ? null : idDe(b.pessoa_id);
-    if (b.pessoa_id != null && pidPedido == null) throw erroHttp(400, 'pessoa inválida');
-    if (!(await loteExiste(ibge, id))) throw erroHttp(404, 'o lote não existe neste município');
-    const r = await transacao(async q => {
-      let pid = pidPedido;
-      if (nova) {
-        const ins = await q(`INSERT INTO cad_pessoas (cod_ibge, tipo, nome, cpf_cnpj, email, telefone, endereco, observacao, criado_por_email, atualizado_por_email)
-                             VALUES ($1::int, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`, [ibge, nova.tipo, nova.nome, nova.cpf_cnpj, nova.email, nova.telefone, nova.endereco, nova.observacao, req.usuario.email]);
-        pid = Number(ins.rows[0].id);
-        await anotar(q, ibge, req.usuario, 'incluiu pessoa', 'pessoa ' + pid);
-      } else {
-        const ex = await q(`SELECT 1 FROM cad_pessoas WHERE id = $1::bigint AND cod_ibge = $2::int AND excluido_em IS NULL`, [pid, ibge]);
-        if (!ex.rows.length) throw erroHttp(404, 'pessoa não encontrada neste município');
+/** o que recebe pessoas: o lote e a edificação; nesta, também cada unidade (apartamento, sala…) */
+const ALVOS = [{ tabela: 'cad_lote_pessoas', col: 'lote_id', nome: 'lote', o: 'o', do: 'do lote', ao: 'ao lote', existe: loteExiste },
+               { tabela: 'cad_edificacao_pessoas', col: 'edificacao_id', nome: 'edificação', o: 'a', do: 'da edificação', ao: 'à edificação', existe: edificacaoExiste, unidade: true }];
+ALVOS.forEach(A => {
+  const rotaP = A.unidade ? '/:ibge/edificacao/:id/pessoas' : '/:ibge/lote/:id/pessoas';
+  router.get(rotaP, exigirLogin, async (req, res) => {
+    const ibge = ibgeDe(req, res); if (ibge == null) return;
+    const id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: A.nome + ' inválid' + A.o });
+    try {
+      const tec = await vePessoais(req.usuario, ibge);
+      if (!tec) {
+        const n = await db.query(`SELECT count(*)::int AS n FROM ${A.tabela} WHERE cod_ibge = $1::int AND ${A.col} = $2::bigint AND encerrado_em IS NULL`, [ibge, id]);
+        return res.set('Cache-Control', 'no-store').json({ habilitado: true, restrito: true, quantidade: n.rows[0].n, admin: !!req.usuario.admin });
       }
-      const ja = await q(`SELECT 1 FROM cad_lote_pessoas WHERE cod_ibge = $1::int AND lote_id = $2::bigint AND pessoa_id = $3::bigint AND papel = $4 AND encerrado_em IS NULL`, [ibge, id, pid, papel]);
-      if (ja.rows.length) throw erroHttp(409, 'essa pessoa já está ligada a este lote com esse papel');
-      if (perc != null) {
-        const soma = await q(`SELECT coalesce(sum(percentual), 0)::float8 AS s FROM cad_lote_pessoas WHERE cod_ibge = $1::int AND lote_id = $2::bigint AND encerrado_em IS NULL AND papel IN ('proprietario', 'coproprietario')`, [ibge, id]);
-        if (['proprietario', 'coproprietario'].includes(papel) && soma.rows[0].s + perc > 100.0005) throw erroHttp(409, 'a soma dos percentuais dos proprietários passaria de 100% (já há ' + String(soma.rows[0].s).replace('.', ',') + '%)');
+      const r = await db.query(
+        `SELECT v.id AS vinculo_id, v.papel, v.percentual::float8 AS percentual, v.observacao AS vinculo_observacao, ${A.unidade ? 'v.unidade_id, (SELECT u.identificacao FROM cad_unidades u WHERE u.id = v.unidade_id) AS unidade, ' : ''}${COLS_PESSOA}
+           FROM ${A.tabela} v JOIN cad_pessoas p ON p.id = v.pessoa_id
+          WHERE v.cod_ibge = $1::int AND v.${A.col} = $2::bigint AND v.encerrado_em IS NULL ORDER BY (v.papel = 'proprietario') DESC, v.id`, [ibge, id]);
+      if (r.rows.length) await anotar(null, ibge, req.usuario, 'consultou as pessoas ' + A.do, A.nome + ' ' + id);
+      res.set('Cache-Control', 'no-store').json({ habilitado: true, restrito: false, itens: r.rows.map(comDoc) });
+    } catch (e) { falha(res, e); }
+  });
+  router.post(rotaP, exigirTecnico, async (req, res) => {
+    const ibge = req.ibge, id = idDe(req.params.id); if (id == null) return res.status(400).json({ erro: A.nome + ' inválid' + A.o });
+    try {
+      const b = req.body || {}, papel = String(b.papel || 'proprietario');
+      if (!PAPEIS.includes(papel)) throw erroHttp(400, 'papel inválido');
+      let perc = null;
+      if (b.percentual != null && b.percentual !== '') { perc = Number(String(b.percentual).replace(',', '.')); if (!Number.isFinite(perc) || perc <= 0 || perc > 100) throw erroHttp(400, 'o percentual vai de 0,001 a 100'); }
+      const un = A.unidade ? [null] : [], daUnidade = n => (A.unidade ? ` AND unidade_id IS NOT DISTINCT FROM $${n}::bigint` : '');          // na edificação, cada unidade tem os seus proprietários
+      const obs = String(b.observacao || '').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
+      const nova = b.pessoa_id == null ? P.conferirPessoa(b.pessoa) : null, pidPedido = b.pessoa_id == null ? null : idDe(b.pessoa_id);
+      if (b.pessoa_id != null && pidPedido == null) throw erroHttp(400, 'pessoa inválida');
+      if (!(await A.existe(ibge, id))) throw erroHttp(404, A.o + ' ' + A.nome + ' não existe neste município');
+      if (A.unidade && b.unidade_id != null && b.unidade_id !== '') {
+        const u = idDe(b.unidade_id); if (u == null || !(await db.query(`SELECT 1 FROM cad_unidades WHERE id = $1::bigint AND cod_ibge = $2::int AND edificacao_id = $3::bigint AND excluido_em IS NULL`, [u, ibge, id])).rows.length) throw erroHttp(404, 'a unidade não existe nesta edificação');
+        un[0] = u;
       }
-      const v = await q(`INSERT INTO cad_lote_pessoas (cod_ibge, lote_id, pessoa_id, papel, percentual, observacao, criado_por_email) VALUES ($1::int, $2::bigint, $3::bigint, $4, $5::numeric, $6, $7) RETURNING id`,
-        [ibge, id, pid, papel, perc, obs, req.usuario.email]);
-      await anotar(q, ibge, req.usuario, 'ligou pessoa ao lote', 'lote ' + id + ', pessoa ' + pid);
-      return { vinculo_id: Number(v.rows[0].id), pessoa_id: pid };
-    });
-    res.status(201).json(Object.assign({ ok: true }, r));
-  } catch (e) { falha(res, e); }
-});
-router.delete('/:ibge/lote/:id/pessoas/:vid', exigirTecnico, async (req, res) => {
-  const ibge = req.ibge, id = idDe(req.params.id), vid = idDe(req.params.vid);
-  if (id == null || vid == null) return res.status(400).json({ erro: 'vínculo inválido' });
-  try {
-    const r = await db.query(`UPDATE cad_lote_pessoas SET encerrado_em = now(), encerrado_por_email = $4 WHERE id = $1::bigint AND cod_ibge = $2::int AND lote_id = $3::bigint AND encerrado_em IS NULL RETURNING pessoa_id`, [vid, ibge, id, req.usuario.email]);
-    if (!r.rows.length) return res.status(404).json({ erro: 'vínculo não encontrado' });
-    await anotar(null, ibge, req.usuario, 'retirou pessoa do lote', 'lote ' + id + ', pessoa ' + r.rows[0].pessoa_id);
-    res.json({ ok: true });
-  } catch (e) { falha(res, e); }
+      const r = await transacao(async q => {
+        let pid = pidPedido;
+        if (nova) {
+          const ins = await q(`INSERT INTO cad_pessoas (cod_ibge, tipo, nome, cpf_cnpj, email, telefone, endereco, observacao, criado_por_email, atualizado_por_email)
+                               VALUES ($1::int, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`, [ibge, nova.tipo, nova.nome, nova.cpf_cnpj, nova.email, nova.telefone, nova.endereco, nova.observacao, req.usuario.email]);
+          pid = Number(ins.rows[0].id);
+          await anotar(q, ibge, req.usuario, 'incluiu pessoa', 'pessoa ' + pid);
+        } else {
+          const ex = await q(`SELECT 1 FROM cad_pessoas WHERE id = $1::bigint AND cod_ibge = $2::int AND excluido_em IS NULL`, [pid, ibge]);
+          if (!ex.rows.length) throw erroHttp(404, 'pessoa não encontrada neste município');
+        }
+        const ja = await q(`SELECT 1 FROM ${A.tabela} WHERE cod_ibge = $1::int AND ${A.col} = $2::bigint AND pessoa_id = $3::bigint AND papel = $4 AND encerrado_em IS NULL${daUnidade(5)}`, [ibge, id, pid, papel, ...un]);
+        if (ja.rows.length) throw erroHttp(409, 'essa pessoa já está ligada a est' + (A.o === 'o' ? 'e ' : 'a ') + (un[0] ? 'unidade' : A.nome) + ' com esse papel');
+        if (perc != null) {
+          const soma = await q(`SELECT coalesce(sum(percentual), 0)::float8 AS s FROM ${A.tabela} WHERE cod_ibge = $1::int AND ${A.col} = $2::bigint AND encerrado_em IS NULL AND papel IN ('proprietario', 'coproprietario')${daUnidade(3)}`, [ibge, id, ...un]);
+          if (['proprietario', 'coproprietario'].includes(papel) && soma.rows[0].s + perc > 100.0005) throw erroHttp(409, 'a soma dos percentuais dos proprietários passaria de 100% (já há ' + String(soma.rows[0].s).replace('.', ',') + '%)');
+        }
+        const v = await q(`INSERT INTO ${A.tabela} (cod_ibge, ${A.col}, pessoa_id, papel, percentual, observacao, criado_por_email${A.unidade ? ', unidade_id' : ''}) VALUES ($1::int, $2::bigint, $3::bigint, $4, $5::numeric, $6, $7${A.unidade ? ', $8::bigint' : ''}) RETURNING id`,
+          [ibge, id, pid, papel, perc, obs, req.usuario.email, ...un]);
+        await anotar(q, ibge, req.usuario, 'ligou pessoa ' + A.ao, A.nome + ' ' + id + ', pessoa ' + pid);
+        return { vinculo_id: Number(v.rows[0].id), pessoa_id: pid };
+      });
+      res.status(201).json(Object.assign({ ok: true }, r));
+    } catch (e) { falha(res, e); }
+  });
+  router.delete(rotaP + '/:vid', exigirTecnico, async (req, res) => {
+    const ibge = req.ibge, id = idDe(req.params.id), vid = idDe(req.params.vid);
+    if (id == null || vid == null) return res.status(400).json({ erro: 'vínculo inválido' });
+    try {
+      const r = await db.query(`UPDATE ${A.tabela} SET encerrado_em = now(), encerrado_por_email = $4 WHERE id = $1::bigint AND cod_ibge = $2::int AND ${A.col} = $3::bigint AND encerrado_em IS NULL RETURNING pessoa_id`, [vid, ibge, id, req.usuario.email]);
+      if (!r.rows.length) return res.status(404).json({ erro: 'vínculo não encontrado' });
+      await anotar(null, ibge, req.usuario, 'retirou pessoa ' + A.do, A.nome + ' ' + id + ', pessoa ' + r.rows[0].pessoa_id);
+      res.json({ ok: true });
+    } catch (e) { falha(res, e); }
+  });
 });
 
 router.get('/:ibge/pessoas', exigirTecnico, async (req, res) => {
@@ -322,7 +339,7 @@ router.delete('/:ibge/pessoas/:pid', exigirTecnico, async (req, res) => {
     const v = await db.query(`SELECT count(*)::int AS n FROM cad_lote_pessoas WHERE pessoa_id = $1::bigint AND cod_ibge = $2::int AND encerrado_em IS NULL`, [pid, ibge]);
     if (v.rows[0].n > 0) return res.status(409).json({ erro: 'a pessoa ainda está ligada a ' + v.rows[0].n + (v.rows[0].n === 1 ? ' lote' : ' lotes') + ': retire os vínculos antes' });
     // outros módulos usam as mesmas pessoas; cada tabela só existe depois da migração do módulo
-    for (const [tabela, ativo, um, varios] of [['rur_imovel_pessoas', 'encerrado_em IS NULL', 'a pessoa ainda está ligada a 1 imóvel rural', 'a pessoa ainda está ligada a # imóveis rurais'],
+    for (const [tabela, ativo, um, varios] of [['cad_edificacao_pessoas', 'encerrado_em IS NULL', 'a pessoa ainda está ligada a 1 edificação ou unidade', 'a pessoa ainda está ligada a # edificações ou unidades'], ['rur_imovel_pessoas', 'encerrado_em IS NULL', 'a pessoa ainda está ligada a 1 imóvel rural', 'a pessoa ainda está ligada a # imóveis rurais'],
       ['cem_titulares', 'encerrado_em IS NULL', 'a pessoa ainda é titular de 1 jazigo', 'a pessoa ainda é titular de # jazigos'], ['hab_familias', 'excluido_em IS NULL', 'a pessoa é responsável por 1 família da habitação', 'a pessoa é responsável por # famílias da habitação']]) {
       if (!(await db.query(`SELECT to_regclass('public.${tabela}') IS NOT NULL AS t`)).rows[0].t) continue;
       const n = (await db.query(`SELECT count(*)::int AS n FROM ${tabela} WHERE pessoa_id = $1::bigint AND cod_ibge = $2::int AND ${ativo}`, [pid, ibge])).rows[0].n;

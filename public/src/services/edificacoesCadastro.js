@@ -244,9 +244,10 @@ const EdificacoesCadastro = {
     const folha = d.querySelector('#ed-folha');
     // contorno do lote (para o esboço) e, se o usuário tem acesso a dados pessoais, o proprietário
     let lote = null, pessoa = null;
+    try { const p = await this._req('GET', '/edificacao/' + f.id + '/pessoas'), t = ((p && p.itens) || []).filter(x => !x.unidade_id); pessoa = t.find(x => x.papel === 'proprietario') || t[0] || null; } catch (_) {}          // o da edificação vem antes do dono do lote
     if (f.lote) {
       try { lote = (await this._req('GET', '/lote/' + f.lote.id)).geometria; } catch (_) {}
-      try { const p = await this._req('GET', '/lote/' + f.lote.id + '/pessoas'); if (p && !p.restrito && p.itens && p.itens.length) pessoa = p.itens.find(x => x.papel === 'proprietario') || p.itens[0]; } catch (_) {}
+      if (!pessoa) try { const p = await this._req('GET', '/lote/' + f.lote.id + '/pessoas'); if (p && !p.restrito && p.itens && p.itens.length) pessoa = p.itens.find(x => x.papel === 'proprietario') || p.itens[0]; } catch (_) {}
     }
     const mun = (f.municipio && f.municipio.nome) || '', hoje = new Date(), pav = f.pavimentos || '1';
     const montar = () => {
