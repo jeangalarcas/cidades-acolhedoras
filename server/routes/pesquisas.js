@@ -10,6 +10,10 @@
  *   DELETE /:ibge/pesquisa/:id       configuracao
  *   POST   /:ibge/pesquisa/:id/buscar   pesquisa · { valores: [texto ou { de, ate }] }, na ordem dos campos → até 200 feições, com as colunas e a geometria
  *
+ *   GET    /:ibge/bases             pesquisa · as camadas em que se pode procurar pelo entorno: [{ camada, nome, grupo }]
+ *   POST   /:ibge/entorno           pesquisa · { camada, entorno: { geometry, raio (m, 0 a 5.000) } } → até 2.000 feições de qualquer camada, com os campos, a distância no plano UTM
+ *                                   e a geometria (F074: Planalto nº 61)
+ *
  * As camadas e os campos reais estão em server/camadasConsulta.js.
  */
 const express = require('express');
@@ -19,6 +23,8 @@ const { exigirLogin } = require('../auth');
 const PERM = require('../permissoes');
 const P = require('../pesquisas');
 const { camadasMun, camposReais, camadasComCampos, origemDe } = require('../camadasConsulta');
+const cad = require('./cadastro');
+const M = require('../cadastroMemorial');
 
 const { erroHttp } = P, quem = req => (req.usuario.email ? String(req.usuario.email).toLowerCase() : null);
 const COLS = 'id, nome, camada, campos, colunas, atualizado_por_email, atualizado_em', saida = r => Object.assign(r, { id: Number(r.id) });
@@ -88,6 +94,29 @@ router.post('/:ibge/pesquisa/:id/buscar', rota('pesquisa', async (req, res, ibge
   const { rows } = await db.query(`SELECT t.id, ${cols.join(', ')}, extensions.ST_AsGeoJSON(t.geom, 7, 0) AS g, count(*) OVER ()::int AS total
       FROM ${de} AND ${conds.join(' AND ')} ORDER BY c0 NULLS LAST, t.id LIMIT ${P.MAX_RESULTADOS}`, params);
   res.json({ camada: c.camada, colunas: c.colunas.map(x => x.rotulo), total: rows.length ? rows[0].total : 0, itens: rows.map(r => ({ id: Number(r.id), valores: c.colunas.map((_, i) => r['c' + i]), geometria: JSON.parse(r.g) })) });
+}));
+
+/* ── feições de qualquer camada num entorno ────────────────────────────── */
+const MAX_ENTORNO = 2000, MAX_CAMPOS_ENTORNO = 30, X = 'extensions.';
+router.get('/:ibge/bases', rota('pesquisa', async (req, res, ibge) => {
+  const mun = await camadasMun(req, ibge), camadas = [];
+  for (const k of Object.keys(cad.CAMADAS)) if (await cad._temTabela(cad.CAMADAS[k].tabela)) camadas.push({ camada: 'cad:' + k, nome: PERM.CAMADAS_EDICAO[k].replace(/^./, x => x.toUpperCase()), grupo: 'Cadastro' });
+  for (const [camada, c] of mun) camadas.push({ camada, nome: c.nome, grupo: 'Camadas do município' });
+  res.json({ camadas });
+}));
+router.post('/:ibge/entorno', rota('pesquisa', async (req, res, ibge) => {
+  const camada = P.texto((req.body || {}).camada), reais = await camposReais(ibge, camada, await camadasMun(req, ibge)); if (!reais) throw erroHttp(400, 'escolha a camada em que procurar');
+  const ent = cad._h.lerEntorno((req.body || {}).entorno), utm = M.fusoUTM(ent.lon, ent.lat); if (!utm) throw erroHttp(422, 'área fora dos fusos UTM atendidos (SIRGAS 2000, hemisfério sul)');
+  const params = [ibge], param = v => '$' + params.push(v), { de, expr } = origemDe(camada, param), campos = reais.slice(0, MAX_CAMPOS_ENTORNO), cols = campos.map((c, i) => `, ${expr(c.campo)} AS c${i}`).join('');
+  const alvo = `${X}ST_SetSRID(${X}ST_GeomFromGeoJSON(${param(ent.g)}), 4674)`, epsg = param(utm.epsg) + '::int', raio = param(ent.raio) + '::float8', folga = param(ent.raio / 80000 + 0.00002) + '::float8';          // a folga em graus é só para o índice
+  let r;
+  try {
+    r = (await db.query(`SELECT * FROM (SELECT t.id, ${X}ST_Distance(${X}ST_Transform(t.geom, ${epsg}), ${X}ST_Transform(${alvo}, ${epsg})) AS dist, ${X}ST_X(${X}ST_PointOnSurface(t.geom)) AS lon, ${X}ST_Y(${X}ST_PointOnSurface(t.geom)) AS lat, ${X}ST_AsGeoJSON(t.geom, 9)::json AS geometria${cols}
+        FROM ${de} AND t.geom OPERATOR(${X}&&) ${X}ST_Expand(${alvo}, ${folga})) f WHERE dist <= ${raio} ORDER BY dist, id LIMIT ${MAX_ENTORNO + 1}`, params)).rows;
+  } catch (e) { if (e.code === 'XX000' || e.code === '22023') throw erroHttp(400, 'entorno inválido: geometria não reconhecida'); throw e; }
+  const truncado = r.length > MAX_ENTORNO;
+  res.json({ camada, campos: campos.map(c => c.nome), total: Math.min(r.length, MAX_ENTORNO), truncado, limite: MAX_ENTORNO, src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S' },
+    itens: r.slice(0, MAX_ENTORNO).map(x => ({ id: Number(x.id), distancia_m: Number(x.dist), lon: Number(x.lon), lat: Number(x.lat), valores: campos.map((_, i) => x['c' + i]), geometria: x.geometria })) });
 }));
 
 module.exports = router;

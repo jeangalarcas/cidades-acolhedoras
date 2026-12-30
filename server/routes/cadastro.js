@@ -827,17 +827,27 @@ router.get('/:ibge/edificacoes', exigirLogin, async (req, res) => {
 
 /* ── consulta de lotes: por entorno (buffer) e por filtros — base da seleção no mapa e dos relatórios ─────────
  * POST /:ibge/consulta/lotes   (com login)
- * Corpo: { entorno: { geometry: <GeoJSON em graus: Point, LineString, Polygon ou MultiPolygon>, raio: <m, 0 a 5000> },
+ * Corpo: { entorno: { geometry: <GeoJSON em graus: ponto, linha ou polígono, simples ou múltiplo>, raio: <m, 0 a 5000> },
  *          quadra, logradouro, alcance (m do eixo, padrão 25), areaMin, areaMax (m²), inscricao (início),
  *          geometria: true para devolver o contorno, limite (padrão 2000, máx. 5000) }
  * Pelo menos um critério é obrigatório. Medidas (área, perímetro, distância) no plano UTM do fuso do município. */
-const TIPOS_ENTORNO = new Set(['Point', 'LineString', 'Polygon', 'MultiPolygon']);
+const TIPOS_ENTORNO = new Set(['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon']);
 const _epsgMun = new Map();
 function posicoes(c, out, nivel) {          // junta as posições [lon, lat] de qualquer geometria; falha → null
   if (!Array.isArray(c) || nivel > 4) return null;
   if (typeof c[0] === 'number') { if (c.length < 2 || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) return null; out.push(c); return out; }
   for (const x of c) if (!posicoes(x, out, nivel + 1)) return null;
   return out;
+}
+/** o entorno do pedido, conferido: { g (GeoJSON em texto), raio (m), lon, lat (de um vértice) }; lança { status: 400 } */
+function lerEntorno(e) {
+  const nao = m => { throw Object.assign(new Error(m), { status: 400 }); }, num = v => (v == null || v === '' ? 0 : Number(String(v).replace(',', '.')));
+  const g = e && e.geometry, raio = num(e && e.raio), pts = g && TIPOS_ENTORNO.has(g.type) ? posicoes(g.coordinates, [], 0) : null;
+  if (!pts || !pts.length || pts.length > 5000 || pts.some(p => p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90)) nao('entorno inválido: informe um ponto, linha ou polígono em graus');
+  if (!Number.isFinite(raio) || raio < 0 || raio > 5000) nao('raio do entorno deve ficar entre 0 e 5.000 m');
+  if (!/Polygon$/.test(g.type) && !(raio > 0)) nao('para ponto ou linha, informe o raio do entorno (m)');
+  // "Encostar" tem tolerância de 1 cm: a geometria chega arredondada (9 casas) e, com raio zero exato, vizinhos de divisa comum ficavam de fora
+  return { g: JSON.stringify({ type: g.type, coordinates: g.coordinates }), raio: Math.max(raio, 0.01), lon: pts[0][0], lat: pts[0][1] };
 }
 async function epsgDoMunicipio(ibge) {
   if (_epsgMun.has(ibge)) return _epsgMun.get(ibge);
@@ -854,17 +864,7 @@ router.post('/:ibge/consulta/lotes', PERM.exigirPermissao('pesquisa'), async (re
   const quadra = String(c.quadra || '').trim().slice(0, 80), rua = String(c.logradouro || '').trim().slice(0, 120), insc = String(c.inscricao || '').replace(/\D/g, '').slice(0, 40);
   const areaMin = num(c.areaMin), areaMax = num(c.areaMax), alcance = num(c.alcance) == null ? 25 : num(c.alcance);
   const limite = Math.min(5000, Math.max(1, parseInt(c.limite, 10) || 2000));
-  let ent = null;
-  if (c.entorno != null) {
-    const g = c.entorno.geometry, raio = num(c.entorno.raio) == null ? 0 : num(c.entorno.raio);
-    const pts = g && TIPOS_ENTORNO.has(g.type) ? posicoes(g.coordinates, [], 0) : null;
-    if (!pts || !pts.length || pts.length > 5000 || pts.some(p => p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90))
-      return res.status(400).json({ erro: 'entorno inválido: informe um ponto, linha ou polígono em graus' });
-    if (!Number.isFinite(raio) || raio < 0 || raio > 5000) return res.status(400).json({ erro: 'raio do entorno deve ficar entre 0 e 5.000 m' });
-    if (g.type !== 'Polygon' && g.type !== 'MultiPolygon' && !(raio > 0)) return res.status(400).json({ erro: 'para ponto ou linha, informe o raio do entorno (m)' });
-    // "Encostar" tem tolerância de 1 cm: a geometria chega arredondada (9 casas) e, com raio zero exato, vizinhos de divisa comum ficavam de fora
-    ent = { g: JSON.stringify({ type: g.type, coordinates: g.coordinates }), raio: Math.max(raio, 0.01), lon: pts[0][0], lat: pts[0][1] };
-  }
+  let ent = null; if (c.entorno != null) try { ent = lerEntorno(c.entorno); } catch (e) { return res.status(400).json({ erro: e.message }); }
   if ([areaMin, areaMax].some(v => v != null && (!Number.isFinite(v) || v < 0))) return res.status(400).json({ erro: 'área mínima e máxima devem ser números em m²' });
   if (!Number.isFinite(alcance) || alcance < 0 || alcance > 200) return res.status(400).json({ erro: 'alcance do logradouro deve ficar entre 0 e 200 m' });
   if (!ent && !quadra && !rua && !insc && areaMin == null && areaMax == null)
@@ -923,6 +923,6 @@ module.exports._epsgDoMunicipio = epsgDoMunicipio;
 module.exports._falha = falha;
 module.exports._valorM2 = valorM2;
 // usados pela importação de arquivo para o cadastro (routes/importacao.js)
-module.exports._h = { motivoGeometria, camposDe, GEOM_ENTRADA, estadoSQL, registrar, transacao, falhaEdicao, motivoDe, ibgeDe, limparResumo: ibge => _resumo.delete(ibge) };
+module.exports._h = { motivoGeometria, camposDe, GEOM_ENTRADA, estadoSQL, lerEntorno, registrar, transacao, falhaEdicao, motivoDe, ibgeDe, limparResumo: ibge => _resumo.delete(ibge) };
 module.exports._estadoSQL = estadoSQL;                 // usado pela aplicação da numeração predial (routes/numeracao.js)
 module.exports._reiniciarEdif = () => { Object.keys(_tem).forEach(k => delete _tem[k]); };   // só para os testes
