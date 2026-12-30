@@ -101,6 +101,8 @@ docker compose up -d --build
 docker compose exec -T banco psql -U sga -d sga -v ON_ERROR_STOP=1 < docs/migracoes/<arquivo>.sql
 ```
 
+Antes, valide a atualização numa cópia separada: `docs/HOMOLOGACAO.md`. Para atender mais pessoas com várias cópias da API: `docs/ESCALA.md`.
+
 ## Cópia de segurança do banco
 
 ```bash

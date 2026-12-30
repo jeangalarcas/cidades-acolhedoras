@@ -93,6 +93,8 @@ const RastersMunicipio = {
 
   /* ── processamento ──────────────────────────────────────────────────── */
   _data(v) { return new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); },
+  /** o endereço dos tiles, no padrão XYZ, no formato pedido */
+  _endereco(p, formato) { return new URL(this._C()._API + '/api/rasters/tile/', location.href).href + p.chave + '/{z}/{x}/{y}.' + formato; },
   _noMapa(p) { return CamadasBase._lista.some(c => String(c.url).includes('/api/rasters/tile/' + p.chave + '/')); },
   /** a situação do processamento de uma imagem, com o que dá para fazer nela */
   _processo(r) {
@@ -102,7 +104,8 @@ const RastersMunicipio = {
     if (p.estado === 'fila') return 'na fila';
     if (p.estado === 'processando') return this.esc(this.ETAPAS[p.etapa] || p.etapa) + ' · ' + p.percentual + '%<progress max="100" value="' + p.percentual + '"></progress>';
     if (p.estado === 'falha') return '<span class="ras-erro">falhou: ' + this.esc(p.erro) + '</span><br>' + b('aprovar', 'Tentar de novo');
-    return 'concluído em ' + this._data(p.terminado_em) + '<br><span class="cdt-cinza">' + p.tiles.toLocaleString('pt-BR') + ' tiles, até o zoom ' + p.zoom_max + '</span><br>' + (this._noMapa(p) ? '✓ nas camadas base' : b('mapa', 'Pôr no mapa')) + ' ' + b('cog', '⬇ COG (' + this.mb(p.cog_bytes) + ')');
+    return 'concluído em ' + this._data(p.terminado_em) + '<br><span class="cdt-cinza">' + p.tiles.toLocaleString('pt-BR') + ' tiles, até o zoom ' + p.zoom_max + '</span><br>' + (this._noMapa(p) ? '✓ nas camadas base' : b('mapa', 'Pôr no mapa')) + ' ' + b('cog', '⬇ COG (' + this.mb(p.cog_bytes) + ')') +
+      '<details><summary>Endereço para outros programas</summary><span class="cdt-cinza">XYZ, blocos de 256 × 256, em PNG ou JPEG. Quem tem o endereço vê a imagem.</span>' + ['png', 'jpg'].map(f => '<input readonly aria-label="Endereço em ' + f.toUpperCase() + '" onfocus="this.select()" style="width:100%" value="' + this.esc(this._endereco(p, f)) + '">').join('') + '</details>';
   },
   /** com a janela aberta e alguma imagem na fila ou em processamento, consulta o servidor e redesenha só a coluna do processamento */
   _vigiar() {
@@ -122,8 +125,8 @@ const RastersMunicipio = {
     try {
       if (acao === 'aprovar') { await this._req('POST', '/raster/' + r.id + '/processar'); return this.atualizar(); }
       if (acao === 'mapa') {
-        const p = r.processo, C = this._C();
-        const c = await CamadasBase._req('POST', '', { nome: nome.slice(0, 80), tipo: 'xyz', url: new URL(C._API + '/api/rasters/tile/', location.href).href + p.chave + '/{z}/{x}/{y}.webp', oeste: p.oeste, sul: p.sul, leste: p.leste, norte: p.norte, zoom_max: 24, zoom_nativo_max: p.zoom_max });
+        const p = r.processo;
+        const c = await CamadasBase._req('POST', '', { nome: nome.slice(0, 80), tipo: 'xyz', url: this._endereco(p, 'webp'), oeste: p.oeste, sul: p.sul, leste: p.leste, norte: p.norte, zoom_max: 24, zoom_nativo_max: p.zoom_max });
         await CamadasBase.carregar(); return this.atualizar('“' + c.nome + '” está em “Imagens e mapas do município”, no grupo “' + c.grupo + '”.');
       }
       this._msg('Baixando o COG de “' + r.nome + '”…');

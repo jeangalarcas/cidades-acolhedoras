@@ -12,7 +12,7 @@
  *   DELETE /:ibge/raster/:id               { motivo } — apaga as partes guardadas e o que foi gerado; o registro fica, como excluído
  *   POST   /:ibge/raster/:id/processar     aprova o processamento (ou pede de novo, depois de uma falha): a imagem entra na fila
  *   GET    /:ibge/raster/:id/cog           o COG gerado, inteiro
- *   GET    /tile/:chave/:z/:x/:y.webp      um tile, sem login: o mapa pede a imagem direto, e a chave do endereço só aparece para quem entra no município
+ *   GET    /tile/:chave/:z/:x/:y.webp      um tile (256 × 256, também em .png e .jpg, para outros programas), sem login: o mapa pede a imagem direto, e a chave do endereço só aparece para quem entra no município
  */
 const express = require('express');
 const crypto = require('node:crypto');
@@ -157,14 +157,15 @@ router.get('/:ibge/raster/:id/cog', exigirAdmin, rota(async (req, res, ibge, id)
   await pipeline(Readable.from((async function* () { yield primeira.value; yield* it; })()), res).catch(e => console.error('[rasters] envio do COG interrompido: ' + e.message));
 }));
 
-router.get('/tile/:chave/:z/:x/:y.webp', async (req, res) => {
-  const { chave, z, x, y } = req.params;
+const FORMATOS = { webp: ['image/webp', b => b], png: ['image/png', b => require('sharp')(b).png().toBuffer()], jpg: ['image/jpeg', b => require('sharp')(b).flatten({ background: '#ffffff' }).jpeg({ quality: 85 }).toBuffer()] };          // JPEG não tem transparência: fora da imagem fica branco
+router.get(Object.keys(FORMATOS).map(f => '/tile/:chave/:z/:x/:y.' + f), async (req, res) => {
+  const { chave, z, x, y } = req.params, [tipo, converte] = FORMATOS[req.path.slice(req.path.lastIndexOf('.') + 1)] || FORMATOS.webp;
   if (!/^[0-9a-f-]{36}$/.test(chave) || ![z, x, y].every(v => /^\d{1,8}$/.test(v))) return res.status(404).end();
   try {
     const { rows: [t] } = await db.query(`SELECT d.caminho, t.pos, t.tam FROM ras_processos p JOIN ras_tiles t USING (raster_id) JOIN ras_produtos d ON d.raster_id = t.raster_id AND d.tipo = 'tiles' AND d.n = t.pacote
                                            WHERE p.chave::text = $1 AND p.estado = 'concluido' AND t.z = $2 AND t.x = $3 AND t.y = $4`, [chave, z, x, y]);
     if (!t) return res.status(404).end();
-    res.set({ 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=86400' }).send(await A.baixar(t.caminho, { ...ARM, faixa: [t.pos, t.tam] }));
+    const img = await converte(await A.baixar(t.caminho, { ...ARM, faixa: [t.pos, t.tam] })); res.set({ 'Content-Type': tipo, 'Cache-Control': 'private, max-age=86400' }).send(img);
   } catch (e) { falha(res, e); }
 });
 

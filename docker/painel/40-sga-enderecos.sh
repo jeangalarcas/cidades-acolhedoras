@@ -3,6 +3,7 @@
 # Roda a cada partida do contêiner (docker-entrypoint.d da imagem oficial do Nginx), sempre a partir da cópia original.
 #   SGA_API_URL               endereço da API visto pelo navegador; vazio (padrão) = o mesmo endereço do painel (/api/ pelo Nginx)
 #   SUPABASE_URL              endereço do Supabase (login e camadas lidas direto pelo navegador); vazio = o do projeto do SGA
+#   SGA_AMBIENTE              "homologacao" põe uma faixa de aviso em todas as telas; vazio = produção
 #   SUPABASE_PUBLISHABLE_KEY  chave pública (publishable) desse Supabase; vazio = a do projeto do SGA
 set -eu
 ORIG=/sga/painel
@@ -24,4 +25,11 @@ rm -rf "${RAIZ:?}"/*
 cp -a "$ORIG"/. "$RAIZ"/
 find "$RAIZ" -type f \( -name '*.js' -o -name '*.html' -o -name '*.json' -o -name '*.webmanifest' \) -exec \
   sed -i -e "s#${API_PROD}#${API}#g" -e "s#${SUPA_PROD}#${SUPA}#g" -e "s#${CHAVE_PROD}#${CHAVE}#g" {} +
+case "${SGA_AMBIENTE:-}" in
+  '') ;;
+  homologacao)
+    FAIXA='<div role="note" style="position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#b26b00;color:#fff;font:700 12px/1.6 system-ui,sans-serif;padding:0 14px;border-radius:6px 6px 0 0">HOMOLOGAÇÃO · ambiente de teste</div>'
+    find "$RAIZ" -type f -name '*.html' -exec sed -i "s~</body>~${FAIXA}</body>~" {} + ;;
+  *) echo "SGA: SGA_AMBIENTE inválido: ${SGA_AMBIENTE} (use homologacao ou deixe vazio)" >&2; exit 1 ;;
+esac
 echo "SGA: painel com a API em '${API:-mesmo endereço do painel}' e o Supabase em ${SUPA}"

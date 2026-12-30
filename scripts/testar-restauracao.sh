@@ -11,14 +11,7 @@ gzip -dc "$ARQ" > "$TMP/d.sql"
 tail -n 20 "$TMP/d.sql" | grep -q "PostgreSQL database dump complete" || { echo "o dump está incompleto" >&2; exit 1; }
 # o que no Supabase já existe antes do esquema public: PostGIS em "extensions", os papéis da API e as funções de sessão
 "${Q[@]}" -f "$AQUI/docker/banco/05-compat-supabase.sql"
-"${Q[@]}" <<'SQL'
-create schema if not exists auth;
-create table if not exists auth.users (id uuid primary key);
-create or replace function auth.uid() returns uuid language sql stable as 'select null::uuid';
-create or replace function auth.role() returns text language sql stable as 'select null::text';
-create or replace function auth.jwt() returns jsonb language sql stable as 'select null::jsonb';
-drop schema if exists public cascade;
-SQL
+"${Q[@]}" -f "$AQUI/scripts/restauracao-antes.sql"
 grep -q '^CREATE SCHEMA public;' "$TMP/d.sql" || "${Q[@]}" -c 'create schema public'
 INI=$(date +%s); "${Q[@]}" -f "$TMP/d.sql" > /dev/null; FIM=$(date +%s)
 # linhas de cada COPY do dump, contra o que ficou no banco
