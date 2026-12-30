@@ -94,8 +94,9 @@ window.CamadasMunicipio = {
     const linhas = cs.filter(k => k in pr).concat(Object.keys(pr).filter(k => !cs.includes(k))).map(k => '<tr><th title="' + E(k) + '">' + E(nm[k] || k) + '</th><td>' + E(pr[k]) + '</td></tr>').join('');
     const a = document.getElementById('cmu-atr');
     a.innerHTML = (linhas ? '<table class="cdt-tab cmu-pop">' + linhas + '</table>' : '<div class="cdt-cinza">Sem atributos.</div>') +
-      '<div class="cdt-acoes">' + (this._cfg.pode_gravar && cs.length ? '<button class="cdt-b" data-cmu-editar="1">✏ Editar atributos</button>' : '') + '<button class="cdt-b" data-cmu-registros="1">📋 Registros</button></div>';
+      '<div class="cdt-acoes">' + (this._cfg.pode_gravar && cs.length ? '<button class="cdt-b" data-cmu-editar="1">✏ Editar atributos</button>' : '') + (this._cfg.pode_gravar && window.EditorMapa && EditorMapa.editarFeicao ? '<button class="cdt-b" data-cmu-geo="1" title="Leva a feição ao editor do mapa">✎ Editar no mapa</button>' : '') + '<button class="cdt-b" data-cmu-registros="1">📋 Registros</button></div>';
     const b = a.querySelector('[data-cmu-editar]'); if (b) b.onclick = () => this.editar(id, l);
+    const ge = a.querySelector('[data-cmu-geo]'); if (ge) ge.onclick = () => EditorMapa.editarFeicao(id, l.feature.id);
     a.querySelector('[data-cmu-registros]').onclick = () => this.registros(id, l);
   },
   /* ── painel lateral da feição (F043) ──────────────────────────────────── */
@@ -126,7 +127,7 @@ window.CamadasMunicipio = {
     if (previa) this._redesenhar(id, l.feature.id);          // o estilo experimentado e não gravado sai do mapa
     document.getElementById('cmu-painel').remove();
   },
-  FATOS: { atributos: 'Atributos alterados', registro_incluido: 'Registro incluído', registro_alterado: 'Registro alterado', registro_excluido: 'Registro excluído',
+  FATOS: { atributos: 'Atributos alterados', geometria: 'Geometria alterada', feicao_incluida: 'Feição incluída pelo editor', registro_incluido: 'Registro incluído', registro_alterado: 'Registro alterado', registro_excluido: 'Registro excluído',
     anexo_incluido: 'Anexo incluído', anexo_excluido: 'Anexo excluído', estilo_alterado: 'Estilo próprio alterado', estilo_redefinido: 'Estilo redefinido (volta ao da camada)' },
   /* ── estilo próprio da feição (F043: Luiziana nº 74 e 75; Treze de Maio nº 83 e 84) ── */
   ESTILO: { cor: 'cor do traço', espessura: 'espessura', traco: 'traço', preench: 'preenchimento', opacPreench: 'opacidade do preenchimento', raio: 'raio do ponto', simbolo: 'símbolo do ponto' },

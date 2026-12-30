@@ -10,7 +10,7 @@
  *   • editar vértices, arrastar e girar com o mouse; mover por deslocamento (dE, dN), girar por ângulo, espelhar;
  *   • duplicar, excluir, selecionar várias feições; desfazer e refazer;
  *   • buffer, linha paralela, pontos ao longo de uma linha (por distância ou por nº de partes);
- *   • unir, subtrair, interseção, envoltório e dividir polígono por uma linha;
+ *   • dividir polígono por uma linha; as operações espaciais, a camada ativa e a quadra em lotes estão em editorOperacoes.js;
  *   • limpeza: remover vértices colineares (tolerância em cm) e orientar o polígono.
  *
  * Desenho e encaixe: Leaflet-Geoman (MIT). Operações: Turf e, para o que é medido em metros,
@@ -93,10 +93,10 @@ const EditorMapa = {
     L.DomEvent.disableClickPropagation(p); L.DomEvent.disableScrollPropagation(p);
     if (!this._map.hasLayer(this._fg)) this._fg.addTo(this._map);
     const b = document.getElementById('wg-editar'); if (b) b.className = 'layer-btn on-blue';
-    this._desenhar();
+    this._desenhar(); this._lerCamadas();
   },
   fechar() {
-    this._encerrarModo(true); if (this._cap) this._pararCaptura(); this._limparMedida(); this._limparPrevia();
+    this._encerrarModo(true); if (this._cap) this._pararCaptura(); this._limparMedida(); this._limparPrevia(); this._sairDaCamada();
     const p = document.getElementById('edm-painel'); if (p) p.remove();
     const b = document.getElementById('wg-editar'); if (b) b.className = 'layer-btn';
   },
@@ -108,9 +108,10 @@ const EditorMapa = {
     // o que o usuário digitou e a caixa de coordenadas sobrevivem ao redesenho do painel
     this._vals = this._vals || {};
     const chaveSel = [...this._sel].sort().join(',');                 // seleção mudou: inscrição e lote digitados não valem para a nova
+    if (this._op && this._op.sel !== chaveSel) this._descartar();          // a prévia é da seleção de antes
     if (chaveSel !== this._chaveSel) { this._chaveSel = chaveSel; ['edg-insc', 'edg-cod'].forEach(i => { delete this._vals[i]; const e = document.getElementById(i); if (e) e.removeAttribute('id'); }); }
-    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edg-sc', 'edg-sl', 'edg-sq', 'edg-sla', 'edg-sv', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo', 'edp-ar', 'edp-med', 'edp-bei', 'edp-gd'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
-    ['edc-lado', 'edp-outro'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.checked; });
+    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edg-sc', 'edg-sl', 'edg-sq', 'edg-sla', 'edg-sv', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo', 'edp-ar', 'edp-med', 'edp-bei', 'edp-gd', 'edo-mot', 'edo-attr', 'edo-fontes', 'edo-n', 'edo-test', 'edo-fil', 'edo-ini'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    ['edc-lado', 'edp-outro', 'edo-previa'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.checked; });
     const V = (i, pad) => this.esc(i in this._vals ? this._vals[i] : pad);
     const cx = document.getElementById('edm-coord'), caixa = cx && cx.firstChild ? cx.removeChild(cx.firstChild) : null;
     const n = this._fg.getLayers().length, sel = this._selecionadas();
@@ -123,13 +124,12 @@ const EditorMapa = {
     p.innerHTML =
       '<button class="edm-x" onclick="EditorMapa.fechar()" title="Fechar">×</button>' +
       '<h3>Edição cartográfica</h3>' +
-      '<div class="edm-nota">Camada ativa: <b>Desenho</b> · ' + n + (n === 1 ? ' feição' : ' feições') + ' · ' + sel.length + ' selecionada' + (sel.length === 1 ? '' : 's') +
-        '. Clique numa feição para selecionar (vale mais de uma).</div>' +
+      this._htmlAtiva(n, sel.length) +
       '<h4>Desenhar</h4><div class="edm-linha">' +
-        B('● Ponto', "desenhar('CircleMarker')", 'Clique no mapa para criar o ponto', on('CircleMarker')) +
-        B('╱ Linha', "desenhar('Line')", 'Cliques criam os vértices; clique no último ponto para terminar', on('Line')) +
-        B('▱ Polígono', "desenhar('Polygon')", 'Cliques criam os vértices; clique no primeiro ponto para fechar', on('Polygon')) +
-        B('▭ Retângulo', "desenhar('Rectangle')", 'Dois cliques: cantos opostos', on('Rectangle')) +
+        B('● Ponto', "desenhar('CircleMarker')", 'Clique no mapa para criar o ponto', on('CircleMarker'), this._aceita('ponto')) +
+        B('╱ Linha', "desenhar('Line')", 'Cliques criam os vértices; clique no último ponto para terminar', on('Line'), this._aceita('linha')) +
+        B('▱ Polígono', "desenhar('Polygon')", 'Cliques criam os vértices; clique no primeiro ponto para fechar', on('Polygon'), this._aceita('poligono')) +
+        B('▭ Retângulo', "desenhar('Rectangle')", 'Dois cliques: cantos opostos', on('Rectangle'), this._aceita('poligono')) +
         B('⌨ Coordenadas', 'abrirCoordenadas()', 'Criar digitando coordenadas (UTM ou graus) ou azimute e distância') + '</div>' +
       '<div id="edm-coord"></div>' +
       (this._htmlCurvas ? this._htmlCurvas(B, k => (this._modoCurva === k ? ' edm-on' : ''), V, sel) : '') +
@@ -161,6 +161,7 @@ const EditorMapa = {
         B('Interseção', "operar('intersecao')", 'Área comum aos polígonos selecionados', '', nPol >= 2) +
         B('Envoltório', "operar('envoltorio')", 'Menor polígono convexo que contém a seleção', '', sel.length > 0) +
         B('Dividir por linha', 'dividir()', 'Selecione um polígono e uma linha que o atravesse (desmembramento)', '', nPol === 1 && nLin === 1 && sel.length === 2) + '</div>' +
+      this._htmlOperacoes(B, V, sel, nPol) +
       '<div class="edm-linha"><label>Colineares até <input type="text" id="edm-col" value="' + V('edm-col', '1') + '"> cm</label>' + B('Remover', 'limparColineares()', 'Remove vértices que ficam no alinhamento entre o anterior e o seguinte', '', nPol + nLin > 0) +
         B('Orientar', 'orientar()', 'Vértices do polígono no sentido horário', '', nPol > 0) + '</div>' +
       '<h4>Trazer para o desenho</h4><div class="edm-linha">' +
@@ -169,7 +170,7 @@ const EditorMapa = {
       '<h4>Saídas</h4><div class="edm-linha">' +
         B('📐 Memorial do polígono', 'memorial()', 'Memorial descritivo do polígono selecionado, com confrontantes do cadastro', ' edm-pri', nPol === 1 && sel.length === 1) +
         B('↶ Desfazer', 'desfazer()', '', '', this._pos > 0) + B('↷ Refazer', 'refazer()', '', '', this._pos < this._hist.length - 1) + '</div>' +
-      this._htmlGravar(sel, um) +
+      (this._ativa ? this._htmlGravarCamada(V) : this._htmlGravar(sel, um)) +
       '<div class="edm-nota" id="edm-med"></div>' +
       '<div class="edm-nota">Para exportar o desenho (GeoJSON, KML, Shapefile, DXF), use “Camadas e estilos”. O desenho fica guardado neste navegador.</div>' +
       '<div id="edm-status" class="edm-status"></div>';
@@ -327,7 +328,7 @@ const EditorMapa = {
     const sel = this._selecionadas(); if (!sel.length) return;
     const u = await this._utm((sel[0].getBounds ? sel[0].getBounds().getCenter() : sel[0].getLatLng()).lng);
     const d = 20 * this._mPorPx();                                  // 20 pixels de afastamento, para a cópia aparecer
-    const semVinculo = o => { const x = Object.assign({}, o); delete x.cad_id; delete x.cad_origem; return x; };
+    const semVinculo = o => { const x = Object.assign({}, o); ['cad_id', 'cad_origem', 'mun_camada', 'mun_id', 'mun_versao'].forEach(k => delete x[k]); return x; };
     const novas = sel.map(l => { const f = l.toGeoJSON(10); return { type: 'Feature', properties: semVinculo((l.feature && l.feature.properties) || {}), geometry: this._mapear(f.geometry, c => { const p = u.ida(c); return u.volta([p[0] + d, p[1] - d]); }) }; });
     this._sel.clear(); this._incluir(novas, true); this._status('Cópia criada e selecionada.');
   },
@@ -401,24 +402,6 @@ const EditorMapa = {
         if (x <= ac + seg || i === r.length - 2) { const t = seg ? Math.min(1, Math.max(0, (x - ac) / seg)) : 0; return [r[i][0] + t * (r[i + 1][0] - r[i][0]), r[i][1] + t * (r[i + 1][1] - r[i][1])]; } ac += seg; } return r[r.length - 1]; };
     const novas = dist.map((x, i) => ({ type: 'Feature', properties: { ordem: i + 1, distancia_m: Math.round(x * 1000) / 1000 }, geometry: { type: 'Point', coordinates: u.volta(em(x)) } }));
     this._incluir(novas, false); this._status(novas.length + ' pontos criados ao longo de ' + this.num(total, 2) + ' m.');
-  },
-  operar(op) {
-    const sel = this._selecionadas();
-    const pols = sel.filter(l => this._tipo(l) === 'poligono').map(l => l.toGeoJSON(10));
-    let r = null;
-    try {
-      if (op === 'envoltorio') r = turf.convex(turf.featureCollection(sel.map(l => l.toGeoJSON(10))));
-      else if (pols.length < 2) return this._status('Selecione dois polígonos ou mais.', true);
-      else if (op === 'unir') r = turf.union(turf.featureCollection(pols));
-      else if (op === 'subtrair') r = turf.difference(turf.featureCollection(pols));
-      else if (op === 'intersecao') r = turf.intersect(turf.featureCollection(pols));
-    } catch (e) { return this._status('A operação falhou: ' + e.message, true); }
-    if (!r || !r.geometry) return this._status(op === 'intersecao' ? 'Os polígonos não têm área em comum.' : 'A operação não gerou polígono.', true);
-    const nome = { unir: 'união', subtrair: 'subtração', intersecao: 'interseção', envoltorio: 'envoltório' }[op];
-    const origem = op === 'envoltorio' ? [] : this._origens(sel.filter(l => this._tipo(l) === 'poligono'));
-    if (op !== 'envoltorio') sel.filter(l => this._tipo(l) === 'poligono').forEach(l => { this._sel.delete(L.stamp(l)); this._fg.removeLayer(l); });
-    this._sel.clear(); this._incluir([{ type: 'Feature', properties: Object.assign({ origem: nome }, origem.length ? { cad_origem: origem } : {}), geometry: r.geometry }], true);
-    this._status('Resultado da ' + nome + ' criado' + (op === 'envoltorio' ? '.' : '; os polígonos de origem saíram do desenho (Desfazer recupera).'));
   },
   async limparColineares() {
     const tol = this._n('edm-col', NaN) / 100; if (!(tol > 0) || tol > 1) return this._status('Informe a tolerância em centímetros (até 100).', true);
