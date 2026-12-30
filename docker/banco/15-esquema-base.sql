@@ -8,7 +8,8 @@
 -- "Esquema — levantar do banco, cifrado" (.github/workflows/esquema-levantar.yml) e comparado com um banco montado só
 -- pelas migrações. As instruções são as do pg_dump, sem mudança, com três exceções:
 --   1. permissões de tabela: aqui a chave pública (papéis anon e authenticated) recebe só leitura nas tabelas que o painel
---      lê direto; em produção sobraram também TRUNCATE, REFERENCES, TRIGGER e MAINTAIN, restos do padrão da plataforma;
+--      lê direto; em produção havia também TRUNCATE, REFERENCES, TRIGGER e MAINTAIN, restos do padrão da plataforma,
+--      tirados pela migração docs/migracoes/2026-12-30_permissoes_base.sql;
 --   2. a função rls_auto_enable(), auxiliar da plataforma Supabase, fica de fora;
 --   3. as permissões padrão do esquema (ALTER DEFAULT PRIVILEGES da plataforma) ficam de fora.
 --
