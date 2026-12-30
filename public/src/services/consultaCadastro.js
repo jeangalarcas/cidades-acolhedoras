@@ -1,6 +1,7 @@
-/* SGA — consulta e relatório de lotes do cadastro
+/* SGA — consulta e relatório de lotes do cadastro, e de feições de qualquer camada num entorno
  *
  *   • lotes no entorno (buffer) de um ponto do mapa, do lote da ficha aberta ou do desenho selecionado;
+ *   • feições de qualquer camada do cadastro ou do município no entorno (F074: Planalto nº 61), também a partir da feição aberta no painel dela;
  *   • filtros por quadra, logradouro, inscrição e faixa de área, sozinhos ou junto com o entorno;
  *   • resultado destacado no mapa e em tabela, com exportação em XLSX, CSV, XML e PDF (pela impressão).
  *
@@ -8,6 +9,7 @@
  * Usa o login, o endereço da API e os estilos do CadastroMapa.
  */
 const ConsultaCadastro = {
+  _camada: '', _bases: null,          // a camada em que se procura ('' = lotes, com os filtros) e as que podem ser escolhidas
   _res: null, _cam: null, _marca: null, _ponto: null, _corpo: null,
   ESTILO: { color: '#0b6e4f', weight: 2, fillColor: '#2fbf8f', fillOpacity: 0.35 },
 
@@ -21,19 +23,21 @@ const ConsultaCadastro = {
     if (p) { p.remove(); return; }
     p = document.createElement('div'); p.id = 'cq-painel'; p.className = 'cdt-res';
     (document.querySelector('#p-mapa .map-wrap') || document.body).appendChild(p);
-    p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h4>Consulta e relatório de lotes</h4>' +
+    p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h4>Consulta e relatório</h4>' +
       '<div class="cdt-caixa">' +
+        '<label>O que procurar <select id="cq-camada" style="background:#fff;color:#222;border:1px solid #bbb;border-radius:3px;padding:3px 5px;font-size:12px;max-width:100%"><option value="">Lotes</option></select></label>' +
         '<label>Onde procurar <select id="cq-onde" style="background:#fff;color:#222;border:1px solid #bbb;border-radius:3px;padding:3px 5px;font-size:12px">' +
           '<option value="municipio">Em todo o município (use os filtros)</option>' +
           '<option value="ponto">No entorno de um ponto do mapa</option>' +
           '<option value="lote">No entorno do lote da ficha aberta</option>' +
+          '<option value="feicao">No entorno da feição aberta no painel</option>' +
           '<option value="desenho">No entorno do desenho selecionado</option></select></label>' +
         '<div id="cq-ent" style="display:none">' +
           '<label>Raio do entorno (m) <input id="cq-raio" type="number" min="0" max="5000" step="1" value="50"></label>' +
           '<button class="cdt-b" id="cq-marcar" style="display:none;margin-top:5px">📍 Marcar o ponto no mapa</button>' +
           '<div class="cdt-nota" id="cq-alvo"></div></div>' +
       '</div>' +
-      '<div class="cdt-caixa">' +
+      '<div class="cdt-caixa" id="cq-filtros">' +
         '<label>Quadra <input id="cq-quadra" type="text" maxlength="80" placeholder="ex.: 223"></label>' +
         '<label>Logradouro (lotes a até 25 m do eixo) <input id="cq-rua" type="text" maxlength="120" placeholder="ex.: Rua Vêneto"></label>' +
         '<label>Inscrição começa com <input id="cq-insc" type="text" maxlength="40" inputmode="numeric"></label>' +
@@ -44,7 +48,7 @@ const ConsultaCadastro = {
       '<div id="cq-msg" class="cdt-nota"></div>';
     p.querySelector('.cdt-x').onclick = () => p.remove();
     const onde = p.querySelector('#cq-onde');
-    onde.onchange = () => this._ondeMudou();
+    onde.onchange = () => this._ondeMudou(); p.querySelector('#cq-camada').onchange = e => { this._camada = e.target.value; this._camadaMudou(); }; this._camadas();
     p.querySelector('#cq-marcar').onclick = () => this._marcar();
     p.querySelector('#cq-ok').onclick = () => this.consultar();
     p.querySelector('#cq-limpar').onclick = () => this.limpar();
@@ -53,14 +57,30 @@ const ConsultaCadastro = {
     if (this._res) this._resumo();
   },
 
+  /** preenche a lista de camadas; sem a rota no servidor, ficam só os lotes */
+  async _camadas() {
+    const C = this._C(); let cs = [];
+    try { const r = await fetch(C._API + '/api/pesquisas/' + C._ibge + '/bases', { headers: Auth.headers() }), j = await r.json(); if (r.ok && Array.isArray(j.camadas)) cs = j.camadas.filter(c => c.camada !== 'cad:lotes'); } catch (_) {}
+    const s = document.getElementById('cq-camada'); if (!s) return;
+    this._bases = cs; const E = x => C.esc(x), g = n => { const l = cs.filter(c => c.grupo === n); return l.length ? '<optgroup label="' + E(n) + '">' + l.map(c => '<option value="' + E(c.camada) + '">' + E(c.nome) + '</option>').join('') + '</optgroup>' : ''; };
+    s.innerHTML = '<option value="">Lotes</option>' + [...new Set(cs.map(c => c.grupo))].map(g).join('');
+    if (!cs.some(c => c.camada === this._camada)) this._camada = ''; s.value = this._camada; this._camadaMudou();
+  },
+  /** os filtros e "em todo o município" são só dos lotes */
+  _camadaMudou() {
+    const onde = document.getElementById('cq-onde'), outra = !!this._camada; document.getElementById('cq-filtros').style.display = outra ? 'none' : '';
+    onde.options[0].disabled = outra; if (outra && onde.value === 'municipio') onde.value = 'ponto'; this._ondeMudou();
+  },
+  _daFeicao() { const c = window.CamadasMunicipio && CamadasMunicipio._pf, g = c && c.l.toGeoJSON(10).geometry; return g ? { g, nome: 'da feição nº ' + c.l.feature.id + ' de ' + CamadasMunicipio._no[c.id].d.nome } : null; },
   _ondeMudou() {
     const v = document.getElementById('cq-onde').value, ent = document.getElementById('cq-ent'), alvo = document.getElementById('cq-alvo');
     ent.style.display = v === 'municipio' ? 'none' : '';
     document.getElementById('cq-marcar').style.display = v === 'ponto' ? '' : 'none';
     const C = this._C();
     alvo.textContent = v === 'ponto' ? (this._ponto ? 'Ponto marcado: ' + this._ponto.lat.toFixed(6) + ', ' + this._ponto.lng.toFixed(6) : 'Nenhum ponto marcado ainda.')
-      : v === 'lote' ? (C._ficha ? 'Lote ' + (C._ficha.cod_lote || 'id ' + C._ficha.id) + ' (raio 0 = só os que encostam nele).' : 'Abra a ficha de um lote (clique nele no mapa).')
-      : v === 'desenho' ? (this._desenho() ? 'Desenho selecionado (raio 0 = só os lotes que ele toca).' : 'Selecione uma feição em “Editar / desenhar”.') : '';
+      : v === 'lote' ? (C._ficha ? 'Lote ' + (C._ficha.cod_lote || 'id ' + C._ficha.id) + ' (raio 0 = só o que encosta nele).' : 'Abra a ficha de um lote (clique nele no mapa).')
+      : v === 'feicao' ? (f => (f ? 'Entorno ' + f.nome + '.' : 'Clique numa feição de uma camada do município, para abrir o painel dela.'))(this._daFeicao())
+      : v === 'desenho' ? (this._desenho() ? 'Desenho selecionado (raio 0 = só o que ele toca).' : 'Selecione uma feição em “Editar / desenhar”.') : '';
   },
   _desenho() {
     const E = window.EditorMapa; if (!E || !E._selecionadas) return null;
@@ -92,11 +112,13 @@ const ConsultaCadastro = {
       if (onde === 'ponto') { if (!this._ponto) throw new Error('Marque o ponto no mapa antes de consultar.'); if (!(raio > 0)) throw new Error('Para um ponto, o raio precisa ser maior que zero.');
         g = { type: 'Point', coordinates: [this._ponto.lng, this._ponto.lat] }; nome = 'do ponto ' + this._ponto.lat.toFixed(6) + ', ' + this._ponto.lng.toFixed(6); }
       if (onde === 'lote') { if (!C._ficha || !C._ficha.geometria) throw new Error('Abra a ficha de um lote antes de consultar.'); g = C._ficha.geometria; nome = 'do lote ' + (C._ficha.cod_lote || 'id ' + C._ficha.id); }
-      if (onde === 'desenho') { g = this._desenho(); if (!g) throw new Error('Selecione uma feição do desenho antes de consultar.');
-        if (g.type !== 'Polygon' && g.type !== 'MultiPolygon' && !(raio > 0)) throw new Error('Para ponto ou linha, o raio precisa ser maior que zero.'); nome = 'do desenho selecionado'; }
+      if (onde === 'feicao') { const f = this._daFeicao(); if (!f) throw new Error('Abra o painel de uma feição antes de consultar.'); g = f.g; nome = f.nome; }
+      if (onde === 'desenho') { g = this._desenho(); if (!g) throw new Error('Selecione uma feição do desenho antes de consultar.'); nome = 'do desenho selecionado'; }
+      if (!/Polygon$/.test(g.type) && !(raio > 0)) throw new Error('Para ponto ou linha, o raio precisa ser maior que zero.');
       corpo.entorno = { geometry: g, raio }; this._alvoGeo = g;
       txt.push((raio > 0 ? 'a até ' + C.num(raio, 0) + ' m ' : 'encostando no contorno ') + nome);
     } else this._alvoGeo = null;
+    if (this._camada) { const b = this._bases.find(c => c.camada === this._camada); return { base: b, corpo: { camada: b.camada, entorno: corpo.entorno }, criterios: b.nome + ' ' + txt.join('; ') }; }
     if (v('cq-quadra').trim()) { corpo.quadra = v('cq-quadra').trim(); txt.push('quadra ' + corpo.quadra); }
     if (v('cq-rua').trim()) { corpo.logradouro = v('cq-rua').trim(); txt.push('a até 25 m do eixo de ' + corpo.logradouro); }
     if (v('cq-insc').trim()) { corpo.inscricao = v('cq-insc').trim(); txt.push('inscrição começando com ' + corpo.inscricao); }
@@ -114,12 +136,29 @@ const ConsultaCadastro = {
     let q; try { q = this._ler(); } catch (e) { msg.textContent = e.message; msg.style.color = '#b23b00'; return; }
     msg.style.color = ''; msg.textContent = 'Consultando…'; bt.disabled = true;
     try {
-      const r = await C._enviar('POST', '/consulta/lotes', q.corpo);
-      this._res = Object.assign(r, { criterios: q.criterios, em: new Date(), raio: q.corpo.entorno ? q.corpo.entorno.raio : null });
+      const r = q.base ? await this._entorno(q.corpo) : await C._enviar('POST', '/consulta/lotes', q.corpo);
+      this._res = Object.assign(r, { base: q.base || null, criterios: q.criterios, em: new Date(), raio: q.corpo.entorno ? q.corpo.entorno.raio : null });
+      if (q.base) r.itens.forEach(i => i.valores.forEach((v, n) => { i['v' + n] = v; }));
       this._desenhar(); this._resumo();
       if (window.Auth && Auth.registrar) Auth.registrar('consulta', 'cadastro: ' + q.criterios.slice(0, 160));
     } catch (e) { msg.textContent = e.message; msg.style.color = '#b23b00'; }
     finally { bt.disabled = false; }
+  },
+
+  async _entorno(corpo) {
+    const C = this._C(), r = await fetch(C._API + '/api/pesquisas/' + C._ibge + '/entorno', { method: 'POST', headers: Auth.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(corpo) });
+    let j = null; try { j = await r.json(); } catch (_) {} if (!r.ok || !j || !Array.isArray(j.itens)) throw new Error((j && j.erro) || 'a consulta falhou (' + r.status + ')'); return j;
+  },
+  /** os lotes da última consulta: base do recadastramento e do Sinter; vazio quando a consulta foi de outra camada */
+  lotes() { return this._res && !this._res.base ? this._res.itens : []; },
+  /** abre a ficha ou o painel de um item do resultado */
+  _abrirItem(id) {
+    const r = this._res, C = this._C(), b = r.base; if (!b) return C.abrirLote(id);
+    const k = b.camada.slice(4), i = r.itens.find(x => x.id === id);
+    if (b.camada.startsWith('mun:')) return CamadasMunicipio.mostrarFeicao(+k, id);
+    if (k === 'edificacoes') return EdificacoesCadastro.abrir(id);
+    if (TerritoriosCadastro._def(k)) return TerritoriosCadastro.abrirEntidade(k, id);
+    L.popup().setLatLng([i.lat, i.lon]).setContent('<b>' + C.esc(b.nome) + '</b>' + r.campos.map((c, n) => (i.valores[n] == null || i.valores[n] === '' ? '' : '<br>' + C.esc(c) + ': ' + C.esc(i.valores[n]))).join('')).openOn(this._map());
   },
 
   _desenhar() {
@@ -127,7 +166,7 @@ const ConsultaCadastro = {
     if (this._cam) m.removeLayer(this._cam);
     const g = L.featureGroup();
     L.geoJSON({ type: 'FeatureCollection', features: r.itens.map(i => ({ type: 'Feature', properties: { id: i.id }, geometry: i.geometria })) },
-      { style: this.ESTILO, onEachFeature: (f, l) => l.on('click', e => { L.DomEvent.stopPropagation(e); C.abrirLote(f.properties.id); }) }).addTo(g);
+      { style: this.ESTILO, onEachFeature: (f, l) => l.on('click', e => { L.DomEvent.stopPropagation(e); this._abrirItem(f.properties.id); }), pointToLayer: (f, ll) => L.circleMarker(ll, Object.assign({ radius: 7 }, this.ESTILO)) }).addTo(g);
     if (this._alvoGeo) {
       if (this._alvoGeo.type === 'Point' && r.raio > 0) L.circle([this._alvoGeo.coordinates[1], this._alvoGeo.coordinates[0]], { radius: r.raio, color: '#b23b00', weight: 2, dashArray: '6 5', fill: false, interactive: false }).addTo(g);
       else L.geoJSON(this._alvoGeo, { style: { color: '#b23b00', weight: 2.5, dashArray: '6 5', fill: false }, interactive: false, pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5, color: '#b23b00' }) }).addTo(g);
@@ -139,16 +178,16 @@ const ConsultaCadastro = {
   _resumo() {
     const r = this._res, C = this._C(), msg = document.getElementById('cq-msg'); if (!msg || !r) return;
     msg.style.color = '';
-    msg.innerHTML = '<b>' + C.num(r.total, 0) + (r.total === 1 ? ' lote' : ' lotes') + '</b> · área somada ' + C.num(r.area_total_m2, 2) + ' m²' +
-      (r.truncado ? '<br><span style="color:#b23b00">Há mais lotes do que o limite de ' + C.num(r.limite, 0) + ': restrinja a consulta para ver todos.</span>' : '') +
+    msg.innerHTML = '<b>' + C.num(r.total, 0) + (r.base ? (r.total === 1 ? ' feição' : ' feições') + '</b> de ' + C.esc(r.base.nome) : (r.total === 1 ? ' lote' : ' lotes') + '</b> · área somada ' + C.num(r.area_total_m2, 2) + ' m²') +
+      (r.truncado ? '<br><span style="color:#b23b00">Há mais ' + (r.base ? 'feições' : 'lotes') + ' do que o limite de ' + C.num(r.limite, 0) + ': restrinja a consulta para ver todos.</span>' : '') +
       (r.total ? '<div class="cdt-acoes" style="margin-top:6px"><button class="cdt-b cdt-pri" id="cq-tab">Ver tabela e exportar</button>' +
         '<button class="cdt-b" id="cq-rec" hidden title="Cria um plano de trabalho de recadastramento com estes lotes (administrador)">🧭 Plano de recadastramento</button>' +
         '<button class="cdt-b" id="cq-cib" hidden title="Confere estes lotes pelas regras do Sinter, gera o arquivo ou envia as unidades e grava o CIB devolvido (administrador)">🏛 SINTER / CIB</button></div>' : '');
     const b = msg.querySelector('#cq-tab'); if (b) b.onclick = () => this.tabela();
     const rb = msg.querySelector('#cq-rec');      // F142: o administrador cria o plano de trabalho com os lotes da consulta
-    if (rb && window.Recadastramento) { C._admin().then(a => { rb.hidden = !a; }); rb.onclick = () => Recadastramento.abrir({ novo: r.itens.map(i => i.id) }); }
+    if (rb && !r.base && window.Recadastramento) { C._admin().then(a => { rb.hidden = !a; }); rb.onclick = () => Recadastramento.abrir({ novo: r.itens.map(i => i.id) }); }
     const cb = msg.querySelector('#cq-cib');      // F140: o administrador confere e envia ao Sinter os lotes da consulta
-    if (cb && window.SinterCib) { C._admin().then(a => { cb.hidden = !a; }); cb.onclick = () => SinterCib.abrirJanela({ ids: r.itens.map(i => i.id) }); }
+    if (cb && !r.base && window.SinterCib) { C._admin().then(a => { cb.hidden = !a; }); cb.onclick = () => SinterCib.abrirJanela({ ids: r.itens.map(i => i.id) }); }
   },
 
   limpar() {
@@ -163,6 +202,7 @@ const ConsultaCadastro = {
   /* ── tabela e exportação ───────────────────────────────────────────────── */
   _colunas() {
     const C = this._C(), ent = this._res.raio != null;
+    if (this._res.base) return this._res.campos.map((t, i) => ({ k: 'v' + i, t })).concat([{ k: 'distancia_m', t: 'Distância (m)', n: 2 }, { k: 'lat', t: 'Latitude', n: 7 }, { k: 'lon', t: 'Longitude', n: 7 }, { k: 'id', t: 'Id' }]);
     const cols = [
       { k: 'quadra', t: 'Quadra' }, { k: 'cod_lote', t: 'Lote' }, { k: 'inscricao', t: 'Inscrição imobiliária' },
       { k: 'area_m2', t: 'Área (m²)', n: 2 }, { k: 'perimetro_m', t: 'Perímetro (m)', n: 2 }];
@@ -172,10 +212,11 @@ const ConsultaCadastro = {
   },
   _cabecalho() {
     const r = this._res, mun = (window.SGA && SGA.config && (SGA.config.nome || SGA.config.municipio)) || ('município ' + this._C()._ibge);
-    return { titulo: 'Relação de lotes do cadastro — ' + mun, criterios: r.criterios,
-             rodape: C_num(r.total, 0) + (r.total === 1 ? ' lote' : ' lotes') + ' · área somada ' + C_num(r.area_total_m2, 2) + ' m² · medidas no plano UTM, SIRGAS 2000, fuso ' + r.src.fuso +
+    const oque = r.base ? 'feições' : 'lotes';
+    return { titulo: (r.base ? 'Relação de feições — ' + r.base.nome : 'Relação de lotes do cadastro') + ' — ' + mun, criterios: r.criterios,
+             rodape: C_num(r.total, 0) + ' ' + (r.total !== 1 ? oque : r.base ? 'feição' : 'lote') + (r.base ? '' : ' · área somada ' + C_num(r.area_total_m2, 2) + ' m²') + ' · medidas no plano UTM, SIRGAS 2000, fuso ' + r.src.fuso +
                      ' (EPSG:' + r.src.epsg + ') · gerado em ' + r.em.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) +
-                     (r.truncado ? ' · resultado limitado a ' + C_num(r.limite, 0) + ' lotes' : '') };
+                     (r.truncado ? ' · resultado limitado a ' + C_num(r.limite, 0) + ' ' + oque : '') };
   },
   _htmlTabela() {
     const r = this._res, C = this._C(), E = x => C.esc(x), cols = this._colunas(), cab = this._cabecalho();
@@ -195,16 +236,16 @@ const ConsultaCadastro = {
       '<div class="cdt-folha" id="cq-folha"><style>' + C._cssDoc() + '#cq-folha tbody tr{cursor:pointer}#cq-folha tbody tr:hover{background:#eef6f1}</style>' + this._htmlTabela() + '</div></div>';
     d.querySelector('#cq-fechar').onclick = () => d.remove();
     d.querySelectorAll('[data-f]').forEach(b => { b.onclick = () => this.exportar(b.dataset.f).catch(e => window.alert('Não foi possível exportar: ' + e.message)); });
-    d.querySelectorAll('tbody tr').forEach(tr => { tr.onclick = () => { d.remove(); C.abrirLote(+tr.dataset.id); const i = this._res.itens.find(x => x.id === +tr.dataset.id); if (i) this._map().setView([i.lat, i.lon], Math.max(this._map().getZoom(), 18)); }; });
+    d.querySelectorAll('tbody tr').forEach(tr => { tr.onclick = () => { d.remove(); const i = this._res.itens.find(x => x.id === +tr.dataset.id); if (i) this._map().setView([i.lat, i.lon], Math.max(this._map().getZoom(), 18), { animate: false }); this._abrirItem(+tr.dataset.id); }; });
   },
   _baixar(blob, ext) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = 'lotes_consulta_' + this._res.em.toISOString().slice(0, 16).replace(/[-:T]/g, '') + ext;
+    a.download = (this._res.base ? 'feicoes' : 'lotes') + '_consulta_' + this._res.em.toISOString().slice(0, 16).replace(/[-:T]/g, '') + ext;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   },
   async exportar(f) {
     const r = this._res, C = this._C(), cols = this._colunas(), cab = this._cabecalho();
-    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'consulta de lotes em ' + f.toUpperCase() + ' (' + r.total + ')');
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'consulta de ' + (r.base ? r.base.nome.slice(0, 60) : 'lotes') + ' em ' + f.toUpperCase() + ' (' + r.total + ')');
     if (f === 'csv') {
       const cel = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
       const linhas = [cols.map(c => cel(c.t)).join(';')].concat(r.itens.map(i => cols.map(c => (i[c.k] == null ? '' : c.n != null ? Number(i[c.k]).toFixed(c.n).replace('.', ',') : cel(i[c.k]))).join(';')));
@@ -212,10 +253,11 @@ const ConsultaCadastro = {
     }
     if (f === 'xml') {
       const X = s => String(s == null ? '' : s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
-      const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<consulta_lotes municipio_ibge="' + X(C._ibge) + '" gerado_em="' + r.em.toISOString() + '" total="' + r.total + '" area_total_m2="' + r.area_total_m2.toFixed(2) +
+      const raiz = r.base ? 'consulta_feicoes' : 'consulta_lotes', um = r.base ? 'feicao' : 'lote';
+      const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<' + raiz + ' municipio_ibge="' + X(C._ibge) + '" gerado_em="' + r.em.toISOString() + '" total="' + r.total + (r.base ? '" camada="' + X(r.base.nome) : '" area_total_m2="' + r.area_total_m2.toFixed(2)) +
         '" datum="SIRGAS 2000" epsg_medidas="' + r.src.epsg + '">\n  <criterios>' + X(r.criterios) + '</criterios>\n' +
-        r.itens.map(i => '  <lote id="' + i.id + '">' + cols.filter(c => c.k !== 'id').map(c => '<' + c.k + '>' + (i[c.k] == null ? '' : c.n != null ? Number(i[c.k]).toFixed(c.n) : X(i[c.k])) + '</' + c.k + '>').join('') + '</lote>').join('\n') +
-        '\n</consulta_lotes>\n';
+        r.itens.map(i => '  <' + um + ' id="' + i.id + '">' + cols.filter(c => c.k !== 'id').map(c => (/^v\d+$/.test(c.k) ? '<campo nome="' + X(c.t) + '">' : '<' + c.k + '>') + (i[c.k] == null ? '' : c.n != null ? Number(i[c.k]).toFixed(c.n) : X(i[c.k])) + (/^v\d+$/.test(c.k) ? '</campo>' : '</' + c.k + '>')).join('') + '</' + um + '>').join('\n') +
+        '\n</' + raiz + '>\n';
       return this._baixar(new Blob([xml], { type: 'application/xml;charset=utf-8' }), '.xml');
     }
     if (f === 'xlsx') {
@@ -223,7 +265,7 @@ const ConsultaCadastro = {
       const aoa = [[cab.titulo], [cab.criterios], [], cols.map(c => c.t)].concat(r.itens.map(i => cols.map(c => (i[c.k] == null ? '' : c.n != null ? Number(Number(i[c.k]).toFixed(c.n)) : i[c.k])))).concat([[], [cab.rodape]]);
       const ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new();
       ws['!cols'] = cols.map(c => ({ wch: Math.max(12, c.t.length + 2) }));
-      XLSX.utils.book_append_sheet(wb, ws, 'Lotes');
+      XLSX.utils.book_append_sheet(wb, ws, r.base ? 'Feições' : 'Lotes');
       return this._baixar(new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), '.xlsx');
     }
     // PDF: pela impressão do navegador

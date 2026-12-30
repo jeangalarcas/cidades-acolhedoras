@@ -76,7 +76,7 @@ window.Recadastramento = {
     const el = this._corpo(), E = x => this.esc(x), adm = this._cfg.admin;
     el.innerHTML = '<div class="cdt-nota">Carregando…</div>';
     let r; try { r = await this._req('GET', '/planos'); } catch (e) { el.innerHTML = ''; return this._msg(e.message, true); }
-    const C = window.ConsultaCadastro, n = C && C._res ? C._res.itens.length : 0;
+    const C = window.ConsultaCadastro, n = C ? C.lotes().length : 0;
     el.innerHTML = '<div class="rec-cx"><div class="rec-lin"><b>' + (adm ? 'Planos de trabalho do município' : 'Meus planos de trabalho') + '</b><span style="flex:1"></span>' +
       '<button class="cdt-b" id="rec-todos">Mostrar todos os planos abertos no mapa</button></div>' +
       (r.itens.length ? '<table class="rec-t" id="rec-tab"><thead><tr><th>Plano</th><th>Recadastrador</th><th>Prazo</th><th>Situação</th><th style="width:38%">Andamento</th><th></th></tr></thead><tbody>' +
@@ -89,7 +89,7 @@ window.Recadastramento = {
     if (aviso) this._msg(aviso);
     el.querySelectorAll('[data-rab]').forEach(b => { b.onclick = () => this._plano(+b.dataset.rab); });
     el.querySelector('#rec-todos').onclick = () => { this.mostrar('todos'); this._ocultar(true); this._voltarBotao('Voltar aos planos'); };
-    if (el.querySelector('#rec-novo')) el.querySelector('#rec-novo').onclick = () => this._formNovo(C._res.itens.map(i => i.id));
+    if (el.querySelector('#rec-novo')) el.querySelector('#rec-novo').onclick = () => this._formNovo(C.lotes().map(i => i.id));
   },
 
   /* ── novo plano (administrador): lotes vindos da consulta ────────────── */
@@ -120,7 +120,7 @@ window.Recadastramento = {
   async _plano(id, aviso) {
     const el = this._corpo(), E = x => this.esc(x), adm = this._cfg.admin;
     let d; try { d = await this._req('GET', '/plano/' + id); } catch (e) { return this._msg(e.message, true); }
-    this._d = d; const ab = d.situacao === 'aberto', C = window.ConsultaCadastro, n = C && C._res ? C._res.itens.length : 0;
+    this._d = d; const ab = d.situacao === 'aberto', C = window.ConsultaCadastro, n = C ? C.lotes().length : 0;
     const ro = adm ? '' : ' readonly';
     el.innerHTML = '<div class="rec-cx" id="rec-pf"><div class="rec-lin"><button class="cdt-b" id="rec-pvoltar">← Planos</button><b style="font-size:14px">' + E(d.nome) + '</b>' +
         '<span class="' + (ab ? 'rec-ok' : '') + '">' + (ab ? 'aberto' : '<b>concluído</b>') + '</span><span style="flex:1"></span>' +
@@ -165,7 +165,7 @@ window.Recadastramento = {
       cx.querySelector('#rec-pxok').onclick = async () => { try { await this._req('DELETE', '/plano/' + d.id, { motivo: cx.querySelector('#rec-pxmot').value }); this._esconder(); this._lista('Plano excluído; os lotes ficaram livres.'); } catch (e) { this._msg(e.message, true); } };
     };
     if (q('#rec-pclique')) q('#rec-pclique').onclick = () => this._incluirPeloClique(d.id);
-    if (q('#rec-pcons')) q('#rec-pcons').onclick = () => this._incluir(d.id, { lote_ids: C._res.itens.map(i => i.id) });
+    if (q('#rec-pcons')) q('#rec-pcons').onclick = () => this._incluir(d.id, { lote_ids: C.lotes().map(i => i.id) });
   },
   _evento(ev) {
     const n = k => (k ? this._etapa(k).nome : '');
