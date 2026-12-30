@@ -81,7 +81,7 @@ const CadastroMapa = {
       const r = await fetch(this._API + '/api/cadastro/' + this._ibge + '/resumo');
       const j = r.ok ? await r.json() : { disponivel: false };
       if (String(ibge) !== this._ibge) return;                     // trocou de novo enquanto esperava
-      this._resumo = j;
+      this._resumo = j; if (window.StreetViewJanela) StreetViewJanela.preparar();
     } catch (e) { this._resumo = { disponivel: false }; this._ibge = null; }   // sem rede: tenta de novo na próxima volta
     const b = document.getElementById('cad-toolbar');
     if (b) {
@@ -578,12 +578,15 @@ const CadastroMapa = {
   },
   /* ── Street View do Google a partir de um ponto ─────────────────────────
    * Usa o endereço oficial "Maps URLs" (map_action=pano&viewpoint=lat,lon), que não exige chave e mostra o panorama
-   * mais próximo do ponto. Abre numa janela à parte: o Google não permite embutir essa página em outro site. */
+   * mais próximo do ponto. Abre numa janela à parte: o Google não permite embutir essa página em outro site.
+   * Com a chave da Maps Embed API configurada na API do SGA, abre em janela flutuante sobre o mapa (streetViewJanela.js). */
   urlStreetView(lat, lon) { return 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + Number(lat).toFixed(7) + ',' + Number(lon).toFixed(7); },
   streetView(lat, lon) {
     const url = this.urlStreetView(lat, lon);
-    const w = window.open(url, 'sga-streetview', 'popup=yes,width=980,height=640,noopener=no');
-    if (!w) this._status('O navegador bloqueou a janela do Street View. Libere pop-ups para este site ou abra: ' + url, true);
+    const dentro = !!(window.StreetViewJanela && StreetViewJanela.abrir(lat, lon, url));
+    const w = dentro ? null : window.open(url, 'sga-streetview', 'popup=yes,width=980,height=640,noopener=no');
+    if (dentro) this._status('Street View aberto na janela flutuante (panorama mais próximo de ' + Number(lat).toFixed(6) + ', ' + Number(lon).toFixed(6) + ').');
+    else if (!w) this._status('O navegador bloqueou a janela do Street View. Libere pop-ups para este site ou abra: ' + url, true);
     else { try { w.focus(); } catch (e) {} this._status('Street View aberto em outra janela (panorama mais próximo de ' + Number(lat).toFixed(6) + ', ' + Number(lon).toFixed(6) + ').'); }
     if (window.Auth && Auth.registrar) Auth.registrar('consulta', 'street view ' + Number(lat).toFixed(5) + ',' + Number(lon).toFixed(5));
     return url;
@@ -591,6 +594,7 @@ const CadastroMapa = {
   /** botão do mapa: o próximo clique no mapa abre o Street View naquele ponto */
   streetViewNoMapa() {
     const m = this._map; if (!m) return;
+    if (window.StreetViewJanela) StreetViewJanela.preparar();
     const bt = document.getElementById('wg-sv');
     if (this._svOn) { m.off('click', this._svOn); this._svOn = null; this._captura = null; m.getContainer().style.cursor = ''; if (bt) bt.classList.remove('on'); return; }
     m.getContainer().style.cursor = 'crosshair'; if (bt) bt.classList.add('on');
