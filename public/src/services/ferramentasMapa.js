@@ -62,6 +62,7 @@ const FerramentasMapa = {
     m.on('contextmenu', e => this.copiarCoordenada(e.latlng));
     document.addEventListener('fullscreenchange', () => setTimeout(() => m.invalidateSize(), 150));
     this._gruposClicaveis();
+    this._barrasRecolhiveis();
   },
 
   _css() {
@@ -87,6 +88,11 @@ const FerramentasMapa = {
       .fm-toast{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);background:#1B3A2D;color:#fff;
         padding:6px 12px;border-radius:6px;font-size:12px;z-index:1000;pointer-events:none}
       .map-toolbar .fm-grupo{cursor:pointer;text-decoration:underline dotted}
+      .map-toolbar .bm-seta{font-size:11px;font-weight:600;line-height:1;min-width:26px;min-height:24px;padding:3px 7px;border:1px solid transparent;border-radius:6px;background:none;color:var(--text-2);cursor:pointer}
+      .map-toolbar .bm-seta:hover{border-color:var(--border);background:var(--bg-2)}
+      .map-toolbar.bm-recolhida{padding-top:3px;padding-bottom:3px}
+      .map-toolbar.bm-recolhida .bm-seta{border-color:var(--border)}
+      .map-toolbar.bm-recolhida > *:not(span):not(.bm-seta):not(.on):not(.on-red):not(.on-blue):not(.on-amber){display:none!important}
       @media print{
         body.fm-imprimindo *{visibility:hidden}
         body.fm-imprimindo #p-mapa, body.fm-imprimindo #p-mapa *{visibility:visible}
@@ -517,6 +523,39 @@ const FerramentasMapa = {
       rot.classList.add('fm-grupo');
       rot.title = (rot.title ? rot.title + ' · ' : '') + 'Clique para ligar ou desligar todas as camadas desta linha';
       rot.addEventListener('click', () => this.alternarGrupo(bar));
+    });
+  },
+
+  /* ── barras recolhíveis: a seta esconde os botões da linha e devolve a altura ao mapa ──
+     O que está ligado continua à vista, para poder desligar. A escolha fica neste navegador;
+     sem escolha, a tela estreita começa recolhida, porque ali os botões empurram o mapa para fora da tela. */
+  _BARRAS: 'sga_mapa_barras',
+  _barrasGuardadas() {
+    try { const v = JSON.parse(localStorage.getItem(this._BARRAS)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { return {}; }
+  },
+  _barrasRecolhiveis() {
+    const guardadas = this._barrasGuardadas(), estreita = window.innerWidth <= 768;
+    document.querySelectorAll('#p-mapa .map-toolbar').forEach(bar => {
+      const rot = bar.querySelector('span');
+      if (!rot || bar.querySelector('.bm-seta')) return;
+      const nome = rot.textContent.replace(':', '').trim();
+      const seta = document.createElement('button');
+      seta.type = 'button'; seta.className = 'bm-seta';
+      bar.prepend(seta);
+      const pintar = rec => {
+        bar.classList.toggle('bm-recolhida', rec);
+        seta.textContent = rec ? '▸ Mostrar' : '▾';
+        seta.setAttribute('aria-expanded', String(!rec));
+        seta.title = (rec ? 'Mostrar' : 'Recolher') + ' os botões de ' + nome;
+        seta.setAttribute('aria-label', seta.title);
+      };
+      seta.onclick = () => {
+        const rec = !bar.classList.contains('bm-recolhida');
+        pintar(rec);
+        const v = this._barrasGuardadas(); v[nome] = rec ? 'recolhida' : 'aberta';
+        try { localStorage.setItem(this._BARRAS, JSON.stringify(v)); } catch (e) { /* sem armazenamento: vale só nesta tela */ }
+      };
+      pintar(guardadas[nome] ? guardadas[nome] === 'recolhida' : estreita);
     });
   },
   _ligado(b) { return /\bon(-|\b)/.test(b.className); },
