@@ -195,7 +195,7 @@ cidades-acolhedoras/
 
 ### Pré-requisitos
 - Node.js 18 ou superior
-- Banco PostgreSQL com o esquema do SGA. O repositório traz as migrações de `docs/migracoes/` e o SQL do módulo Restinga, não o esquema completo.
+- Banco PostgreSQL com o esquema do SGA. O repositório traz o esquema base do monitoramento (`docker/banco/15-esquema-base.sql`), as migrações de `docs/migracoes/` e o SQL do módulo Restinga.
 
 ### Painel
 ```bash

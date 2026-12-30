@@ -1,18 +1,19 @@
 # Modelo de dados
 
-Gerado do banco por `scripts/modelo-de-dados.js`, com todas as migrações aplicadas. Não edite à mão: rode o programa de novo.
+Gerado do banco por `scripts/modelo-de-dados.js`, com o esquema base do monitoramento (`docker/banco/15-esquema-base.sql`) e todas as migrações aplicadas. Não edite à mão: rode o programa de novo.
 
 - Banco: PostgreSQL com PostGIS. As geometrias usam o tipo `geometry` do padrão OGC Simple Features for SQL e estão registradas em `geometry_columns` e `spatial_ref_sys`.
 - Dados geográficos e tabulares ficam no mesmo banco, ligados por chave. `cod_ibge` separa os municípios.
 - Guarda: SIRGAS 2000 (EPSG:4674), o sistema oficial do Brasil. O esquema `sga_sfs` oferece as camadas em EPSG:3857, com índice próprio.
-- Todas as 34 colunas de geometria têm índice espacial (GiST).
+- Todas as 46 colunas de geometria têm índice espacial (GiST).
 - Atributos importados ficam em `atributos` ou `propriedades` (JSON), com a chave que tinham no arquivo.
-- As tabelas do monitoramento climático (estações, relatos, avisos), anteriores às migrações deste repositório, não estão aqui.
+- As tabelas do monitoramento climático (municípios, estações, alertas, relatos, bacias, manchas e endereços do CNEFE) são anteriores às migrações e vêm de `docker/banco/15-esquema-base.sql`. As geometrias delas estão em WGS 84 (EPSG:4326).
 
 ## Geometrias
 
 | Tabela | Coluna | Tipo | EPSG |
 |---|---|---|---|
+| `bacias_rs` | `geom` | MULTIPOLYGON | 4326 |
 | `cad_bairros` | `geom` | MULTIPOLYGON | 4674 |
 | `cad_distritos` | `geom` | MULTIPOLYGON | 4674 |
 | `cad_edificacoes` | `geom` | MULTIPOLYGON | 4674 |
@@ -30,10 +31,21 @@ Gerado do banco por `scripts/modelo-de-dados.js`, com todas as migrações aplic
 | `cem_cemiterios` | `geom` | POINT | 4674 |
 | `cem_jazigos` | `geom` | POINT | 4674 |
 | `cem_quadras` | `geom` | POLYGON | 4674 |
+| `cnefe_enderecos` | `geom` | POINT | 4326 |
+| `cnefe_enderecos_4300406` | `geom` | POINT | 4326 |
+| `cnefe_enderecos_4304606` | `geom` | POINT | 4326 |
+| `cnefe_enderecos_4311403` | `geom` | POINT | 4326 |
+| `cnefe_enderecos_4312401` | `geom` | POINT | 4326 |
+| `cnefe_enderecos_4319505` | `geom` | POINT | 4326 |
+| `cnefe_enderecos_4322400` | `geom` | POINT | 4326 |
+| `estacoes_ana` | `geom` | POINT | 4326 |
 | `hab_familias` | `geom` | POINT | 4674 |
+| `hidrografia_trechos` | `geom` | LINESTRING | 4326 |
 | `i360_imagens` | `geom` | POINT | 4326 |
 | `loc_consultas` | `geom` | POINT | 4674 |
 | `m3d_elementos` | `geom` | POINT | 4326 |
+| `manchas_inundacao` | `geom` | MULTIPOLYGON | 4326 |
+| `manchas_simuladas` | `geom` | MULTIPOLYGON | 4326 |
 | `mnt_chamados` | `geom` | POINT | 4674 |
 | `mnt_itens` | `geom` | POINT | 4674 |
 | `pat_bens` | `geom` | POINT | 4674 |
@@ -3567,3 +3579,626 @@ SGA: avisos oficiais enviados por notificação (INMET; limiares SGB/SACE). Sem 
 
 - Único: `UNIQUE (chave_alerta, cod_ibge)`
 - Chave: `PRIMARY KEY (id)`
+
+## Monitoramento climático: municípios, alertas e ocorrências
+
+### `alertas`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | integer | sim |
+| `municipio_id` | text |  |
+| `nivel` | text |  |
+| `score` | double precision |  |
+| `titulo` | text |  |
+| `descricao` | text |  |
+| `fontes` | text[] |  |
+| `ativo` | boolean |  |
+| `criado_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (municipio_id) REFERENCES municipios(id)`
+
+### `alertas_emitidos`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `criado_em` | timestamp with time zone | sim |
+| `cod_ibge` | integer |  |
+| `municipio_nome` | text |  |
+| `nivel` | text | sim |
+| `cobrade` | text |  |
+| `titulo` | text | sim |
+| `descricao` | text |  |
+| `gatilho` | jsonb |  |
+| `fonte_dados` | text |  |
+| `encerrado_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (cobrade) REFERENCES cobrade(codigo)`
+
+### `alertas_territorio`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `territorio_id` | bigint |  |
+| `cenario_id` | bigint |  |
+| `origem` | text | sim |
+| `nivel` | text | sim |
+| `mensagem` | text | sim |
+| `payload` | jsonb |  |
+| `valido_de` | timestamp with time zone | sim |
+| `valido_ate` | timestamp with time zone |  |
+| `criado_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (cenario_id) REFERENCES cenarios(id)`
+- Ligação: `FOREIGN KEY (territorio_id) REFERENCES territorios(id)`
+
+### `cobrade`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `codigo` | text | sim |
+| `denominacao` | text | sim |
+
+- Chave: `PRIMARY KEY (codigo)`
+
+### `equipamentos`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `tipo` | text | sim |
+| `nome` | text | sim |
+| `endereco` | text |  |
+| `bairro` | text |  |
+| `territorio_id` | bigint |  |
+| `lat` | double precision |  |
+| `lon` | double precision |  |
+| `telefone` | text |  |
+| `capacidade` | integer |  |
+| `operacional` | boolean |  |
+| `codigo_cnes` | text |  |
+| `fonte_coordenadas` | text |  |
+| `fonte` | text | sim |
+| `fonte_url` | text |  |
+| `verificado_em` | date |  |
+| `atualizado_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (territorio_id) REFERENCES territorios(id)`
+
+### `municipios`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | text | sim |
+| `nome` | text | sim |
+| `cod_ibge` | integer | sim |
+| `lat` | double precision |  |
+| `lng` | double precision |  |
+| `populacao` | integer |  |
+| `mesorregiao` | text |  |
+| `microrregiao` | text |  |
+| `bacia_hidrografica` | text |  |
+| `risco_tipo` | text |  |
+| `risco_nivel` | integer |  |
+| `risco_nivel_str` | text |  |
+| `risco_score_ia` | double precision |  |
+| `risco_cor` | text |  |
+| `ana_cod` | text |  |
+| `cemaden_id` | text |  |
+| `monitorado` | boolean |  |
+| `updated_at` | timestamp with time zone |  |
+| `cad_familias_risco` | integer |  |
+| `cad_bolsa_familia` | integer |  |
+| `cad_pcds_idosos` | integer |  |
+| `cad_criancas` | integer |  |
+| `suas_cras` | integer |  |
+| `suas_creas` | integer |  |
+| `suas_acolhimento` | integer |  |
+| `suas_vagas` | integer |  |
+| `suas_assistentes` | integer |  |
+| `samu_viaturas` | integer |  |
+| `samu_equipes_bombeiros` | integer |  |
+| `samu_ocorrencias` | integer |  |
+| `samu_tmr_min` | integer |  |
+| `samu_resgates_24h` | integer |  |
+| `social_atualizado_em` | timestamp with time zone |  |
+| `bacia_codigo` | text |  |
+
+- Único: `UNIQUE (cod_ibge)`
+- Chave: `PRIMARY KEY (id)`
+
+### `ocorrencias`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `criado_em` | timestamp with time zone | sim |
+| `cod_ibge` | integer |  |
+| `municipio_nome` | text |  |
+| `cobrade` | text |  |
+| `descricao` | text | sim |
+| `status` | text | sim |
+| `dados` | jsonb |  |
+| `encerrado_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (cobrade) REFERENCES cobrade(codigo)`
+
+### `rotas_alternativas`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `origem_territorio_id` | bigint |  |
+| `destino_tipo` | text | sim |
+| `destino_id` | bigint | sim |
+| `modo` | text | sim |
+| `vias` | text[] | sim |
+| `status` | text | sim |
+| `observacao` | text |  |
+| `fonte` | text |  |
+| `atualizado_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (origem_territorio_id) REFERENCES territorios(id)`
+
+### `territorios`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `tipo` | text | sim |
+| `codigo` | text |  |
+| `nome` | text | sim |
+| `parent_id` | bigint |  |
+| `geom_ref` | text |  |
+| `fonte` | text | sim |
+| `atualizado_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (parent_id) REFERENCES territorios(id)`
+
+## Monitoramento climático: estações, cotas e sensores
+
+### `cameras_rio`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `slug` | text | sim |
+| `nome` | text | sim |
+| `municipio_nome` | text | sim |
+| `cod_ibge` | integer |  |
+| `rio_nome` | text |  |
+| `url_pagina` | text | sim |
+| `fonte` | text | sim |
+| `ativo` | boolean | sim |
+
+- Chave: `PRIMARY KEY (slug)`
+
+### `cotas_referencia`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `codigo_estacao` | text | sim |
+| `cota_atencao_cm` | numeric |  |
+| `cota_alerta_cm` | numeric |  |
+| `cota_inundacao_cm` | numeric |  |
+| `fonte` | text | sim |
+| `atualizado_em` | timestamp with time zone | sim |
+
+- Chave: `PRIMARY KEY (codigo_estacao)`
+- Ligação: `FOREIGN KEY (codigo_estacao) REFERENCES estacoes_ana(codigo)`
+
+### `estacoes_ana`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `codigo` | text | sim |
+| `nome` | text |  |
+| `tipo` | text |  |
+| `latitude` | double precision |  |
+| `longitude` | double precision |  |
+| `geom` | geometry(Point,4326) |  |
+| `altitude` | double precision |  |
+| `bacia_codigo` | text |  |
+| `sub_bacia_codigo` | text |  |
+| `rio_nome` | text |  |
+| `municipio_nome` | text |  |
+| `uf` | text |  |
+| `responsavel_sigla` | text |  |
+| `operadora_sigla` | text |  |
+| `telemetrica` | boolean |  |
+| `cod_ibge` | integer |  |
+| `ultima_cota_cm` | double precision |  |
+| `ultima_chuva_mm` | double precision |  |
+| `ultima_vazao_m3s` | double precision |  |
+| `ultima_medicao_em` | timestamp with time zone |  |
+| `atualizado_em` | timestamp with time zone |  |
+| `categoria` | text |  |
+| `cor` | text |  |
+| `enriquecido_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (codigo)`
+
+### `leituras_sensores`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | integer | sim |
+| `sensor_id` | text |  |
+| `municipio_id` | text |  |
+| `tipo` | text |  |
+| `valor` | double precision |  |
+| `unidade` | text |  |
+| `status` | text |  |
+| `lido_em` | timestamp with time zone |  |
+
+- Chave: `PRIMARY KEY (id)`
+
+## Monitoramento climático: bacias, hidrografia e manchas
+
+### `bacias_rs`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `codigo` | text | sim |
+| `nome` | text | sim |
+| `regiao` | text | sim |
+| `geom` | geometry(MultiPolygon,4326) | sim |
+
+- Chave: `PRIMARY KEY (codigo)`
+
+### `hidrografia_trechos`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cotrecho` | bigint | sim |
+| `cocursodag` | text |  |
+| `cobacia` | text |  |
+| `norio` | text |  |
+| `nutrjus` | bigint |  |
+| `nuordemcda` | smallint |  |
+| `nustrahler` | smallint |  |
+| `comp_km` | numeric |  |
+| `dominialidade` | text |  |
+| `geom` | geometry(LineString,4326) | sim |
+
+- Chave: `PRIMARY KEY (cotrecho)`
+
+### `manchas_impacto`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `tipo` | text | sim |
+| `ref` | text | sim |
+| `cota_ou_dh` | integer | sim |
+| `cod_municipio` | integer | sim |
+| `cod_especie` | smallint | sim |
+| `qtd` | bigint | sim |
+
+- Chave: `PRIMARY KEY (tipo, ref, cota_ou_dh, cod_municipio, cod_especie)`
+
+### `manchas_inundacao`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `municipio` | text | sim |
+| `cod_estacao` | text | sim |
+| `cota_cm` | integer | sim |
+| `fonte` | text | sim |
+| `geom` | geometry(MultiPolygon,4326) | sim |
+
+- Único: `UNIQUE (municipio, cod_estacao, cota_cm)`
+- Chave: `PRIMARY KEY (id)`
+
+### `manchas_simuladas`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `regiao` | text | sim |
+| `dh_m` | smallint | sim |
+| `fonte` | text | sim |
+| `geom` | geometry(MultiPolygon,4326) | sim |
+
+- Único: `UNIQUE (regiao, dh_m)`
+- Chave: `PRIMARY KEY (id)`
+
+### `municipio_bacia`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_ibge` | integer | sim |
+| `bacia_codigo` | text | sim |
+| `area_km2` | numeric |  |
+| `principal` | boolean | sim |
+
+- Chave: `PRIMARY KEY (cod_ibge, bacia_codigo)`
+- Ligação: `FOREIGN KEY (bacia_codigo) REFERENCES bacias_rs(codigo)`
+
+## Monitoramento climático: cenários e indicadores
+
+### `cenario_impactos`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `cenario_id` | bigint |  |
+| `dimensao` | text | sim |
+| `publico` | text | sim |
+| `severidade` | integer |  |
+| `descricao` | text | sim |
+| `acoes` | jsonb |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (cenario_id) REFERENCES cenarios(id)`
+
+### `cenario_parametros`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cenario_id` | bigint | sim |
+| `parametro` | text | sim |
+| `valor_base` | numeric |  |
+| `valor_min` | numeric |  |
+| `valor_max` | numeric |  |
+| `unidade` | text |  |
+| `fonte` | text |  |
+
+- Chave: `PRIMARY KEY (cenario_id, parametro)`
+- Ligação: `FOREIGN KEY (cenario_id) REFERENCES cenarios(id)`
+
+### `cenarios`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `codigo` | text | sim |
+| `tipo` | text | sim |
+| `nome` | text | sim |
+| `descricao` | text |  |
+| `gatilho` | jsonb |  |
+
+- Único: `UNIQUE (codigo)`
+- Chave: `PRIMARY KEY (id)`
+
+### `indicador_valores`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `territorio_id` | bigint | sim |
+| `indicador_id` | bigint | sim |
+| `valor` | numeric |  |
+| `valor_texto` | text |  |
+| `data_ref` | text | sim |
+| `status_verificacao` | text | sim |
+| `fonte_url` | text |  |
+| `verificado_em` | date |  |
+
+- Único: `UNIQUE (territorio_id, indicador_id, data_ref)`
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (indicador_id) REFERENCES indicadores(id)`
+- Ligação: `FOREIGN KEY (territorio_id) REFERENCES territorios(id)`
+
+### `indicadores`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `codigo` | text | sim |
+| `nome` | text | sim |
+| `unidade` | text | sim |
+| `fonte` | text | sim |
+| `url_fonte` | text |  |
+| `metodologia` | text |  |
+
+- Único: `UNIQUE (codigo)`
+- Chave: `PRIMARY KEY (id)`
+
+## Monitoramento climático: relatos do cidadão
+
+### `relatos_cidadao`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `protocolo` | text | sim |
+| `criado_em` | timestamp with time zone | sim |
+| `nome` | text | sim |
+| `telefone` | text | sim |
+| `email` | text |  |
+| `consentimento` | boolean | sim |
+| `tipo` | text | sim |
+| `cobrade` | text |  |
+| `descricao` | text |  |
+| `respostas` | jsonb |  |
+| `endereco` | text |  |
+| `cod_ibge` | integer |  |
+| `municipio_nome` | text |  |
+| `lat` | double precision |  |
+| `lng` | double precision |  |
+| `fotos` | jsonb |  |
+| `status` | text | sim |
+| `historico` | jsonb | sim |
+| `atualizado_em` | timestamp with time zone | sim |
+
+- Único: `UNIQUE (protocolo)`
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (cobrade) REFERENCES cobrade(codigo)`
+
+## Monitoramento climático: endereços do CNEFE (IBGE, Censo 2022)
+
+### `cnefe_enderecos`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_unico_endereco` | bigint | sim |
+| `cod_municipio` | integer | sim |
+| `cod_setor` | text | sim |
+| `cep` | text |  |
+| `nv_geo_coord` | smallint | sim |
+| `cod_especie` | smallint | sim |
+| `cod_tipo_especie` | smallint |  |
+| `dsc_estabelecimento` | text |  |
+| `geom` | geometry(Point,4326) | sim |
+| `id` | bigint | sim |
+
+- Chave: `PRIMARY KEY (cod_municipio, id)`
+- Ligação: `FOREIGN KEY (cod_especie) REFERENCES cnefe_especies(cod_especie)`
+- Ligação: `FOREIGN KEY (cod_tipo_especie) REFERENCES cnefe_tipo_especie(cod_tipo_especie)`
+- Ligação: `FOREIGN KEY (nv_geo_coord) REFERENCES cnefe_nv_geo_coord(nv_geo_coord)`
+
+### `cnefe_enderecos_4300406`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_unico_endereco` | bigint | sim |
+| `cod_municipio` | integer | sim |
+| `cod_setor` | text | sim |
+| `cep` | text |  |
+| `nv_geo_coord` | smallint | sim |
+| `cod_especie` | smallint | sim |
+| `cod_tipo_especie` | smallint |  |
+| `dsc_estabelecimento` | text |  |
+| `geom` | geometry(Point,4326) | sim |
+| `id` | bigint | sim |
+
+- Chave: `PRIMARY KEY (cod_municipio, id)`
+- Ligação: `FOREIGN KEY (cod_especie) REFERENCES cnefe_especies(cod_especie)`
+- Ligação: `FOREIGN KEY (cod_tipo_especie) REFERENCES cnefe_tipo_especie(cod_tipo_especie)`
+- Ligação: `FOREIGN KEY (nv_geo_coord) REFERENCES cnefe_nv_geo_coord(nv_geo_coord)`
+
+### `cnefe_enderecos_4304606`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_unico_endereco` | bigint | sim |
+| `cod_municipio` | integer | sim |
+| `cod_setor` | text | sim |
+| `cep` | text |  |
+| `nv_geo_coord` | smallint | sim |
+| `cod_especie` | smallint | sim |
+| `cod_tipo_especie` | smallint |  |
+| `dsc_estabelecimento` | text |  |
+| `geom` | geometry(Point,4326) | sim |
+| `id` | bigint | sim |
+
+- Chave: `PRIMARY KEY (cod_municipio, id)`
+- Ligação: `FOREIGN KEY (cod_especie) REFERENCES cnefe_especies(cod_especie)`
+- Ligação: `FOREIGN KEY (cod_tipo_especie) REFERENCES cnefe_tipo_especie(cod_tipo_especie)`
+- Ligação: `FOREIGN KEY (nv_geo_coord) REFERENCES cnefe_nv_geo_coord(nv_geo_coord)`
+
+### `cnefe_enderecos_4311403`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_unico_endereco` | bigint | sim |
+| `cod_municipio` | integer | sim |
+| `cod_setor` | text | sim |
+| `cep` | text |  |
+| `nv_geo_coord` | smallint | sim |
+| `cod_especie` | smallint | sim |
+| `cod_tipo_especie` | smallint |  |
+| `dsc_estabelecimento` | text |  |
+| `geom` | geometry(Point,4326) | sim |
+| `id` | bigint | sim |
+
+- Chave: `PRIMARY KEY (cod_municipio, id)`
+- Ligação: `FOREIGN KEY (cod_especie) REFERENCES cnefe_especies(cod_especie)`
+- Ligação: `FOREIGN KEY (cod_tipo_especie) REFERENCES cnefe_tipo_especie(cod_tipo_especie)`
+- Ligação: `FOREIGN KEY (nv_geo_coord) REFERENCES cnefe_nv_geo_coord(nv_geo_coord)`
+
+### `cnefe_enderecos_4312401`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_unico_endereco` | bigint | sim |
+| `cod_municipio` | integer | sim |
+| `cod_setor` | text | sim |
+| `cep` | text |  |
+| `nv_geo_coord` | smallint | sim |
+| `cod_especie` | smallint | sim |
+| `cod_tipo_especie` | smallint |  |
+| `dsc_estabelecimento` | text |  |
+| `geom` | geometry(Point,4326) | sim |
+| `id` | bigint | sim |
+
+- Chave: `PRIMARY KEY (cod_municipio, id)`
+- Ligação: `FOREIGN KEY (cod_especie) REFERENCES cnefe_especies(cod_especie)`
+- Ligação: `FOREIGN KEY (cod_tipo_especie) REFERENCES cnefe_tipo_especie(cod_tipo_especie)`
+- Ligação: `FOREIGN KEY (nv_geo_coord) REFERENCES cnefe_nv_geo_coord(nv_geo_coord)`
+
+### `cnefe_enderecos_4319505`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_unico_endereco` | bigint | sim |
+| `cod_municipio` | integer | sim |
+| `cod_setor` | text | sim |
+| `cep` | text |  |
+| `nv_geo_coord` | smallint | sim |
+| `cod_especie` | smallint | sim |
+| `cod_tipo_especie` | smallint |  |
+| `dsc_estabelecimento` | text |  |
+| `geom` | geometry(Point,4326) | sim |
+| `id` | bigint | sim |
+
+- Chave: `PRIMARY KEY (cod_municipio, id)`
+- Ligação: `FOREIGN KEY (cod_especie) REFERENCES cnefe_especies(cod_especie)`
+- Ligação: `FOREIGN KEY (cod_tipo_especie) REFERENCES cnefe_tipo_especie(cod_tipo_especie)`
+- Ligação: `FOREIGN KEY (nv_geo_coord) REFERENCES cnefe_nv_geo_coord(nv_geo_coord)`
+
+### `cnefe_enderecos_4322400`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_unico_endereco` | bigint | sim |
+| `cod_municipio` | integer | sim |
+| `cod_setor` | text | sim |
+| `cep` | text |  |
+| `nv_geo_coord` | smallint | sim |
+| `cod_especie` | smallint | sim |
+| `cod_tipo_especie` | smallint |  |
+| `dsc_estabelecimento` | text |  |
+| `geom` | geometry(Point,4326) | sim |
+| `id` | bigint | sim |
+
+- Chave: `PRIMARY KEY (cod_municipio, id)`
+- Ligação: `FOREIGN KEY (cod_especie) REFERENCES cnefe_especies(cod_especie)`
+- Ligação: `FOREIGN KEY (cod_tipo_especie) REFERENCES cnefe_tipo_especie(cod_tipo_especie)`
+- Ligação: `FOREIGN KEY (nv_geo_coord) REFERENCES cnefe_nv_geo_coord(nv_geo_coord)`
+
+### `cnefe_especies`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_especie` | smallint | sim |
+| `descricao` | text | sim |
+
+- Chave: `PRIMARY KEY (cod_especie)`
+
+### `cnefe_nv_geo_coord`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `nv_geo_coord` | smallint | sim |
+| `descricao` | text | sim |
+
+- Chave: `PRIMARY KEY (nv_geo_coord)`
+
+### `cnefe_tipo_especie`
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_tipo_especie` | smallint | sim |
+| `descricao` | text | sim |
+
+- Chave: `PRIMARY KEY (cod_tipo_especie)`

@@ -63,9 +63,13 @@ O par de chaves do Web Push não é variável de ambiente: o servidor gera as ch
 - **Login:** Supabase Auth. O perfil de administrador vem de `app_metadata.role = 'admin'`, alterável só pelo servidor ou por SQL.
 - **Fotos dos relatos:** bucket `relatos` do Supabase Storage.
 
-O esquema completo do banco não está versionado neste repositório. Estão aqui:
+O esquema das tabelas do SGA está neste repositório em duas partes, descritas em `docs/MODELO-DE-DADOS.md`:
 
-- `docs/migracoes/2026-12-07_acessos_log.sql` e `docs/migracoes/2026-12-07_avisos_celular.sql`;
+- `docker/banco/15-esquema-base.sql`: as tabelas do monitoramento climático, anteriores às migrações. Serve para criar um banco novo; no banco de produção elas já existem e o arquivo não faz nada;
+- `docs/migracoes/`, na ordem de `docker/banco/ordem.txt`.
+
+Ficam de fora o que é da plataforma Supabase (esquemas `auth` e `storage`, permissões padrão). Também estão aqui:
+
 - `docs/modulo_restinga.sql`;
 - `scripts/seed-db.js`, que carrega os 497 municípios na tabela `municipios` (`node scripts/seed-db.js`, com `DATABASE_URL` definido).
 
