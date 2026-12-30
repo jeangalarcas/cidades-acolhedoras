@@ -323,5 +323,5 @@ function comparar(ui, dadosSinter) {
 module.exports = {
   LIDO_EM, MANUAL, CONSULTA_OFICIAL, AMBIENTES, MAX_POR_CHAMADA, ALFABETO, DOMINIOS, FALHAS, JA_CADASTRADA, CAMPOS, POR_CAMPO, COLUNAS, SGA, FONTES, MAX_DEPARA,
   cibLimpo, cibDv, cibConferido, cibFormatado, chaveDePara, conferirCorrespondencia, faltasDaCorrespondencia, fontesUsadas,
-  numero, converter, montarUi, linhaArquivo, ndjson, lerInclusao, lerItemInclusao, lerConsulta, comparar, erro,
+  numero, bruto, converter, montarUi, linhaArquivo, ndjson, lerInclusao, lerItemInclusao, lerConsulta, comparar, erro,
 };

@@ -87,6 +87,7 @@ app.use('/api/integracao', require('./routes/integracao'));         // API de le
 app.use('/api/redesim', require('./routes/locacional'));            // consultas locacionais da REDESIM: recebimento por chave, resposta pelo zoneamento, lista e mapa (F139)
 app.use('/api/app', require('./routes/appCidadao'));               // aplicativo do cidadão: conta, perfil e camadas (F147)
 app.use('/api/sinter', require('./routes/sinter'));                 // SINTER/CIB: correspondência dos campos, envio das unidades imobiliárias e gravação do CIB (F140)
+app.use('/api/tributario', require('./routes/tributario'));         // sistema tributário: webservice configurável, fila, prioridade e situação de cada cadastro (F137)
 
 const { purgarCacheRelatos, estadoPurga } = require('./purgaCacheFotos');
 
@@ -103,6 +104,8 @@ const servidor = app.listen(PORT, () => {
   setInterval(() => require('./routes/solicitacoes').vencidosTodos(), 60 * 1000).unref();
   // imagens TIFF: a cada minuto, segue a fila de processamento e retoma o que um servidor interrompido deixou pela metade
   setInterval(() => require('./rasterProcesso').seguir(), 60 * 1000).unref();
+  // integração tributária: a cada minuto, os cadastros que mudaram entram na fila e seguem para o sistema tributário do município
+  setInterval(() => require('./tributarioFila').seguir(), 60 * 1000).unref();
 });
 // o proxy do Render reaproveita conexões paradas por até 120 s, e o Node as fecha em 5 s: a que ele reaproveita bem nessa hora cai (502 de vez em quando).
 // fonte: https://community.render.com/t/some-percentage-of-requests-are-returning-502/281
