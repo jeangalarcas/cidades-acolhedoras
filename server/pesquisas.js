@@ -16,7 +16,7 @@ function conferir(b, reais) {
   const lista = (v, max, oque) => { if (!Array.isArray(v) || !v.length) throw erroHttp(400, 'escolha pelo menos um campo ' + oque); if (v.length > max) throw erroHttp(400, 'até ' + max + ' campos ' + oque); return v; };
   const um = c => {
     const campo = texto((c || {}).campo); if (!reais.includes(campo)) throw erroHttp(400, 'a camada não tem o campo “' + limpo(campo, 60) + '”');
-    return { rotulo: limpo(c.rotulo, 60) || campo.replace(/^atributos\./, ''), campo };
+    return { rotulo: limpo(c.rotulo, 60) || campo.replace(/^(atributos|bic)\./, ''), campo };
   };
   const campos = lista(b.campos, MAX_CAMPOS, 'de busca').map(c => { const o = um(c); if (!Object.hasOwn(MODOS, c.modo)) throw erroHttp(400, 'modo de busca inválido em “' + o.rotulo + '”'); return Object.assign(o, { modo: c.modo }); });
   return { nome, camada: b.camada, campos, colunas: lista(b.colunas, MAX_COLUNAS, 'no resultado').map(um) };
