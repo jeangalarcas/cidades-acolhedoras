@@ -58,6 +58,7 @@ app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
 app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (ortofotos, WMS, GeoTIFF) do município
+app.use('/api/camadas-externas', require('./routes/camadasExternas')); // camadas de outros servidores de mapas: WMS, WFS, ArcGIS e blocos (F032)
 app.use('/api/indicadores', require('./routes/indicadores'));     // painel de indicadores: páginas, seções, cards e gráficos configuráveis (F085 a F089)
 app.use('/api/pesquisas', require('./routes/pesquisas'));         // pesquisa configurável: camada base e campos escolhidos pelo administrador (F072)
 app.use('/api/rasters', require('./routes/rasters'));             // imagens TIFF do município: envio em partes, com retomada (F066), e processamento (F067)

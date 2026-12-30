@@ -482,6 +482,7 @@ const CamadasMapa = {
       if (c && c.camada) linha(c); else linhas.push('<div class="legend-row">' + this._operacional(b) + '</div>');
     });
     cs.filter(c => c.tipo !== 'oficial' && (c.ativa || c.fora || c.ligada)).forEach(linha);
+    if (window.CamadasExternas) CamadasExternas.ligadas().forEach(d => linhas.push('<div class="legend-row"><span style="font-size:10px">🌐 ' + this.esc(d.nome) + '</span></div>'));
     const html = linhas.length ? '<div class="map-legend-title">CAMADAS LIGADAS</div>' + linhas.join('') : '';
     if (el.innerHTML !== html) el.innerHTML = html;
     el.classList.toggle('cm-duas', linhas.length > 10);          // muitas camadas: em duas colunas, para caber
