@@ -77,13 +77,14 @@
   <script src="/src/services/visualizador360.js"></script>
   <script src="/src/services/arvoreOrdem.js"></script>
   <script src="/src/services/simboloCamada.js"></script>
+  <script src="/src/services/rotulosMapa.js"></script>
   <script>
   (function () {
     const API = 'https://sga-api-1705.onrender.com';
     const q = new URLSearchParams(location.search), m = q.get('m') || '';
     const IBGE = /^\d{7}$/.test(m) ? m : null;
     const $ = id => document.getElementById(id);
-    let info = null, mapa = null, camada = null, carregando = 0, cam360 = [], grupos360 = {}, camVet = [], gruposVet = {}, ordemVet = [];
+    let info = null, mapa = null, camada = null, carregando = 0, cam360 = [], grupos360 = {}, camVet = [], gruposVet = {}, ordemVet = [], rotVet = null;
     const COR_VET = '#7c3aed', VET_INTEIRA = 5000;          // camada publicada de até 5.000 feições vem inteira; maior, vem a área do mapa
     const CORES360 = { terrestre: '#257de0', aerea: '#f47230' };
     const status = t => { $('status').textContent = t || ''; };
@@ -210,7 +211,12 @@
         document.querySelector('#cvet [data-linha="' + c.id + '"] svg').outerHTML = simboloVet(c);
         const v = gruposVet[c.id]; if (v) [v.baixo, v.alto].forEach(g => g.eachLayer(l => g.resetStyle(l)));
       }));
-      mapa.on('moveend', () => Object.keys(gruposVet).forEach(id => buscarCamada(+id)));
+      mapa.on('moveend', () => { Object.keys(gruposVet).forEach(id => buscarCamada(+id)); rotularVet(); });
+    }
+    /** os rótulos gravados nas camadas ligadas (F049 e F050), na ordem da lista */
+    function rotularVet() {
+      rotVet = rotVet || L.layerGroup().addTo(mapa);
+      RotulosMapa.desenhar(mapa, rotVet, ordemVet.filter(id => gruposVet[id] && gruposVet[id].c.rotulo).map(id => ({ r: gruposVet[id].c.rotulo, camadas: [gruposVet[id].alto, gruposVet[id].baixo] })));
     }
     /** põe as linhas nos lugares da árvore (em cada nível, as pastas e depois as camadas; em lista simples, ou com a API de antes, nenhuma camada tem pasta)
      *  e cuida dos controles da ordem. As linhas são movidas, não refeitas: o que está marcado, aberto ou avisado continua como estava */
@@ -251,7 +257,7 @@
       ordemVet.slice(0, id == null ? undefined : ordemVet.indexOf(id)).reverse().forEach(x => { const v = gruposVet[x]; if (v) { v.baixo.bringToFront(); v.alto.bringToFront(); } });
     }
     function mostrarCamada(id, ligar) {
-      if (gruposVet[id]) { gruposVet[id].baixo.remove(); gruposVet[id].alto.remove(); delete gruposVet[id]; }
+      if (gruposVet[id]) { gruposVet[id].baixo.remove(); gruposVet[id].alto.remove(); delete gruposVet[id]; rotularVet(); }
       if (!ligar) { $('cvet-msg').textContent = ''; const d = document.querySelector('[data-cvz="' + id + '"]'); d.textContent = d.title = ''; document.querySelector('[data-cve="' + id + '"]').textContent = ''; return; }
       const c = camVet.find(x => x.id === id), cs = c.campos || [], nm = c.nomes_campos || {};
       const balao = (f, ly) => {
@@ -272,13 +278,13 @@
     async function buscarCamada(id) {
       const v = gruposVet[id]; if (!v) return;
       const z = mapa.getZoom(), fx = faixaVet(v.c, z), dica = document.querySelector('[data-cvz="' + id + '"]');
-      const por = j => { v.baixo.clearLayers(); v.alto.clearLayers(); v.baixo.addData(j); v.alto.addData(j); v.desenhada = true; porCima(id);
+      const por = j => { v.baixo.clearLayers(); v.alto.clearLayers(); v.baixo.addData(j); v.alto.addData(j); v.desenhada = true; porCima(id); rotularVet();
         const n = j.features.filter(f => f.estilo).length; document.querySelector('[data-cve="' + id + '"]').textContent = n ? n + ' com estilo próprio' : ''; };
       dica.textContent = fx.fora ? fx.fora + ' o mapa' : '';
       dica.title = fx.fora ? 'Esta camada aparece ' + (fx.fora === 'aproxime' ? 'a partir do zoom ' + fx.de : 'até o zoom ' + fx.ate) + '; o mapa está no zoom ' + z + '.' : '';
       let q = '', area = null;
       if (fx.fora) {          // fora da faixa: nada é pedido e o que estava desenhado sai; a camada continua marcada
-        v.vez++; v.pedindo = 0; v.vista = null; v.desenhada = false; v.baixo.clearLayers(); v.alto.clearLayers();
+        v.vez++; v.pedindo = 0; v.vista = null; v.desenhada = false; v.baixo.clearLayers(); v.alto.clearLayers(); rotularVet();
         return;
       }
       if (!v.porArea) {

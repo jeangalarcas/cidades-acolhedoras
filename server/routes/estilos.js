@@ -1,7 +1,7 @@
 /**
  * SGA — Estilos do mapa por usuário (F008: Luiziana nº 15 — salvamento automático de configurações, atributos e estilos).
  *
- *   GET    /api/estilos    login · os estilos do usuário: camadas (cor, traço, preenchimento, rótulo, faixa de zoom) e ajustes do mapa base
+ *   GET    /api/estilos    login · os estilos do usuário: camadas (cor, traço, preenchimento, símbolo, rótulo, faixa de zoom) e ajustes do mapa base
  *   PUT    /api/estilos    login · grava { camadas: { id: {...} }, base: { opacidade, brilho, contraste, saturacao } | null }
  *                                  (id "cb:<n>" = ajustes da camada base nº n do município: opacidade, brilho, contraste, saturação)
  *   DELETE /api/estilos    login · volta ao padrão
@@ -14,6 +14,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin } = require('../auth');
+const MAPA = require('../estiloMapa');
 
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 const ID_CAMADA = /^(of|cad|ed):[A-Za-z0-9_.-]{1,60}$/;          // camadas oficiais do IBGE, do cadastro e do desenho (as de identidade estável)
@@ -58,6 +59,8 @@ function conferir(b) {
       if (k === 'cor' || k === 'preench') { if (typeof v !== 'string' || !COR.test(v)) throw erroHttp(400, 'cor não aceita em ' + k + ' (use #rrggbb)'); o[k] = v.toLowerCase(); }
       else if (k === 'traco') { if (!['solida', 'tracejada', 'pontilhada'].includes(v)) throw erroHttp(400, 'traço não aceito (use solida, tracejada ou pontilhada)'); o[k] = v; }
       else if (k === 'rotulo') { if (typeof v !== 'string' || !v.length || v.length > MAX_ROTULO || /[\u0000-\u001f]/.test(v)) throw erroHttp(400, 'campo do rótulo inválido'); o[k] = v; }
+      else if (k === 'simbolo') { if (!(o[k] = MAPA.conferirSimbolo(v))) throw erroHttp(400, 'símbolo inválido'); }
+      else if (k === 'rotuloEstilo') o[k] = MAPA.conferirRotulo(v, true);
       else if (Object.prototype.hasOwnProperty.call(NUM, k)) o[k] = numero(v, k, NUM[k], INTEIRO.includes(k));
       else throw erroHttp(400, 'opção de estilo desconhecida: ' + String(k).slice(0, 30));
     }

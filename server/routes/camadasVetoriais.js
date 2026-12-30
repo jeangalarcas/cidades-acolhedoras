@@ -23,7 +23,7 @@
  *   DELETE /:ibge/camada/:id/registro/:rid     camadas_gravar · apaga o registro
  *   GET    /:ibge/camada/:id/feicao/:fid/historico   auditoria ou camadas_gravar (de quem vê a camada) · as alterações da feição, da mais recente para a mais antiga (até 100), e o total
  *
- *   PUT    /:ibge/camada/:id/estilos                 camadas_gravar · { geral: estilo ou null, zooms: [{ de, ate, estilo }] } — o estilo geral da camada e os das faixas de zoom
+ *   PUT    /:ibge/camada/:id/estilos                 camadas_gravar · { geral: estilo ou null, zooms: [{ de, ate, estilo }], rotulo: rótulo ou null } — o estilo geral da camada e os das faixas de zoom
  *   PUT    /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · { estilo: { cor, espessura, traco, preench, opacPreench, raio } } — o estilo próprio da feição
  *   DELETE /:ibge/camada/:id/feicao/:fid/estilo      camadas_gravar · tira o estilo próprio: a feição volta a seguir o da camada
  *
@@ -261,9 +261,8 @@ router.get('/:ibge/camada/:id/exportar', exigirLogin, rota(async (req, res, ibge
 // ── estilo geral da camada e por faixa de zoom (F048: Luiziana nº 90 a 94) ──────────────────────────────────────
 router.put('/:ibge/camada/:id/estilos', exigirLogin, rota(async (req, res, ibge, id) => {
   await exigir(req, ibge, 'camadas_gravar');
-  const e = C.conferirEstilos(req.body);
   res.json(saida(await transacao(async q => {
-    const cam = await camadaDe(q, ibge, id, true);
+    const cam = await camadaDe(q, ibge, id, true), e = C.conferirEstilos(req.body, cam.campos || []);
     return (await q(`UPDATE cam_camadas AS c SET estilo = $2::jsonb, atualizado_por_email = $3, atualizado_em = now() WHERE c.id = $1 RETURNING ${COLS}`, [id, JSON.stringify(C.estiloComEstilos(cam.estilo, e)), quem(req)])).rows[0];
   })));
 }));
