@@ -21,6 +21,7 @@ const ESTADOS_DO_LEITOR = ['privado', 'publicado'];                          // 
 const ZOOM_MAX = 24;                                                         // F037: os níveis de zoom vão de 0 a 24 (o mesmo limite das colunas zoom_min e zoom_max)
 const ZOOM_CHAVES = ['zoom_min', 'zoom_max', 'zoom_fonte_min', 'zoom_fonte_max'];          // desenho (Layer) e fonte de dados (Source)
 const PROFUNDIDADE = { Point: 0, MultiPoint: 1, LineString: 1, MultiLineString: 2, Polygon: 2, MultiPolygon: 3 };      // listas dentro de listas até chegar ao par de coordenadas
+const MAPA = require('./estiloMapa');
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 const limpo = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -154,11 +155,11 @@ function estiloComTerritorial(estilo, t) {
   return e;
 }
 
-/** estilo próprio de uma feição (F043; Luiziana nº 74 e 75): os seis campos, com as faixas dos estilos do mapa (routes/estilos.js); senão, 400 */
+/** estilo próprio de uma feição (F043; Luiziana nº 74 e 75): os seis campos, com as faixas dos estilos do mapa (routes/estilos.js), e o símbolo do ponto, opcional (F047); senão, 400 */
 const ESTILO = { cor: null, espessura: [0, 12], traco: null, preench: null, opacPreench: [0, 1], raio: [1, 30] };
 function conferirEstilo(e) {
   const ks = Object.keys(ESTILO);
-  if (!e || typeof e !== 'object' || Object.keys(e).length !== ks.length) throw erroHttp(400, 'envie o estilo da feição: ' + ks.slice(0, -1).join(', ') + ' e raio');
+  if (!e || typeof e !== 'object' || Object.keys(e).filter(k => k !== 'simbolo').length !== ks.length) throw erroHttp(400, 'envie o estilo da feição: ' + ks.slice(0, -1).join(', ') + ' e raio');
   const o = {};
   for (const k of ks) {
     const v = e[k];
@@ -166,10 +167,13 @@ function conferirEstilo(e) {
     else if (!ESTILO[k]) { if (typeof v !== 'string' || !/^#[0-9a-f]{6}$/i.test(v)) throw erroHttp(400, 'cor não aceita em ' + k + ' (use #rrggbb)'); o[k] = v.toLowerCase(); }
     else { const [min, max] = ESTILO[k]; if (typeof v !== 'number' || !(v >= min && v <= max)) throw erroHttp(400, 'valor não aceito em ' + k + ' (de ' + min + ' a ' + max + ')'); o[k] = v; }
   }
+  const s = MAPA.conferirSimbolo(e.simbolo);
+  if (s && s !== 'circulo') o.simbolo = s;
   return o;
 }
-/** os estilos da camada (F048): o geral (ou nulo) e os das faixas de zoom, que não se sobrepõem; ficam em estilo.geral e estilo.zooms. Vale o da feição, depois o da faixa, depois o geral */
-function conferirEstilos(b) {
+/** os estilos da camada (F048): o geral (ou nulo) e os das faixas de zoom, que não se sobrepõem; ficam em estilo.geral e estilo.zooms. Vale o da feição, depois o da faixa, depois o geral.
+ * O rótulo (F049 e F050) fica em estilo.rotulo: sem ele no pedido, o gravado não muda; nulo, a camada fica sem rótulo. campos: os da camada */
+function conferirEstilos(b, campos = []) {
   if (!b || b.geral === undefined || !Array.isArray(b.zooms)) throw erroHttp(400, 'envie geral (o estilo ou nulo) e zooms (a lista de faixas, com de, ate e estilo)');
   const z = v => Number.isInteger(v) && v >= 0 && v <= ZOOM_MAX;
   const zooms = b.zooms.map(x => {
@@ -177,13 +181,17 @@ function conferirEstilos(b) {
     return { de: x.de, ate: x.ate, estilo: conferirEstilo(x.estilo) };
   }).sort((x, y) => x.de - y.de);
   if (zooms.some((x, i) => i && x.de <= zooms[i - 1].ate)) throw erroHttp(400, 'as faixas de zoom não podem se sobrepor');
-  return { geral: b.geral && conferirEstilo(b.geral), zooms };
+  const e = { geral: b.geral && conferirEstilo(b.geral), zooms };
+  if (b.rotulo !== undefined) e.rotulo = MAPA.conferirRotulo(b.rotulo);
+  if (e.rotulo && !campos.includes(e.rotulo.campo)) throw erroHttp(400, 'a camada não tem o campo escolhido para o rótulo');
+  return e;
 }
-function estilosDe(estilo) { const e = estilo || {}; return { estilo_geral: e.geral || null, estilos_zoom: e.zooms || [] }; }
-function estiloComEstilos(estilo, { geral, zooms }) {
+function estilosDe(estilo) { const e = estilo || {}; return { estilo_geral: e.geral || null, estilos_zoom: e.zooms || [], rotulo: e.rotulo || null }; }
+function estiloComEstilos(estilo, { geral, zooms, rotulo }) {
   const e = Object.assign({}, estilo, { geral, zooms });
   if (!geral) delete e.geral;
   if (!zooms.length) delete e.zooms;
+  if (rotulo) e.rotulo = rotulo; else if (rotulo === null) delete e.rotulo;
   return e;
 }
 

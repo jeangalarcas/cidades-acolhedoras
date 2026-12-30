@@ -263,7 +263,7 @@ test('estilos da camada (F048): o geral e os das faixas de zoom, em ordem e sem 
   const e = { nomes: { a: 'A' }, geral: s, zooms: [f(0, 1)] };
   assert.deepStrictEqual(C.estiloComEstilos(e, { geral: null, zooms: [] }), { nomes: { a: 'A' } });
   assert.deepStrictEqual(C.estiloComEstilos({ nomes: { a: 'A' } }, { geral: s, zooms: [f(0, 1)] }), e);
-  assert.deepStrictEqual([C.estilosDe(e), C.estilosDe({}), C.estilosDe(null)], [{ estilo_geral: s, estilos_zoom: [f(0, 1)] }].concat(Array(2).fill({ estilo_geral: null, estilos_zoom: [] })));
+  assert.deepStrictEqual([C.estilosDe(e), C.estilosDe({}), C.estilosDe(null)], [{ estilo_geral: s, estilos_zoom: [f(0, 1)], rotulo: null }].concat(Array(2).fill({ estilo_geral: null, estilos_zoom: [], rotulo: null })));
 });
 
 test('limites publicados', () => {

@@ -5,6 +5,7 @@
  * Normas: WMS 06-042 (1.3.0) e 01-068r3 (1.1.1); WFS 09-025r2 (2.0.0) e 04-094 (1.1.0). O WFS atende GetFeature com BBOX, RESOURCEID, FILTER
  * (comparações, e/ou/não, área e identificador), paginação e a consulta guardada GetFeatureById. SORTBY e gravação (WFS-T) não são atendidos, e a resposta diz isso.
  */
+const MAPA = require('./estiloMapa');
 const NS = 'https://cidades-acolhedoras.vercel.app/ows', MAX_LADO = 2048, MAX_CAMADAS = 20, MAX_DESENHO = 20000, MAX_FEICOES = 5000, MAX_ARQUIVO = 30000, MAX_INFO = 50;
 const METRO_PIXEL = 0.00028, METRO_GRAU = 111319.49079327358, ESCALA_Z0 = 559082264.0287178;
 
@@ -90,6 +91,12 @@ function atributosSvg(e, dim) {
   const cor = c => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : null), n = (v, p) => (typeof v === 'number' && Number.isFinite(v) ? v : p), enche = dim !== 1 && cor(e.preench);
   return 'stroke="' + (cor(e.cor) || '#1f5fa8') + '" stroke-width="' + n(e.espessura, 1) + '" fill="' + (enche || 'none') + '"' + (enche ? ' fill-opacity="' + n(e.opacPreench, 1) + '"' : '') + (TRACO[e.traco] ? ' stroke-dasharray="' + TRACO[e.traco] + '"' : '') + ' stroke-linejoin="round"';
 }
+/** um ponto: o círculo ou o símbolo escolhido (F047), do tamanho do raio; o traço não cresce com o símbolo */
+function pontoSvg(e, x, y, raio) {
+  const f = MAPA.forma(e.simbolo), k = f && 2.4 * raio / f.lado;
+  if (!f) return '<circle cx="' + x + '" cy="' + y + '" r="' + raio + '" ' + atributosSvg(e, 0) + '/>';
+  return '<path transform="translate(' + x + ' ' + y + ') scale(' + k + ') translate(' + -f.cx + ' ' + -f.cy + ')" fill-rule="evenodd" ' + atributosSvg(Object.assign({}, e, { espessura: (typeof e.espessura === 'number' ? e.espessura : 1) / k, traco: null }), 0) + ' d="' + f.d + '"/>';
+}
 /** partes: por camada, as linhas do banco { dim, d (caminho SVG) ou pt ([[x, y]…], y para cima), estilo } já em pixels */
 function svg(m, partes) {
   const z = zoomDe(m.escala);
@@ -97,12 +104,12 @@ function svg(m, partes) {
     partes.map(({ camada, linhas }) => '<g>' + linhas.map(l => {
       const e = estiloEm(camada, z, l.estilo), a = atributosSvg(e, l.dim);
       if (l.dim > 0) return l.d ? '<path fill-rule="evenodd" ' + a + ' d="' + l.d + '"/>' : '';
-      return l.pt.map(([x, y]) => '<circle cx="' + x + '" cy="' + -y + '" r="' + (e.raio || 6) + '" ' + a + '/>').join('');
+      return l.pt.map(([x, y]) => pontoSvg(e, x, -y, e.raio || 6)).join('');
     }).join('') + '</g>').join('') + '</svg>';
 }
 /** o símbolo da camada, 24 × 24 */
 function legenda(c) {
-  const e = c.estilo, a = d => atributosSvg(e, d), f = { ponto: '<circle cx="12" cy="12" r="' + Math.min(9, e.raio || 6) + '" ' + a(0) + '/>', linha: '<path ' + a(1) + ' d="M3 19 L10 9 L14 14 L21 5"/>', poligono: '<path ' + a(2) + ' d="M4 5 H20 V19 H4 Z"/>' };
+  const e = c.estilo, a = d => atributosSvg(e, d), f = { ponto: pontoSvg(e, 12, 12, Math.min(9, e.raio || 6)), linha: '<path ' + a(1) + ' d="M3 19 L10 9 L14 14 L21 5"/>', poligono: '<path ' + a(2) + ' d="M4 5 H20 V19 H4 Z"/>' };
   return '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">' + (f[c.geometria] || f.poligono) + '</svg>';
 }
 function infoTexto(achadas) {

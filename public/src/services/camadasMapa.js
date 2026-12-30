@@ -60,7 +60,7 @@ const CamadasMapa = {
       this.lista().forEach(c => { if (c.camada && (c.porZoom || null) !== (c.camada._cmZoom || null)) this._aplicarEstilo(c.id); });          // outra faixa de zoom, outro estilo (F048)
     });
     m.on('moveend', () => this._rotular());
-    m.on('layeradd layerremove', () => this._agendar());
+    m.on('layeradd layerremove', e => { if (!(e.layer && e.layer.options && e.layer.options.rotulo)) this._agendar(); });          // os rótulos entram e saem a cada desenho
     m.on('baselayerchange', e => { if (window.SGA && SGA.maps) SGA.maps.baseAtual = e.layer; this._aplicarBase(); });
     m.on('move zoom resize', () => this._recortar());
     // as camadas oficiais são criadas no primeiro clique: aplica o estilo guardado depois dele
@@ -109,8 +109,7 @@ const CamadasMapa = {
       .cm-nota{color:#666;font-size:10.5px;margin:3px 0}
       .cm-nota.cm-ok{color:#1f6e4a}.cm-nota.cm-erro{color:#b23b00}
       #cm-estado:empty{display:none}
-      .cm-rot{background:rgba(255,255,255,.85);border:0;border-radius:3px;padding:0 3px;font-size:10px;color:#1b2a22;white-space:nowrap;
-        transform:translate(-50%,-50%);display:inline-block;pointer-events:none}
+      #cm-ro summary{cursor:pointer;margin:3px 0}
       .cm-div{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:#fff;box-shadow:0 0 4px rgba(0,0,0,.6);z-index:650;cursor:ew-resize;touch-action:none}
       .cm-div.cm-h{left:0;right:0;top:auto;bottom:auto;width:auto;height:4px;margin:-2px 0 0;cursor:ns-resize}
       .cm-div.cm-h:after{content:'▲ ▼'}
@@ -139,7 +138,7 @@ const CamadasMapa = {
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom[c._cmId] });
     });
     if (window.CamadasMunicipio) CamadasMunicipio.paraPainel().forEach(c => {     // camadas vetoriais gravadas do município (F035), enquanto ligadas
-      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: c.zoom, proprio: c.proprio, proprias: c.proprias, porZoom: c.porZoom,
+      out.push({ id: 'mun:' + c.id, tipo: 'importada', nome: c.nome, camada: c.camada, geometria: c.geometria, estiloPadrao: c.estilo, zoom: c.zoom, proprio: c.proprio, proprias: c.proprias, porZoom: c.porZoom, rotulo: c.rotulo, nomes: c.nomes,
         ativa: m.hasLayer(c.camada), fora: !!this._ocultaZoom['mun:' + c.id] || c.fora });
     });
     if (window.CadastroMapa) CadastroMapa.camadasParaPainel().forEach(c => {     // cadastro imobiliário do município
@@ -187,12 +186,12 @@ const CamadasMapa = {
   },
   _deOpcoes(o) {   // o estilo do Leaflet nos campos desta tela
     return { cor: o.color || '#3388ff', espessura: o.weight != null ? o.weight : 2, traco: !o.dashArray ? 'solida' : parseFloat(o.dashArray) >= 5 ? 'tracejada' : 'pontilhada',
-      preench: o.fillColor || o.color || '#3388ff', opacPreench: o.fillOpacity != null ? o.fillOpacity : 0.2, raio: o.radius || 5 };
+      preench: o.fillColor || o.color || '#3388ff', opacPreench: o.fillOpacity != null ? o.fillOpacity : 0.2, raio: o.radius || 5, simbolo: o.simbolo || null };
   },
   /** o estilo geral da camada: o padrão dela com o que foi escolhido nesta tela */
   _geral(c) { return Object.assign({}, this._padraoDe(c), this._est[c.id] || {}); },
   /** o que vale agora: o da faixa de zoom em que o mapa está (F048), quando a camada tem um, ou o geral */
-  estilo(c) { return Object.assign(this._geral(c), c.porZoom || {}); },
+  estilo(c) { return Object.assign(this._geral(c), c.porZoom ? Object.assign({ simbolo: null }, c.porZoom) : {}); },
   _padraoDe(c) {   // só guarda o padrão quando há de onde ler: camada ainda vazia não fixa o azul genérico
     if (!c.camada || c.estiloPadrao) return this._padrao(c);          // o que a camada informa vale sempre: o estilo gravado dela pode mudar (F048)
     // o padrão das demais é lido uma vez, antes de qualquer mudança de estilo
@@ -212,12 +211,12 @@ const CamadasMapa = {
     c.camada._cmZoom = c.porZoom;
     if (!c.camada._cmOrig) c.camada._cmOrig = { style: c.camada.options.style };
     this._padraoDe(c);
-    if (!c.porZoom && !Object.keys(e).some(k => !/^(zmin|zmax|rotulo|rotuloZoom)$/.test(k))) {
+    if (!c.porZoom && !Object.keys(e).some(k => !/^(zmin|zmax|rotulo|rotuloZoom|rotuloEstilo)$/.test(k))) {
       if (c.camada.resetStyle && c.camada._cmEstilizada) { c.camada.eachLayer(l => c.camada.resetStyle(l)); c.camada._cmEstilizada = false; }
       return;
     }
     const s = this.estilo(c);
-    const st = { color: s.cor, weight: +s.espessura, dashArray: SimboloCamada.TRACO[s.traco] || null, fillColor: s.preench, fillOpacity: +s.opacPreench, opacity: 1 };
+    const st = { color: s.cor, weight: +s.espessura, dashArray: SimboloCamada.TRACO[s.traco] || null, fillColor: s.preench, fillOpacity: +s.opacPreench, opacity: 1, simbolo: s.simbolo };
     // a feição com estilo próprio (F043) fica com o dela
     c.camada.eachLayer(l => { const p = c.proprio && c.proprio(l); if (l.setStyle) l.setStyle(p || st); if (l.setRadius && s.raio && !p) l.setRadius(+s.raio); });
     c.camada._cmEstilizada = true;
@@ -227,6 +226,7 @@ const CamadasMapa = {
   _LIM_BASE: { opacidade: [0.1, 1], brilho: [0.4, 1.6], contraste: [0.4, 1.8], saturacao: [0, 2] },
   definir(id, campo, valor) {
     const e = this._est[id] = this._est[id] || {}, L = this._LIM[campo];
+    if (campo === 'simbolo') valor = SimboloCamada.ler(valor);
     if (L && valor !== '' && valor != null) {          // número digitado fora da faixa fica no limite (o campo mostra o valor que vale)
       let n = Number(String(valor).replace(',', '.'));
       if (!Number.isFinite(n)) valor = ''; else { n = Math.min(L[1], Math.max(L[0], n)); valor = L[2] ? Math.round(n) : n; }
@@ -239,6 +239,18 @@ const CamadasMapa = {
     else this._aplicarEstilo(id);
     if (id.startsWith('cad:') && window.CadastroMapa && CadastroMapa._modoTiles && CadastroMapa._tv) CadastroMapa._tv.redraw();   // blocos vetoriais: redesenha com o estilo novo
     this._legenda(); this._desenhar();
+  },
+  /** a aparência dos rótulos escolhida no formulário `el`: só se guarda o que difere do gravado na camada (ou do padrão) */
+  definirRotulo(id, el) {
+    const e = this._est[id] = this._est[id] || {}, base = RotulosMapa.completo(this._por(id).rotulo), r = RotulosMapa.ler(el);
+    Object.keys(r).forEach(k => { if (r[k] === base[k]) delete r[k]; });
+    if (Object.keys(r).length) e.rotuloEstilo = r; else delete e.rotuloEstilo;
+    this._guardar(); this._rotular(); this._desenhar();
+  },
+  /** o rótulo que vale para a camada: o gravado nela (F049) com o que foi escolhido nesta tela; '!' é a escolha de não mostrar o gravado */
+  rotuloDe(c) {
+    const e = this._est[c.id] || {}, g = c.rotulo || {};
+    return RotulosMapa.completo(Object.assign({}, g, e.rotuloEstilo, { campo: e.rotulo === '!' ? '' : e.rotulo || g.campo }, e.rotuloZoom != null ? { zmin: +e.rotuloZoom } : {}));
   },
   redefinir(id) {
     delete this._est[id]; this._guardar();
@@ -351,6 +363,8 @@ const CamadasMapa = {
         if (k === 'cor' || k === 'preench') { if (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) o[k] = v; }
         else if (k === 'traco') { if (['solida', 'tracejada', 'pontilhada'].includes(v)) o[k] = v; }
         else if (k === 'rotulo') { if (typeof v === 'string' && v.length && v.length <= 200 && !/[\u0000-\u001f]/.test(v)) o[k] = v; }
+        else if (k === 'simbolo') { if (v === 'circulo' || SimboloCamada.forma(v)) o[k] = v; }
+        else if (k === 'rotuloEstilo') { if (v && Object.keys(v).length) o[k] = v; }
         else if (this._LIM[k]) { const n = numero(v, this._LIM[k]); if (n !== undefined) o[k] = n; }
       });
       if (o.zmin != null && o.zmax != null && o.zmin > o.zmax) delete o.zmax;
@@ -420,24 +434,9 @@ const CamadasMapa = {
     this._agendar();
   },
 
-  /* ── rótulos por campo, só na área visível ──────────────────────────── */
+  /* ── rótulos por campo, só na área visível (rotulosMapa.js) ─────────── */
   _rotular() {
-    const m = this._map; if (!this._lgRot) return;
-    this._lgRot.clearLayers();
-    const z = m.getZoom(), b = m.getBounds().pad(0.05); let n = 0;
-    this.lista().forEach(c => {
-      const e = this._est[c.id] || {};
-      if (!e.rotulo || !c.ativa || z < +(e.rotuloZoom != null ? e.rotuloZoom : 13)) return;
-      c.camada.eachLayer(l => {
-        if (n >= 300) return;
-        const v = l.feature && l.feature.properties && l.feature.properties[e.rotulo];
-        if (v == null || v === '') return;
-        const ll = l.getLatLng ? l.getLatLng() : (l.getBounds && l.getBounds().isValid() ? l.getBounds().getCenter() : null);
-        if (!ll || !b.contains(ll)) return;
-        n++;
-        this._lgRot.addLayer(L.marker(ll, { interactive: false, icon: L.divIcon({ className: '', iconSize: null, html: '<span class="cm-rot">' + this.esc(v) + '</span>' }) }));
-      });
-    });
+    if (this._lgRot) RotulosMapa.desenhar(this._map, this._lgRot, this.lista().filter(c => c.ativa && c.camada).map(c => ({ r: this.rotuloDe(c), camadas: [c.camada] })));
   },
 
   /* ── legenda das camadas ligadas ────────────────────────────────────── */
@@ -466,7 +465,7 @@ const CamadasMapa = {
     if (a.some(x => x.rot)) return T(nome) + a.map(x => ' ' + x.svg + T(x.rot)).join('');
     return a.slice(0, 3).map(x => x.svg).join('') + (a.length > 3 ? T('…') : '') + ' ' + T(nome);
   },
-  _agendar() { clearTimeout(this._t); this._t = setTimeout(() => { this._legenda(); if (this._painel) this._desenhar(true); }, 120); },
+  _agendar() { clearTimeout(this._t); this._t = setTimeout(() => { this._rotular(); this._legenda(); if (this._painel) this._desenhar(true); }, 120); },
   _legenda() {
     const leg = document.querySelector('#p-mapa .map-legend'); if (!leg) return;
     let el = document.getElementById('cm-legenda');
@@ -558,7 +557,8 @@ const CamadasMapa = {
   },
 
   _formEstilo(c) {
-    const s = this._geral(c), e = this._est[c.id] || {}, g = this._geom(c), a = "'" + c.id + "'", E = x => this.esc(x);
+    const aberto = document.getElementById('cm-ro'); if (aberto) this._roAberto = aberto.open;          // a aparência dos rótulos fica como a pessoa deixou
+    const s = this._geral(c), e = this._est[c.id] || {}, ro = this.rotuloDe(c), g = this._geom(c), a = "'" + c.id + "'", E = x => this.esc(x);
     const cor = (k, rot) => '<label>' + rot + ' <input type="color" value="' + this._hex(s[k]) + '" onchange="CamadasMapa.definir(' + a + ',\'' + k + '\',this.value)"></label>';
     const num = (k, rot, min, max, passo, v) => '<label>' + rot + ' <input type="number" min="' + min + '" max="' + max + '" step="' + passo + '" value="' + (v != null ? v : '') +
       '" onchange="CamadasMapa.definir(' + a + ',\'' + k + '\',this.value)"></label>';
@@ -568,12 +568,13 @@ const CamadasMapa = {
       '<label>Traço <select onchange="CamadasMapa.definir(' + a + ',\'traco\',this.value)">' +
       ['solida', 'tracejada', 'pontilhada'].map(t => '<option value="' + t + '"' + (s.traco === t ? ' selected' : '') + '>' + { solida: 'Sólida', tracejada: 'Tracejada', pontilhada: 'Pontilhada' }[t] + '</option>').join('') + '</select></label>' +
       (g !== 'linha' ? cor('preench', 'Cor de preenchimento') + num('opacPreench', 'Opacidade do preenchimento (0 a 1)', 0, 1, 0.05, s.opacPreench) : '') +
-      (g === 'ponto' || g === 'mista' ? num('raio', 'Raio do ponto (px)', 1, 30, 1, s.raio) : '') +
-      '<label>Rótulo pelo campo <select onchange="CamadasMapa.definir(' + a + ',\'rotulo\',this.value)"><option value="">— sem rótulo —</option>' +
-      this._campos(c).map(k => '<option value="' + E(k) + '"' + (e.rotulo === k ? ' selected' : '') + '>' + E(k) + '</option>').join('') + '</select></label>' +
-      num('rotuloZoom', 'Rótulo a partir do zoom', 1, 19, 1, e.rotuloZoom != null ? e.rotuloZoom : 13) +
+      (g === 'ponto' || g === 'mista' ? num('raio', 'Raio do ponto (px)', 1, 30, 1, s.raio) + '<label>Símbolo do ponto ' + SimboloCamada.campo(s.simbolo, 'data-simbolo="1" onchange="CamadasMapa.definir(' + a + ',\'simbolo\',this.value)"') + '</label>' : '') +
+      '<label>Rótulo pelo campo <select onchange="CamadasMapa.definir(' + a + ',\'rotulo\',this.value)">' + (c.rotulo ? '<option value="">O gravado na camada</option><option value="!"' + (e.rotulo === '!' ? ' selected' : '') + '>— sem rótulo —</option>' : '<option value="">— sem rótulo —</option>') +
+      this._campos(c).map(k => '<option value="' + E(k) + '"' + (e.rotulo === k ? ' selected' : '') + '>' + E((c.nomes || {})[k] || k) + '</option>').join('') + '</select></label>' +
+      num('rotuloZoom', 'Rótulo a partir do zoom', 1, 19, 1, ro.zmin) +
+      (ro.campo ? '<details id="cm-ro"' + (this._roAberto ? ' open' : '') + '><summary>Aparência dos rótulos</summary><div onchange="CamadasMapa.definirRotulo(' + a + ',this)">' + RotulosMapa.form(ro, true) + '</div></details>' : '') +
       num('zmin', 'Mostrar a camada do zoom', 1, 19, 1, e.zmin) + num('zmax', '… até o zoom', 1, 19, 1, e.zmax) +
-      '<div class="cm-nota">Zoom atual: ' + this._map.getZoom() + '. Rótulos: até 300 na área visível.</div>' +
+      '<div class="cm-nota">Zoom atual: ' + this._map.getZoom() + '. Rótulos: até ' + RotulosMapa.MAX.toLocaleString('pt-BR') + ' na área visível.</div>' +
       '<button class="cm-b" onclick="CamadasMapa.redefinir(' + a + ')">Redefinir estilo</button></div>';
   },
 
