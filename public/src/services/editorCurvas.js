@@ -94,20 +94,9 @@ Object.assign(EditorMapa, {
   _guias() { const g = []; this._fg.eachLayer(l => { if (l.feature && l.feature.properties && l.feature.properties.guia) g.push(l); }); return g; },
   apagarGuias() { const g = this._guias(); g.forEach(l => { this._sel.delete(L.stamp(l)); this._fg.removeLayer(l); }); this._registrar(); this._status(g.length + (g.length === 1 ? ' guia removida.' : ' guias removidas.')); this._desenhar(); },
 
-  /* encaixe simples nos vértices do desenho e dos lotes carregados, dentro da tolerância em pixels do editor */
-  _encaixar(ll) {
-    if (!this.encaixe) return ll;
-    const m = this._map, p0 = m.latLngToContainerPoint(ll); let melhor = null, dm = this.tolEncaixe;
-    const ver = l => { const g = l.feature && l.feature.geometry; if (!g) return;
-      const anda = c => { if (typeof c[0] === 'number') { const d = p0.distanceTo(m.latLngToContainerPoint([c[1], c[0]])); if (d < dm) { dm = d; melhor = L.latLng(c[1], c[0]); } } else c.forEach(anda); };
-      anda(g.coordinates); };
-    this._fg.eachLayer(ver);
-    const C = window.CadastroMapa; if (C && C._c && C._c.lotes && m.hasLayer(C._c.lotes.camada)) { const b = m.getBounds(); C._c.lotes.camada.eachLayer(l => { if (!l.getBounds || b.intersects(l.getBounds())) ver(l); }); }
-    return melhor || ll;
-  },
   _pararCaptura(avisar) {
     const c = this._cap; if (!c) return;
-    const m = this._map; m.off('click', c.clique); if (c.mover) m.off('mousemove', c.mover); if (c.duplo) m.off('dblclick', c.duplo);
+    const m = this._map; if (c.fim) c.fim(); this._apagarAlvo(); if (c.olha) m.off('mousemove', c.olha); m.off('click', c.clique); if (c.mover) m.off('mousemove', c.mover); if (c.duplo) m.off('dblclick', c.duplo);
     if (c.tecla) document.removeEventListener('keydown', c.tecla, true);
     m.removeLayer(c.marcas); m.getContainer().style.cursor = '';
     if (c.dcz) m.doubleClickZoom.enable();
@@ -116,24 +105,24 @@ Object.assign(EditorMapa, {
     if (avisar) this._status('Ferramenta cancelada.');
     this._desenhar();
   },
-  /** pede n cliques no mapa; dica(k) = texto depois de k pontos; feito(pontos LatLng[]) */
-  _capturar(modo, n, dica, feito) {
+  /** pede n cliques no mapa; dica(k) = texto depois de k pontos; feito(pontos LatLng[]); solto: o clique vale onde foi dado, sem encaixe */
+  _capturar(modo, n, dica, feito, solto) {
     if (this._modo) this._encerrarModo(true);
     this._pararCaptura();
     const m = this._map, pts = [], marcas = L.layerGroup().addTo(m);
     if (!m.hasLayer(this._fg)) this._fg.addTo(m);
     const clique = e => {
-      const ll = this._encaixar(e.latlng); pts.push(ll);
+      const ll = solto ? e.latlng : this._encaixar(e.latlng); pts.push(ll);
       setTimeout(() => m.closePopup(), 0);
       L.circleMarker(ll, { radius: 4, color: '#0d47a1', weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(marcas);
       if (pts.length >= n) { this._pararCaptura(); Promise.resolve(feito(pts)).catch(e2 => this._status(e2.message, true)); }
       else this._status(dica(pts.length));
     };
-    const tecla = e => { if (e.key === 'Escape') this._pararCaptura(true); };
-    m.on('click', clique); document.addEventListener('keydown', tecla, true);
+    const tecla = e => { if (e.key === 'Escape') this._pararCaptura(true); }, olha = solto ? null : e => this._mostrarAlvo(this._alvoCaptura(e.latlng));
+    m.on('click', clique); if (olha) m.on('mousemove', olha); document.addEventListener('keydown', tecla, true);
     m.getContainer().style.cursor = 'crosshair';
     if (window.CadastroMapa) CadastroMapa._captura = true;        // clique sobre um lote não abre a ficha durante a ferramenta
-    this._cap = { clique, tecla, marcas, pts }; this._modoCurva = modo;
+    this._cap = { clique, tecla, marcas, pts, olha }; this._modoCurva = modo;
     this._status(dica(0)); this._desenhar();
   },
   async _planoDe(pts) { const u = await this._utm(pts[0].lng); return { u, xy: pts.map(p => u.ida([p.lng, p.lat])) }; },
@@ -222,7 +211,7 @@ Object.assign(EditorMapa, {
       const campo = document.getElementById('edc-len'); if (campo && campo.value) { campo.value = ''; this._vals['edc-len'] = ''; }
       this._status(xy.length === 1 ? 'Clique o segundo ponto: ele define a direção do primeiro lado.' : xy.length + ' vértices. Continue clicando; duplo clique ou Concluir termina.');
     };
-    const mover = e => { if (xy.length) previa.setLatLngs(xy.map(ll2).concat([ll2(alvo(e.latlng))])); };
+    const mover = e => { this._mostrarAlvo(xy.length < 2 ? this._alvoCaptura(e.latlng) : null); if (xy.length) previa.setLatLngs(xy.map(ll2).concat([ll2(alvo(e.latlng))])); };
     const duplo = e => { L.DomEvent.stop(e); this.ortoConcluir(); };
     const tecla = e => { if (e.key === 'Escape') this._pararCaptura(true); else if (e.key === 'Enter' && document.activeElement && document.activeElement.id !== 'edc-len') this.ortoConcluir(); };
     const dcz = m.doubleClickZoom.enabled(); if (dcz) m.doubleClickZoom.disable();

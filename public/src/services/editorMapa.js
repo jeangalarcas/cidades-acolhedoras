@@ -5,7 +5,7 @@
  * "Camadas e estilos" (estilo, rótulos, exportação em GeoJSON/KML/Shapefile/DXF) e serve de
  * entrada para o memorial descritivo de um polígono desenhado.
  *
- *   • desenhar ponto, linha, polígono e retângulo, com encaixe (vértices e arestas das camadas do mapa);
+ *   • desenhar ponto, linha, polígono e retângulo, com encaixe nas camadas do mapa (editorPrecisao.js);
  *   • criar por coordenadas (UTM SIRGAS 2000 ou graus) e por azimute e distância, com prévia e validação;
  *   • editar vértices, arrastar e girar com o mouse; mover por deslocamento (dE, dN), girar por ângulo, espelhar;
  *   • duplicar, excluir, selecionar várias feições; desfazer e refazer;
@@ -71,7 +71,7 @@ const EditorMapa = {
   },
   _restaurar(i) {
     if (i < 0 || i >= this._hist.length) return;
-    this._encerrarModo(true);
+    this._encerrarModo(true); this._limparMedida();
     this._pos = i; this._sel.clear();
     this._fg.clearLayers(); this._fg.addData(JSON.parse(this._hist[i]));
     try { localStorage.setItem(this._ibge, this._hist[i]); } catch (x) {}
@@ -96,7 +96,7 @@ const EditorMapa = {
     this._desenhar();
   },
   fechar() {
-    this._encerrarModo(true); this._limparPrevia();
+    this._encerrarModo(true); if (this._cap) this._pararCaptura(); this._limparMedida(); this._limparPrevia();
     const p = document.getElementById('edm-painel'); if (p) p.remove();
     const b = document.getElementById('wg-editar'); if (b) b.className = 'layer-btn';
   },
@@ -109,8 +109,8 @@ const EditorMapa = {
     this._vals = this._vals || {};
     const chaveSel = [...this._sel].sort().join(',');                 // seleção mudou: inscrição e lote digitados não valem para a nova
     if (chaveSel !== this._chaveSel) { this._chaveSel = chaveSel; ['edg-insc', 'edg-cod'].forEach(i => { delete this._vals[i]; const e = document.getElementById(i); if (e) e.removeAttribute('id'); }); }
-    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edg-sc', 'edg-sl', 'edg-sq', 'edg-sla', 'edg-sv', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
-    { const e = document.getElementById('edc-lado'); if (e) this._vals['edc-lado'] = e.checked; }
+    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edg-sc', 'edg-sl', 'edg-sq', 'edg-sla', 'edg-sv', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo', 'edp-ar', 'edp-med', 'edp-bei', 'edp-gd'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    ['edc-lado', 'edp-outro'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.checked; });
     const V = (i, pad) => this.esc(i in this._vals ? this._vals[i] : pad);
     const cx = document.getElementById('edm-coord'), caixa = cx && cx.firstChild ? cx.removeChild(cx.firstChild) : null;
     const n = this._fg.getLayers().length, sel = this._selecionadas();
@@ -138,8 +138,9 @@ const EditorMapa = {
         B('✥ Arrastar', "modo('arrastar')", 'Arrastar a feição inteira', on('arrastar'), n > 0) +
         B('⟳ Girar', "modo('girar')", 'Girar a feição pela alça', on('girar'), n > 0) +
         (this._modo ? B('✓ Concluir', '_encerrarModo()', 'Encerra o modo atual e registra a alteração', ' edm-pri') : '') + '</div>' +
-      '<div class="edm-linha"><label><input type="checkbox" id="edm-snap"' + (this.encaixe ? ' checked' : '') + ' onchange="EditorMapa._opEncaixe()"> encaixar em vértices e arestas</label>' +
+      '<div class="edm-linha"><label><input type="checkbox" id="edm-snap"' + (this.encaixe ? ' checked' : '') + ' onchange="EditorMapa._opEncaixe()"> encaixar</label>' +
         '<label>tolerância <input type="number" id="edm-tol" min="3" max="50" value="' + this.tolEncaixe + '" onchange="EditorMapa._opEncaixe()"> px</label></div>' +
+      this._htmlEncaixe() + this._htmlPrecisao(B, k => (this._modoCurva === k ? ' edm-on' : ''), V, sel, nPol) +
       '<h4>Seleção</h4><div class="edm-linha">' +
         B('Selecionar tudo', 'selecionarTudo()', '', '', n > 0) + B('Limpar', 'limparSelecao()', '', '', sel.length > 0) +
         B('⧉ Duplicar', 'duplicar()', 'Cria uma cópia deslocada', '', sel.length > 0) + B('🗑 Excluir', 'excluir()', '', '', sel.length > 0) + '</div>' +
@@ -209,6 +210,8 @@ const EditorMapa = {
   /* ── desenho e edição com o mouse (Leaflet-Geoman) ──────────────────── */
   _opEncaixe() {
     this.encaixe = !!(document.getElementById('edm-snap') || {}).checked;
+    document.querySelectorAll('[data-encaixe]').forEach(i => { if (i.dataset.encaixe === 'rastrear') this.rastrear = i.checked; else this.modosEncaixe[i.dataset.encaixe] = i.checked; });
+    const mo = document.getElementById('edp-modos'); if (mo) mo.hidden = !this.encaixe;
     this.tolEncaixe = Math.min(50, Math.max(3, parseInt((document.getElementById('edm-tol') || {}).value, 10) || 15));
   },
   _opPm() { return { snappable: this.encaixe, snapDistance: this.tolEncaixe, allowSelfIntersection: true, snapSegment: true }; },
@@ -227,7 +230,7 @@ const EditorMapa = {
     f.properties = {};
     this._fg.addData(f);
     if (!this._map.hasLayer(this._fg)) this._fg.addTo(this._map);
-    this._modo = null; try { this._map.pm.disableDraw(); } catch (x) {}
+    this._modo = null; this._apagarAlvo(); try { this._map.pm.disableDraw(); } catch (x) {}
     this._status('Feição criada.'); this._registrar(); this._desenhar();
   },
   modo(k) {
@@ -250,7 +253,7 @@ const EditorMapa = {
     const k = this._modo; if (!k) return;
     try { m.pm.disableDraw(); } catch (e) {}
     (this._emEdicao || []).forEach(l => { if (!l.pm) return; try { l.pm.disable(); if (l.pm.disableLayerDrag) l.pm.disableLayerDrag(); if (l.pm.disableRotate) l.pm.disableRotate(); } catch (e) {} });
-    this._emEdicao = null; this._modo = null;
+    this._emEdicao = null; this._modo = null; this._apagarAlvo();
     if (k === 'vertices' || k === 'arrastar' || k === 'girar') { this._registrar(); if (!silencioso) this._status('Alteração registrada.'); }
     else if (!silencioso) this._status('');
     this._realcar(); this._desenhar();
@@ -742,6 +745,7 @@ const EditorMapa = {
       .edm-painel textarea{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
       .edm-caixa{background:#f7f9f8;border:1px solid #dde5e0;border-radius:5px;padding:6px 8px;margin:4px 0}
       .edm-nota{color:#666;font-size:10.5px;margin:3px 0}
+      #edp-modos[hidden]{display:none}.edp-encaixe{white-space:nowrap;margin:10px 0 0 10px;font:11px system-ui,sans-serif;color:#fff;background:#d81b60;border-radius:3px;padding:0 4px;width:auto!important;height:auto!important}
       .edm-status{margin-top:6px;font-size:11.5px;color:#1f6f43;min-height:16px}.edm-alerta{color:#b23b00!important}
     `;
     document.head.appendChild(st);
