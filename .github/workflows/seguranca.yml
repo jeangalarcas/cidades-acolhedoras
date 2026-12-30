@@ -1,0 +1,26 @@
+name: Segurança — dependências
+
+# Confere as dependências da API contra a base de falhas conhecidas (npm audit).
+# Falha quando há uma falha alta ou crítica fora da lista de aceitas, que está,
+# com o motivo de cada uma, em scripts/auditoria-dependencias.js.
+on:
+  schedule:
+    - cron: '0 10 * * 1'     # segundas às 10:00 UTC (07:00 no RS)
+  pull_request:
+    paths: ['server/package.json', 'server/package-lock.json', 'scripts/auditoria-dependencias.js', '.github/workflows/seguranca.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencias:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node scripts/auditoria-dependencias.js

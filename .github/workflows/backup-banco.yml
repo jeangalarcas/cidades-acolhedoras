@@ -1,6 +1,6 @@
 name: Backup — Banco de dados (Supabase)
 
-# Backup lógico semanal (pg_dump) guardado como artefato do GitHub (90 dias).
+# Backup lógico diário (pg_dump) guardado como artefato do GitHub (90 dias).
 #
 # O repositório é público e os artefatos podem ser baixados por qualquer conta
 # do GitHub. Por isso o dump só é enviado CIFRADO (GnuPG, AES-256), com a senha
@@ -16,15 +16,29 @@ name: Backup — Banco de dados (Supabase)
 # (o gpg pede a senha).
 on:
   schedule:
-    - cron: '0 6 * * 0'      # domingos às 06:00 UTC (03:00 no RS)
+    - cron: '0 6 * * *'      # todo dia às 06:00 UTC (03:00 no RS)
   workflow_dispatch:          # permite rodar manualmente na aba Actions
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   backup:
     runs-on: ubuntu-latest
+    services:
+      # banco descartável, só para a prova de restauração do fim; some com a máquina da rotina
+      teste:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_PASSWORD: descartavel
+          POSTGRES_DB: teste
+        ports: ['127.0.0.1:5432:5432']
+        options: --health-cmd "pg_isready -U postgres -d teste" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Conferir a senha do backup
         env:
           BACKUP_SENHA: ${{ secrets.BACKUP_SENHA }}
@@ -95,3 +109,15 @@ jobs:
           path: sga-backup-*.sql.gz.gpg
           if-no-files-found: error
           retention-days: 90
+
+      # depois de guardar: se a prova falhar, a rotina avisa e o backup não se perde
+      - name: Provar que o backup restaura
+        env:
+          BACKUP_SENHA: ${{ secrets.BACKUP_SENHA }}
+          PATH_PG: /usr/lib/postgresql/17/bin
+        run: |
+          set -euo pipefail
+          ARQ=$(ls sga-backup-*.sql.gz.gpg)
+          gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --output restaurar.sql.gz --decrypt "$ARQ" 3<<<"$BACKUP_SENHA"
+          trap 'rm -f restaurar.sql.gz' EXIT
+          PATH="$PATH_PG:$PATH" scripts/testar-restauracao.sh restaurar.sql.gz postgres://postgres:descartavel@127.0.0.1:5432/teste

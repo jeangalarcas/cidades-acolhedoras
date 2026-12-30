@@ -85,15 +85,18 @@ Segredos em **Settings → Secrets and variables → Actions**:
 | `ana-status.yml` | A cada 3 horas | Chama a API para atualizar o status das estações da ANA e a chuva do CEMADEN |
 | `push-avaliar.yml` | Quatro vezes por hora | Chama a API para avaliar e enviar os avisos oficiais no celular |
 | `sace-cotas.yml` | Dia 1 de cada mês | Confere as cotas de referência contra os boletins do SGB; falha quando encontra possível mudança |
-| `backup-banco.yml` | Domingos, 06:00 UTC | Backup do banco, descrito abaixo |
+| `backup-banco.yml` | Todo dia, 06:00 UTC | Backup do banco e prova de restauração, descritos abaixo |
+| `seguranca.yml` | Segundas, 10:00 UTC, e quando uma dependência muda | Confere as dependências contra a base de falhas conhecidas (ver `docs/SEGURANCA.md`) |
 | `data-sync.yml` | Duas vezes ao dia | Executa `scripts/fetch-data.js`, que é um script de teste (ver `docs/API_INTEGRATION.md`) |
 | `gitleaks.yml` | Manual | Varre todo o histórico em busca de segredos |
 
 ### Backup do banco
 
-O backup é um `pg_dump` semanal, guardado como artefato do GitHub por 90 dias. Como os artefatos de um repositório público podem ser baixados por qualquer conta, o arquivo só é enviado cifrado (GnuPG, AES-256) com a senha do segredo `BACKUP_SENHA`. Sem o segredo, ou com senha de menos de 20 caracteres, o backup falha de propósito.
+O backup é um `pg_dump` diário, guardado como artefato do GitHub por 90 dias. Como os artefatos de um repositório público podem ser baixados por qualquer conta, o arquivo só é enviado cifrado (GnuPG, AES-256) com a senha do segredo `BACKUP_SENHA`. Sem o segredo, ou com senha de menos de 20 caracteres, o backup falha de propósito.
 
 Guarde a senha também fora do GitHub: sem ela o backup não abre.
+
+Depois de guardar o arquivo, a rotina o abre, restaura em um banco descartável e confere a quantidade de linhas de cada tabela (`scripts/testar-restauracao.sh`). O que o backup não cobre está em `docs/SEGURANCA.md`.
 
 Restauração:
 
