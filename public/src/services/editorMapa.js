@@ -61,7 +61,7 @@ const EditorMapa = {
   /** grava o estado atual no histórico (desfazer/refazer) e no navegador */
   _registrar() {
     const e = this._estado();
-    if (e === this._hist[this._pos]) return;
+    if (e === this._hist[this._pos]) return; this.fecharRede();          // a conferência da rede é do desenho de antes
     this._hist = this._hist.slice(0, this._pos + 1); this._hist.push(e);
     if (this._hist.length > 60) this._hist.shift();
     this._pos = this._hist.length - 1;
@@ -71,7 +71,7 @@ const EditorMapa = {
   },
   _restaurar(i) {
     if (i < 0 || i >= this._hist.length) return;
-    this._encerrarModo(true); this._limparMedida();
+    this._encerrarModo(true); this._limparMedida(); this.fecharRede(); if (this._rede) this._rede.no = null;
     this._pos = i; this._sel.clear();
     this._fg.clearLayers(); this._fg.addData(JSON.parse(this._hist[i]));
     try { localStorage.setItem(this._ibge, this._hist[i]); } catch (x) {}
@@ -96,7 +96,7 @@ const EditorMapa = {
     this._desenhar(); this._lerCamadas();
   },
   fechar() {
-    this._encerrarModo(true); if (this._cap) this._pararCaptura(); this._limparMedida(); this._limparPrevia(); this._sairDaCamada();
+    this._encerrarModo(true); if (this._cap) this._pararCaptura(); this._limparMedida(); this._limparPrevia(); this.fecharRede(); this._sairDaCamada();
     const p = document.getElementById('edm-painel'); if (p) p.remove();
     const b = document.getElementById('wg-editar'); if (b) b.className = 'layer-btn';
   },
@@ -110,7 +110,7 @@ const EditorMapa = {
     const chaveSel = [...this._sel].sort().join(',');                 // seleção mudou: inscrição e lote digitados não valem para a nova
     if (this._op && this._op.sel !== chaveSel) this._descartar();          // a prévia é da seleção de antes
     if (chaveSel !== this._chaveSel) { this._chaveSel = chaveSel; ['edg-insc', 'edg-cod'].forEach(i => { delete this._vals[i]; const e = document.getElementById(i); if (e) e.removeAttribute('id'); }); }
-    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edg-sc', 'edg-sl', 'edg-sq', 'edg-sla', 'edg-sv', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo', 'edp-ar', 'edp-med', 'edp-bei', 'edp-gd', 'edo-mot', 'edo-attr', 'edo-fontes', 'edo-n', 'edo-test', 'edo-fil', 'edo-ini'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
+    ['edm-de', 'edm-dn', 'edm-ang', 'edm-dist', 'edm-passo', 'edm-partes', 'edm-col', 'edg-cam', 'edg-mot', 'edg-insc', 'edg-cod', 'edg-sit', 'edg-pav', 'edg-dn', 'edg-dc', 'edg-ls', 'edg-la', 'edg-sc', 'edg-sl', 'edg-sq', 'edg-sla', 'edg-sv', 'edc-raio', 'edc-az', 'edc-len', 'edc-bz', 'edc-passo', 'edp-ar', 'edp-med', 'edp-bei', 'edp-gd', 'edo-mot', 'edo-attr', 'edo-fontes', 'edo-n', 'edo-test', 'edo-fil', 'edo-ini', 'edr-ate'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.value; });
     ['edc-lado', 'edp-outro', 'edo-previa'].forEach(i => { const e = document.getElementById(i); if (e) this._vals[i] = e.checked; });
     const V = (i, pad) => this.esc(i in this._vals ? this._vals[i] : pad);
     const cx = document.getElementById('edm-coord'), caixa = cx && cx.firstChild ? cx.removeChild(cx.firstChild) : null;
@@ -140,7 +140,7 @@ const EditorMapa = {
         (this._modo ? B('✓ Concluir', '_encerrarModo()', 'Encerra o modo atual e registra a alteração', ' edm-pri') : '') + '</div>' +
       '<div class="edm-linha"><label><input type="checkbox" id="edm-snap"' + (this.encaixe ? ' checked' : '') + ' onchange="EditorMapa._opEncaixe()"> encaixar</label>' +
         '<label>tolerância <input type="number" id="edm-tol" min="3" max="50" value="' + this.tolEncaixe + '" onchange="EditorMapa._opEncaixe()"> px</label></div>' +
-      this._htmlEncaixe() + this._htmlPrecisao(B, k => (this._modoCurva === k ? ' edm-on' : ''), V, sel, nPol) +
+      this._htmlEncaixe() + this._htmlPrecisao(B, k => (this._modoCurva === k ? ' edm-on' : ''), V, sel, nPol) + this._htmlRede(B, k => (this._modoCurva === k ? ' edm-on' : ''), V, this._fg.getLayers().filter(l => this._tipo(l) === 'linha').length) +
       '<h4>Seleção</h4><div class="edm-linha">' +
         B('Selecionar tudo', 'selecionarTudo()', '', '', n > 0) + B('Limpar', 'limparSelecao()', '', '', sel.length > 0) +
         B('⧉ Duplicar', 'duplicar()', 'Cria uma cópia deslocada', '', sel.length > 0) + B('🗑 Excluir', 'excluir()', '', '', sel.length > 0) + '</div>' +
