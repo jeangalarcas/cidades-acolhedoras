@@ -49,6 +49,7 @@ Variáveis de ambiente do serviço, lidas pelo código:
 | `ANA_IDENTIFICADOR`, `ANA_SENHA` | Credenciais do HidroWebService da ANA |
 | `ANA_SYNC_TOKEN` | Chave das rotas de sincronização e das rotas da prefeitura |
 | `CEMADEN_EMAIL`, `CEMADEN_SENHA` | Credenciais da PED do CEMADEN |
+| `GOOGLE_MAPS_EMBED_KEY` | Street View em janela flutuante, pela Maps Embed API do Google, sem custo. A chave é da sua conta Google e fica à vista no navegador: no console do Google, restrinja-a ao endereço do painel (`https://seu-painel/*`) e à Maps Embed API. Sem ela, o Street View abre em outra janela |
 | `PUSH_CONTATO` | Contato informado no envio de notificações (opcional) |
 | `PORT` | Porta da API (padrão 4000) |
 

@@ -57,6 +57,7 @@ app.use('/api/cadastro', require('./routes/tiles'));      // blocos vetoriais (M
 app.use('/api/cadastro', require('./routes/unidades3d')); // unidades por pavimento e cena 3D das edificações (F058)
 app.use('/api/cadastro', require('./routes/cadastro'));
 app.use('/api/temas', require('./routes/temas'));
+app.use('/api/street-view', require('./routes/streetView')); // Street View em janela flutuante: chave da Maps Embed API (F078)
 app.use('/api/relevo', require('./routes/relevo'));       // modelos de elevação (MDT/MDS) do município
 app.use('/api/camadas-base', require('./routes/camadasBase')); // camadas base (ortofotos, WMS, GeoTIFF) do município
 app.use('/api/camadas-externas', require('./routes/camadasExternas')); // camadas de outros servidores de mapas: WMS, WFS, ArcGIS e blocos (F032)
