@@ -1,0 +1,36 @@
+/**
+ * SGA — Escreve docs/MODELO-DE-DADOS.md a partir do próprio banco (F029): tabelas, colunas, chaves, geometrias e índices espaciais. Só lê o catálogo do PostgreSQL; nenhum dado.
+ *   uso: DATABASE_URL=postgres://… node scripts/modelo-de-dados.js      (banco com todas as migrações de docker/banco/ordem.txt)
+ * A descrição vem do comentário da tabela no banco ou, sem ele, da primeira linha da migração que a cria.
+ */
+const fs = require('fs'), path = require('path'), { Client } = require(path.join(__dirname, '..', 'server', 'node_modules', 'pg'));
+const RAIZ = path.join(__dirname, '..'), MIG = path.join(RAIZ, 'docs', 'migracoes');
+const GRUPOS = [['cad', 'Cadastro territorial'], ['cam', 'Camadas do município'], ['mapa', 'Mapa: imagens de fundo, serviços e temas'], ['geo', 'Geosserviços e geoportal'], ['pgv', 'Planta genérica de valores'], ['rur', 'Cadastro rural'], ['proc', 'Processo digital'], ['loc', 'Consulta locacional'], ['rec', 'Recadastramento'], ['mnt', 'Manutenção urbana'], ['pat', 'Patrimônio público'], ['cem', 'Cemitérios'], ['hab', 'Social e habitacional'],
+  ['i360', 'Imagens 360°'], ['m3d', 'Maquetes 3D'], ['bim', 'BIM'], ['pc', 'Nuvens de pontos'], ['ras', 'Imagens georreferenciadas'], ['doc', 'Modelos de documento'], ['cib', 'Sinter e CIB'], ['trib', 'Integração tributária'], ['int', 'API de integração'], ['cid', 'Aplicativo do cidadão'], ['app', 'Aplicativo'], ['pnl', 'Painel'], ['seg', 'Acesso e segurança'], ['aud', 'Auditoria'], ['cfg', 'Configuração'], ['acessos', 'Acesso e segurança'], ['push', 'Avisos no celular']];
+
+/** tabela → a primeira linha útil do arquivo que a cria */
+function descricoes() {
+  const o = {}; for (const f of fs.readdirSync(MIG).filter(x => x.endsWith('.sql')).sort()) {
+    const s = fs.readFileSync(path.join(MIG, f), 'utf8'), l = (s.split('\n').find(x => /^--\s*\S/.test(x)) || '').replace(/^--\s*(SGA\s*[—·:-]\s*)?/, '').replace(/\s*\((item )?F\d.*$/, '').replace(/\s+·.*$/, '').trim();
+    for (const m of s.matchAll(/create table (?:if not exists )?(?:public\.)?(\w+)/gi)) if (!(m[1] in o)) o[m[1]] = l;
+  } return o;
+}
+const cel = s => String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
+async function gerar(db) {
+  const q = async s => (await db.query(s)).rows, D = descricoes();
+  const ts = await q(`select c.oid::int as oid, c.relname as nome, obj_description(c.oid) as com from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' order by c.relname`);
+  const cols = await q(`select a.attrelid::int as oid, a.attname as nome, replace(format_type(a.atttypid, a.atttypmod), 'extensions.', '') as tipo, a.attnotnull as obrig from pg_attribute a join pg_class c on c.oid = a.attrelid where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped order by a.attrelid, a.attnum`);
+  const ks = await q(`select conrelid::int as oid, contype as t, replace(pg_get_constraintdef(oid), 'public.', '') as def from pg_constraint where connamespace = 'public'::regnamespace and contype in ('p', 'f', 'u') order by conrelid, contype desc, conname`);
+  const gs = await q(`select f_table_name as t, f_geometry_column as c, type as tipo, srid from extensions.geometry_columns where f_table_schema = 'public' order by 1, 2`), gx = await q(`select tablename as t, indexname as i, indexdef as d from pg_indexes where schemaname = 'public' and indexdef ilike '%using gist%' order by 1, 2`);
+  const vs = await q(`select f_table_name as t, type as tipo, srid from extensions.geometry_columns where f_table_schema = 'sga_sfs' order by 1`), sem = (t, c) => !gx.some(x => x.t === t && new RegExp('gist \\(' + c + '\\)').test(x.d));
+  const falta = gs.filter(g => sem(g.t, g.c)); if (falta.length) throw new Error('geometria sem índice espacial: ' + falta.map(g => g.t + '.' + g.c).join(', '));
+  const o = ['# Modelo de dados', '', 'Gerado do banco por `scripts/modelo-de-dados.js`, com todas as migrações aplicadas. Não edite à mão: rode o programa de novo.', '',
+    '- Banco: PostgreSQL com PostGIS. As geometrias usam o tipo `geometry` do padrão OGC Simple Features for SQL e estão registradas em `geometry_columns` e `spatial_ref_sys`.', '- Dados geográficos e tabulares ficam no mesmo banco, ligados por chave. `cod_ibge` separa os municípios.', '- Guarda: SIRGAS 2000 (EPSG:4674), o sistema oficial do Brasil. O esquema `sga_sfs` oferece as camadas em EPSG:3857, com índice próprio.', '- Todas as ' + gs.length + ' colunas de geometria têm índice espacial (GiST).', '- Atributos importados ficam em `atributos` ou `propriedades` (JSON), com a chave que tinham no arquivo.', '- As tabelas do monitoramento climático (estações, relatos, avisos), anteriores às migrações deste repositório, não estão aqui.', '',
+    '## Geometrias', '', '| Tabela | Coluna | Tipo | EPSG |', '|---|---|---|---|', ...gs.map(g => '| `' + g.t + '` | `' + g.c + '` | ' + g.tipo + ' | ' + g.srid + ' |'), '', '## Camadas em EPSG:3857', '', 'Visões de leitura do esquema `sga_sfs`, sem os atributos importados.', '', '| Visão | Tipo | EPSG |', '|---|---|---|', ...vs.map(g => '| `sga_sfs.' + g.t + '` | ' + g.tipo + ' | ' + g.srid + ' |'), ''];
+  const de = t => (GRUPOS.find(g => t.startsWith(g[0] + '_')) || [null, 'Outras'])[1], ordem = [...new Set(GRUPOS.map(g => g[1])), 'Outras'];
+  for (const g of ordem) { const l = ts.filter(t => de(t.nome) === g); if (!l.length) continue; o.push('## ' + g, ''); for (const t of l) {
+    o.push('### `' + t.nome + '`', '', cel(t.com || D[t.nome] || ''), '', '| Coluna | Tipo | Obrigatória |', '|---|---|---|', ...cols.filter(c => c.oid === t.oid).map(c => '| `' + c.nome + '` | ' + cel(c.tipo) + ' | ' + (c.obrig ? 'sim' : '') + ' |'), ''); const k = ks.filter(x => x.oid === t.oid); if (k.length) o.push(...k.map(x => '- ' + ({ p: 'Chave: ', f: 'Ligação: ', u: 'Único: ' }[x.t]) + '`' + cel(x.def) + '`'), ''); } }
+  return o.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+}
+module.exports = { gerar, descricoes };
+if (require.main === module) (async () => { const db = new Client({ connectionString: process.env.DATABASE_URL }); await db.connect(); try { fs.writeFileSync(path.join(RAIZ, 'docs', 'MODELO-DE-DADOS.md'), await gerar(db)); console.log('docs/MODELO-DE-DADOS.md escrito'); } finally { await db.end(); } })().catch(e => { console.error(e.message); process.exit(1); });
