@@ -293,7 +293,7 @@ window.TerritoriosCadastro = {
         '<div class="cdt-acoes"><button class="cdt-b" id="tre-zoom">🔍 Aproximar</button><button class="cdt-b" id="tre-hist">🕘 Histórico</button>' +
         (window.EditorMapa ? '<button class="cdt-b" id="tre-ed" title="Copia a geometria para o editor; lá ela pode ser alterada e regravada no cadastro">✏ Levar ao editor</button>' : '') +
         (k === 'zonas' && window.ViabilidadeCadastro ? '<button class="cdt-b" id="tre-zona">📑 Parâmetros da zona</button>' : '') +
-        '<button class="cdt-b" id="tre-lista">☰ Gestão</button></div><div id="tre-docs"></div><div id="tre-adm"></div>' + (k === 'secoes' || k === 'logradouros' ? '<div id="tre-anexos"></div>' : '');
+        '<button class="cdt-b" id="tre-lista">☰ Gestão</button></div><div id="tre-docs"></div><div id="tre-adm"></div>' + (k === 'secoes' ? '<div id="tre-bic"></div>' : '') + (k === 'secoes' || k === 'logradouros' ? '<div id="tre-anexos"></div>' : '');
       p.querySelector('.cdt-x').onclick = () => C.fecharFicha();
       p.querySelector('#tre-zoom').onclick = () => m.fitBounds(C._sel.getBounds(), { maxZoom: 19, padding: [60, 60] });
       p.querySelector('#tre-hist').onclick = () => C.abrirHistorico({ camada: k, id: o.id, titulo: this._titulo(k, o) });
@@ -302,6 +302,7 @@ window.TerritoriosCadastro = {
       if (p.querySelector('#tre-zona')) p.querySelector('#tre-zona').onclick = () => ViabilidadeCadastro.abrirZona(o.sigla, o.id);
       p.querySelectorAll('[data-lote]').forEach(a => { a.onclick = () => C.abrirLote(+a.dataset.lote); });
       if (window.DocumentosModelos) DocumentosModelos.naFeicao(p.querySelector('#tre-docs'), 'cad:' + k, o.id);
+      if (p.querySelector('#tre-bic') && window.BicCadastro) BicCadastro.naSecao(p.querySelector('#tre-bic'), o.id);
       if (p.querySelector('#tre-anexos') && window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#tre-anexos'), k, o.id);
       C._pode('edicao:' + k).then(adm => { const a = document.getElementById('tre-adm'); if (!a || !adm || !this._ent || this._ent.id !== o.id) return;
         a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="tre-corr">✎ Corrigir dados</button><button class="cdt-b" id="tre-exc">🗑 Excluir do cadastro</button></div><div id="tre-form"></div>';

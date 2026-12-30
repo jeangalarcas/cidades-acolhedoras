@@ -69,10 +69,10 @@ require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
     if (/^INSERT INTO cad_acessos_pessoais/.test(s)) { if (falhaRegistro) throw new Error('registro fora'); return { rows: [] }; }
     if (/FROM cad_bic_campos/.test(s)) return { rows: CAMPOS.map(c => ({ ...c })) };
     if (/^SELECT valores, atualizado_por_email/.test(s)) return { rows: [{ valores: { testada: 10, telefone: '51 99999-0000' }, atualizado_por_email: 'x@y.z', atualizado_em: '2026-12-18' }] };
-    if (/FROM cad_lote_pessoas v JOIN cad_pessoas p/.test(s)) return { rows: [{ ...PESSOA }] };
-    if (/count\(\*\)::int AS n FROM cad_lote_pessoas/.test(s)) return { rows: [{ n: 1 }] };
+    if (/FROM cad_(lote|edificacao)_pessoas v JOIN cad_pessoas p/.test(s)) return { rows: [{ ...PESSOA }] };
+    if (/count\(\*\)::int AS n FROM cad_(lote|edificacao)_pessoas/.test(s)) return { rows: [{ n: 1 }] };
     if (/FROM cad_pessoas p WHERE/.test(s)) return { rows: [{ ...PESSOA, lotes: 1 }] };
-    if (/^SELECT 1 FROM cad_lotes/.test(s)) return { rows: [{}] };
+    if (/^SELECT 1 FROM cad_(lotes|secoes)/.test(s)) return { rows: [{}] };
     return { rows: [] };
   },
 } };
@@ -133,6 +133,27 @@ test('dados pessoais: só o administrador e o técnico indicado recebem; usuári
   assert.deepStrictEqual((({ admin, tecnico, pessoais }) => ({ admin, tecnico, pessoais }))((await chamar('GET', '/permissoes/eu', 'tok-comum')).corpo), { admin: false, tecnico: false, pessoais: false });
   const g = await chamar('PUT', '/bic/lote/1', 'tok-admin', { valores: { testada: 5, telefone: '51 8' }, motivo: 'contato atualizado' });
   assert.strictEqual(g.status, 200); assert.strictEqual(g.corpo.valores.telefone, '51 8', 'o administrador altera campo sensível');
+});
+
+test('pessoas da edificação e da unidade (F135): a mesma restrição e o mesmo registro das do lote', async () => {
+  tecnicoId = 'u3'; consultas.length = 0;
+  const p = await chamar('GET', '/edificacao/7/pessoas', 'tok-comum');
+  assert.deepStrictEqual([p.status, p.corpo.restrito, p.corpo.quantidade, /Maria|52998224725|maria@x/.test(p.texto)], [200, true, 1, false]);
+  assert.deepStrictEqual([(await chamar('POST', '/edificacao/7/pessoas', 'tok-comum', { pessoa_id: 9 })).status, (await chamar('DELETE', '/edificacao/7/pessoas/5', 'tok-comum')).status, (await chamar('GET', '/edificacao/7/pessoas')).status], [403, 403, 401]);
+  assert.strictEqual((await chamar('GET', '/edificacao/7/pessoas', 'tok-tecnico')).corpo.itens[0].nome, 'Maria Sigilosa');
+  const reg = consultas.find(c => /^INSERT INTO cad_acessos_pessoais/.test(c.sql)); assert.deepStrictEqual([reg.params[3], reg.params[4]], ['consultou as pessoas da edificação', 'edificação 7']);
+  assert.ok(!consultas.some(c => /cad_lote_pessoas/.test(c.sql)), 'as pessoas do lote não entram');
+});
+
+test('BIC da seção (F133): campos próprios, mesma regra do lote; o modelo sugerido é válido', async () => {
+  tecnicoId = 'u3'; consultas.length = 0;
+  const c = await chamar('GET', '/bic/secao/3', 'tok-comum'); assert.deepStrictEqual([c.status, c.corpo.restritos, c.corpo.podeEditar, /99999/.test(c.texto)], [200, 1, false, false]);
+  assert.ok(consultas.some(x => /FROM cad_bic WHERE .* entidade = 'secao'/.test(x.sql)) && consultas.some(x => /FROM cad_bic_campos/.test(x.sql) && x.params[1] === 'secao'));
+  assert.strictEqual((await chamar('PUT', '/bic/secao/3', 'tok-comum', { valores: { testada: 5 }, motivo: 'vistoria de campo' })).status, 403);
+  assert.strictEqual((await chamar('PUT', '/bic/secao/3', 'tok-tecnico', { valores: { testada: 5 }, motivo: 'vistoria de campo' })).status, 200);
+  assert.ok(consultas.some(x => /^INSERT INTO cad_bic_historico .*'secao'/.test(x.sql)) && consultas.some(x => /^SELECT 1 FROM cad_secoes/.test(x.sql)));
+  assert.strictEqual((await chamar('PUT', '/bic/edificacao/3', 'tok-tecnico', { valores: { testada: 5 }, motivo: 'vistoria de campo' })).status, 404);
+  const m = P.conferirCampos(P.MODELO_SECAO); assert.ok(m.length === 8 && m[0].tipo === 'lista' && !m.some(x => x.sensivel));
 });
 
 test('sem registro do acesso não há acesso; revogar vale na requisição seguinte', async () => {

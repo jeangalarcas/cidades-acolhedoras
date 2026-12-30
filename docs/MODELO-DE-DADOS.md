@@ -202,6 +202,25 @@ Cadastro imobiliário — histórico das alterações do BIC (SGA)
 
 - Chave: `PRIMARY KEY (id)`
 
+### `cad_consultas_previas`
+
+Consultas prévias de viabilidade emitidas, numeradas por ano (SGA, F164)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `cod_ibge` | integer | sim |
+| `ano` | integer | sim |
+| `numero` | integer | sim |
+| `lote_id` | bigint | sim |
+| `inscricao` | text |  |
+| `dados` | jsonb | sim |
+| `emitida_por_email` | text |  |
+| `emitida_em` | timestamp with time zone | sim |
+
+- Único: `UNIQUE (cod_ibge, ano, numero)`
+- Chave: `PRIMARY KEY (id)`
+
 ### `cad_distritos`
 
 Cadastro — distritos do município (SGA)
@@ -219,6 +238,28 @@ Cadastro — distritos do município (SGA)
 | `geom` | geometry(MultiPolygon,4674) | sim |
 
 - Chave: `PRIMARY KEY (id)`
+
+### `cad_edificacao_pessoas`
+
+Cadastro imobiliário — vínculo entre edificação ou unidade e pessoa (dado pessoal) (SGA, F135)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `cod_ibge` | integer | sim |
+| `edificacao_id` | bigint | sim |
+| `unidade_id` | bigint |  |
+| `pessoa_id` | bigint | sim |
+| `papel` | text | sim |
+| `percentual` | numeric(6,3) |  |
+| `observacao` | text |  |
+| `criado_por_email` | text |  |
+| `criado_em` | timestamp with time zone | sim |
+| `encerrado_em` | timestamp with time zone |  |
+| `encerrado_por_email` | text |  |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (pessoa_id) REFERENCES cad_pessoas(id)`
 
 ### `cad_edificacoes`
 

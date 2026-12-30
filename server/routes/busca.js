@@ -32,6 +32,10 @@ async function procurar(req, ibge, p) {
                        WHERE s.cod_ibge = $1 AND s.excluido_em IS NULL AND s.cpf_cnpj = $2 ORDER BY l.inscricao, l.id LIMIT 50`, [ibge, p.documento]);
     await BIC.anotar(null, ibge, req.usuario, 'buscou imóveis por CPF ou CNPJ', r.length + ' resultado(s)');
     poe('Imóveis da pessoa', r.map(x => lote(x, x.papel)));
+    if ((await q(`SELECT to_regclass('public.cad_edificacao_pessoas') IS NOT NULL AS t`))[0].t) poe('Edificações e unidades da pessoa', (await q(`SELECT e.id, e.cadastro, e.inscricao, v.papel, u.identificacao, ${GEO('e.geom')}
+        FROM cad_pessoas s JOIN cad_edificacao_pessoas v ON v.pessoa_id = s.id AND v.encerrado_em IS NULL JOIN cad_edificacoes e ON e.id = v.edificacao_id AND e.cod_ibge = $1 LEFT JOIN cad_unidades u ON u.id = v.unidade_id
+       WHERE s.cod_ibge = $1 AND s.excluido_em IS NULL AND s.cpf_cnpj = $2 ORDER BY e.id, u.identificacao LIMIT 50`, [ibge, p.documento]))
+      .map(x => ({ nome: 'Edificação ' + (x.cadastro || x.id) + (x.identificacao ? ', ' + x.identificacao : ''), sub: [x.papel, x.inscricao ? 'inscrição ' + x.inscricao : null].filter(Boolean).join(' · '), abre: { t: 'edificacao', id: Number(x.id) }, geom: x.geom })));
   }
   if (p.quadraLote) {
     const k = p.quadraLote;

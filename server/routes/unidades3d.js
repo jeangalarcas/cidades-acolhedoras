@@ -197,6 +197,10 @@ router.put('/:ibge/unidade/:id', PERM.exigirPermissao('edicao:edificacoes'), rot
 router.delete('/:ibge/unidade/:id', PERM.exigirPermissao('edicao:edificacoes'), rota(async (req, res, ibge, id) => {
   const motivo = String((req.body && req.body.motivo) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
   if (motivo.length < 5) throw erroHttp(400, 'informe o motivo da exclusão (pelo menos 5 caracteres)');
+  if ((await db.query(`SELECT to_regclass('public.cad_edificacao_pessoas') IS NOT NULL AS t`)).rows[0].t) {
+    const n = (await db.query(`SELECT count(*)::int AS n FROM cad_edificacao_pessoas WHERE cod_ibge = $1 AND unidade_id = $2 AND encerrado_em IS NULL`, [ibge, id])).rows[0].n;
+    if (n) throw erroHttp(409, 'a unidade tem ' + n + (n === 1 ? ' pessoa ligada' : ' pessoas ligadas') + ': retire os vínculos na ficha da edificação antes de excluir');
+  }
   const r = await db.query(`UPDATE cad_unidades SET excluido_em = now(), excluido_por_email = $3, excluido_motivo = $4
                              WHERE cod_ibge = $1 AND id = $2 AND excluido_em IS NULL RETURNING id`, [ibge, id, quem(req), motivo]);
   if (!r.rows[0]) throw erroHttp(404, 'unidade não encontrada');

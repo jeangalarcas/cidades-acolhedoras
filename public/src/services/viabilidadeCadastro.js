@@ -7,7 +7,8 @@
  *  • Consulta de viabilidade de um lote (clicando no mapa ou pela ficha do lote): edificação (limites pelos parâmetros
  *    da zona e conferência com as edificações cadastradas), parcelamento ou desmembramento (quantos lotes cabem pela
  *    área e pela testada mínimas) e atividades econômicas pela CNAE.
- *  • Consulta prévia: o mesmo resultado em documento, enviado para a impressão (salvar como PDF).
+ *  • Consulta prévia: o mesmo resultado em documento, enviado para a impressão (salvar como PDF). Ao imprimir, o servidor refaz a consulta, guarda o
+ *    resultado e dá a ela um número por ano (F164); “Emitidas” lista, procura e reabre cada uma como saiu, mesmo que a zona tenha mudado depois.
  * Os polígonos das zonas entram pelo editor ("Editar / desenhar" → Gravar no cadastro → camada Zoneamento), desenhados
  * ou copiados de um arquivo importado. Parâmetro não cadastrado aparece como "não cadastrado" e não é avaliado.
  * A descrição de cada código vem da API pública da CNAE do IBGE (servicodados.ibge.gov.br), consultada pelo navegador.
@@ -266,7 +267,8 @@ const ViabilidadeCadastro = {
     const C = this._C(), E = x => C.esc(x);
     if (!this.habilitado()) return this._naoHabilitado();
     const S = this._S = manter && this._S ? this._S : { lotes: '', cnae: '' }; S.alvo = alvo;
-    const d = this._janela('Consulta de viabilidade', '<button class="cdt-b cdt-pri" id="vb-imprimir" disabled>🖨 Consulta prévia (imprimir / PDF)</button>'), folha = d.querySelector('#vb-folha');
+    const d = this._janela('Consulta de viabilidade', '<button class="cdt-b cdt-pri" id="vb-imprimir" disabled>🖨 Consulta prévia (imprimir / PDF)</button><button class="cdt-b" id="vb-emitidas">📚 Emitidas</button>'), folha = d.querySelector('#vb-folha');
+    d.querySelector('#vb-emitidas').onclick = () => this.abrirEmitidas();
     const qs = []; if (S.lotes) qs.push('lotes=' + encodeURIComponent(S.lotes)); if (S.cnae) qs.push('cnae=' + encodeURIComponent(S.cnae));
     let v;
     try { v = await this._req('GET', (typeof alvo === 'object' ? '/viabilidade/ponto?lat=' + alvo.lat.toFixed(8) + '&lon=' + alvo.lon.toFixed(8) + (qs.length ? '&' + qs.join('&') : '') : '/viabilidade/lote/' + alvo + (qs.length ? '?' + qs.join('&') : ''))); }
@@ -315,17 +317,52 @@ const ViabilidadeCadastro = {
       m.fitBounds(this._dest.getBounds().pad(1.2), { maxZoom: 20, animate: false }); setTimeout(() => { if (this._dest) { m.removeLayer(this._dest); this._dest = null; } }, 6000); };
     folha.querySelector('#vb-ficha').onclick = () => { d.remove(); C.toggle('lotes', true); this._m().setView([v.lote.lat, v.lote.lon], Math.max(this._m().getZoom(), 19)); C.abrirLote(v.lote.id); };
     const imp = d.querySelector('#vb-imprimir'); imp.disabled = false;
-    imp.onclick = () => {
-      const antigo = document.getElementById('cad-print'); if (antigo) antigo.remove();
-      const fr = document.createElement('iframe'); fr.id = 'cad-print'; fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'; document.body.appendChild(fr);
-      const doc = fr.contentWindow.document; doc.open();
-      doc.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Consulta prévia de viabilidade — lote ' + E(v.lote.cod_lote || v.lote.id) + '</title><style>@page{size:A4;margin:16mm 15mm}body{margin:0}' + C._cssDoc() + this._cssChip() + '</style></head><body>' + this._doc(S) + '</body></html>');
-      doc.close();
-      setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.print(); } }, 250);
-      if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'consulta prévia de viabilidade do lote ' + v.lote.id);
+    imp.onclick = async () => {
+      if (!S.v.emissao) {
+        const m2 = folha.querySelector('#vb-cmsg'); imp.disabled = true;
+        try { const n = await this._req('POST', '/viabilidade/lote/' + v.lote.id + '/emitir', { lotes: S.ok.lotes, cnae: S.ok.cnae }); if (n && n.emissao) { S.v = v = n; desenhar(); } }
+        catch (e) { if (e.status !== 503) { m2.textContent = 'A consulta não foi emitida: ' + e.message; m2.classList.add('erro'); return; } }          // sem a tabela das emitidas, sai sem número, como antes
+        finally { imp.disabled = false; }
+      }
+      this._imprimir(S);
     };
     // descrições oficiais da CNAE (IBGE), uma por código; a consulta não depende delas
     v.atividades.forEach(a => this._descCnae(a.cnae).then(t => { if (this._S !== S || S.v !== v) return; S.desc[a.cnae] = t; desenhar(); }));
+  },
+  /** manda o documento para a impressão */
+  _imprimir(S) {
+    const C = this._C(), E = x => C.esc(x), v = S.v;
+    const antigo = document.getElementById('cad-print'); if (antigo) antigo.remove();
+    const fr = document.createElement('iframe'); fr.id = 'cad-print'; fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'; document.body.appendChild(fr);
+    const doc = fr.contentWindow.document; doc.open();
+    doc.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Consulta prévia de viabilidade' + (v.emissao ? ' ' + E(v.emissao.numero.replace('/', '-')) : '') + ' — lote ' + E(v.lote.cod_lote || v.lote.id) + '</title><style>@page{size:A4;margin:16mm 15mm}body{margin:0}' + C._cssDoc() + this._cssChip() + '</style></head><body>' + this._doc(S) + '</body></html>');
+    doc.close();
+    setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.print(); } }, 250);
+    if (window.Auth && Auth.registrar) Auth.registrar('exportacao', 'consulta prévia de viabilidade' + (v.emissao ? ' nº ' + v.emissao.numero : '') + ' do lote ' + v.lote.id);
+  },
+  /** as consultas prévias emitidas no município */
+  async abrirEmitidas(q) {
+    const C = this._C(), E = x => C.esc(x), d = this._janela('Consultas prévias emitidas'), folha = d.querySelector('#vb-folha');
+    folha.innerHTML = '<div class="vb-barra"><label style="flex:1">Número, inscrição ou código do lote<input type="search" id="vbe-q" maxlength="60" value="' + E(q || '') + '" placeholder="ex.: 12/2026"></label><button class="cdt-b cdt-pri" id="vbe-buscar">Procurar</button></div><div id="vbe-lista" role="status">Carregando…</div>';
+    const campo = folha.querySelector('#vbe-q'), lista = folha.querySelector('#vbe-lista');
+    const buscar = async () => {
+      let r; try { r = await this._req('GET', '/viabilidade/emitidas?q=' + encodeURIComponent(campo.value.trim())); } catch (e) { lista.innerHTML = '<div class="cdt-aviso">' + E(e.message) + '</div>'; return; }
+      lista.innerHTML = r.itens.length ? '<div style="overflow-x:auto"><table class="cdt-tab" style="width:100%"><tr><th>Número</th><th>Emitida em</th><th>Lote</th><th>Quadra</th><th>Inscrição</th><th>Zona</th><th>Por</th><th></th></tr>' + r.itens.map(x => '<tr><td><b>' + E(x.numero) + '</b></td><td>' + E(new Date(x.emitida_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td>' +
+        E(x.cod_lote || 'id ' + x.lote_id) + '</td><td>' + E(x.quadra || '—') + '</td><td>' + E(x.inscricao || '—') + '</td><td>' + E(x.zona || '—') + '</td><td>' + E(x.emitida_por_email || '—') + '</td><td><button class="cdt-b" data-em="' + x.id + '">Abrir</button></td></tr>').join('') + '</table></div>' + (r.itens.length === 200 ? '<div class="cdt-nota">As 200 mais recentes: procure para ver as outras.</div>' : '')
+        : '<div class="cdt-nota">Nenhuma consulta emitida' + (campo.value.trim() ? ' com esse número, inscrição ou lote' : '') + '.</div>';
+    };
+    folha.querySelector('#vbe-buscar').onclick = buscar; campo.onkeydown = e => { if (e.key === 'Enter') buscar(); };
+    lista.onclick = e => { const b = e.target.closest('[data-em]'); if (b) this.abrirEmitida(+b.dataset.em, campo.value.trim()); };
+    await buscar();
+  },
+  async abrirEmitida(id, q) {
+    const C = this._C(), E = x => C.esc(x), d = this._janela('Consulta prévia emitida', '<button class="cdt-b cdt-pri" id="vb-imprimir" disabled>🖨 Imprimir / PDF</button><button class="cdt-b" id="vb-voltar">☰ Emitidas</button>'), folha = d.querySelector('#vb-folha');
+    d.querySelector('#vb-voltar').onclick = () => this.abrirEmitidas(q);
+    let v; try { v = await this._req('GET', '/viabilidade/emitida/' + id); } catch (e) { folha.innerHTML = '<div class="cdt-aviso">' + E(e.message) + '</div>'; return; }
+    const S = this._S = { v, desc: {} }, desenhar = () => { const c = folha.querySelector('#vb-doc'); if (c) c.innerHTML = this._doc(S); };
+    folha.innerHTML = '<style>' + C._cssDoc() + '</style><div id="vb-doc"></div>'; desenhar();
+    const imp = d.querySelector('#vb-imprimir'); imp.disabled = false; imp.onclick = () => this._imprimir(S);
+    v.atividades.forEach(a => this._descCnae(a.cnae).then(t => { if (this._S !== S) return; S.desc[a.cnae] = t; desenhar(); }));
   },
   _cssChip() { return '.vb-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid #999;border-radius:10px;padding:1px 8px;font-size:11px;color:#222;background:#fff;white-space:nowrap}.vb-chip i{display:inline-block;width:9px;height:9px;border-radius:2px;-webkit-print-color-adjust:exact;print-color-adjust:exact}'; },
   /** descrição oficial de uma subclasse CNAE: { ok, texto }. Falha de rede não é "código inexistente". */
@@ -365,7 +402,7 @@ const ViabilidadeCadastro = {
     const conf = k => { const c = ed && ed.conferencia.find(x => x.chave === k); return c ? this._chip(c.situacao) + ' <span style="color:#444">' + E(c.texto) + ': ' + (c.encontrado == null ? 'sem medida' : N(c.encontrado, 2) + (k === 'testada_minima_m' ? ' m' : ' m²')) + '</span>' : ''; };
     const tes = v.testada.valor_m == null ? '<span style="color:#8f2f00">não obtida</span>' : '<b>' + N(v.testada.valor_m, 2) + ' m</b> ' + (v.testada.origem === 'bic' ? '(BIC do lote)' : '(estimada pela geometria' + (v.testada.logradouro ? ', sobre o eixo de ' + E(v.testada.logradouro) : '') + ')');
     return '<div class="doc"><p style="text-align:center;margin:0;font-size:13px"><b>' + (mun ? 'PREFEITURA MUNICIPAL DE ' + E(mun.toUpperCase()) + (v.municipio.uf ? ' — ' + E(v.municipio.uf) : '') : 'PREFEITURA MUNICIPAL') + '</b></p>' +
-      '<h1 style="margin-top:10px">CONSULTA PRÉVIA DE VIABILIDADE</h1>' +
+      '<h1 style="margin-top:10px">CONSULTA PRÉVIA DE VIABILIDADE' + (v.emissao ? ' Nº ' + E(v.emissao.numero) : '') + '</h1>' +
       '<p style="text-align:right;margin:0 0 8px">Emitida em ' + E(agora.toLocaleString('pt-BR', { dateStyle: 'long', timeStyle: 'short' })) + '</p>' +
       '<h2>Imóvel</h2><div style="display:flex;gap:12px;align-items:flex-start"><table class="id" style="flex:1">' +
         '<tr><th>Lote</th><td>' + E(v.lote.cod_lote || ('id ' + v.lote.id)) + '</td><th>Quadra</th><td>' + E(v.lote.quadra || '—') + '</td></tr>' +
@@ -400,7 +437,7 @@ const ViabilidadeCadastro = {
       '<h2>Observações</h2><ul class="obs" id="vbd-obs">' + v.avisos.map(a => '<li>' + E(a) + '</li>').join('') +
         '<li>Consulta prévia e informativa, feita com os parâmetros cadastrados no sistema para a zona e com as medidas do cadastro. Não substitui a análise do setor técnico nem dispensa licença, alvará ou aprovação de projeto.</li>' +
         '<li>Áreas e perímetro medidos no plano UTM ' + E(v.src.fuso) + ' (SIRGAS 2000, EPSG:' + v.src.epsg + ').</li></ul>' +
-      '<div class="rod">Emitida pelo SGA' + (S.email ? ' por ' + E(S.email) : '') + ' em ' + E(agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + ' · lote id ' + v.lote.id + '</div></div>';
+      '<div class="rod">Emitida pelo SGA' + ((v.emissao ? v.emissao.por : S.email) ? ' por ' + E(v.emissao ? v.emissao.por : S.email) : '') + ' em ' + E(agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + ' · lote id ' + v.lote.id + '</div></div>';
   },
 };
 window.ViabilidadeCadastro = ViabilidadeCadastro;
