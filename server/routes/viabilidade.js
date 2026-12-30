@@ -3,7 +3,9 @@
  *
  *   GET    /api/cadastro/:ibge/zoneamento/regras              login · zonas do município (polígonos e regras cadastradas)
  *   PUT    /api/cadastro/:ibge/zoneamento/regra               admin · { sigla, nome, parametros, base_legal, observacao }
- *   DELETE /api/cadastro/:ibge/zoneamento/regra?sigla=        admin · apaga a regra e a tabela de atividades da zona
+ *   DELETE /api/cadastro/:ibge/zoneamento/regra?sigla=        admin · apaga a regra, os parâmetros por tipo de via e a tabela de atividades da zona
+ *   PUT    /api/cadastro/:ibge/zoneamento/vias                admin · { campo } — o campo do logradouro que diz o tipo da via (F161; migração 2026-12-30_viabilidade_vias.sql)
+ *   PUT    /api/cadastro/:ibge/zoneamento/regra-via           admin · { sigla, classe, parametros, base_legal } — o que muda na zona para um tipo de via; sem parâmetro, apaga
  *   GET    /api/cadastro/:ibge/zoneamento/atividades?sigla=   login · tabela de atividades (CNAE) da zona
  *   PUT    /api/cadastro/:ibge/zoneamento/atividades          admin · { sigla, atividades: [{ cnae, descricao, situacao, condicao }] } (troca a tabela toda)
  *   GET    /api/cadastro/:ibge/viabilidade/lote/:id?lotes=&cnae=   login · consulta de viabilidade do lote
@@ -33,6 +35,7 @@ function ibgeDe(req, res) {
 const erroHttp = (status, message) => Object.assign(new Error(message), { status });
 function falha(res, e) {
   if (e && e.status) return res.status(e.status).json({ erro: e.message });
+  if (e && e.code === '42P01' && /"(cfg_vias|cad_zona_vias)"/.test(e.message || '')) return res.status(503).json({ erro: 'os parâmetros por tipo de via ainda não foram habilitados neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_zona/.test(e.message || '')) return res.status(503).json({ erro: 'o zoneamento ainda não foi habilitado neste ambiente', habilitado: false });
   if (e && e.code === '42P01' && /"cad_consultas_previas"/.test(e.message || '')) return res.status(503).json({ erro: 'o registro das consultas emitidas ainda não foi habilitado neste ambiente', habilitado: false });
   console.error('[viabilidade]', e && e.message);
@@ -46,6 +49,49 @@ async function transacao(fn) {
   finally { if (cli) cli.release(); }
 }
 const r2 = v => Math.round(Number(v) * 100) / 100;
+
+/* ── tipo da via (F161) ─────────────────────────────────────────────────── */
+/** o que está configurado: { campo, regras: [{ sigla, classe, parametros, base_legal }] }; null sem a migração */
+async function viasDe(ibge) {
+  try {
+    const [c, r] = await Promise.all([db.query('SELECT campo FROM cfg_vias WHERE cod_ibge = $1', [ibge]), db.query('SELECT sigla, classe, parametros, base_legal FROM cad_zona_vias WHERE cod_ibge = $1 ORDER BY sigla, classe', [ibge])]);
+    return { campo: c.rows[0] ? c.rows[0].campo : null, regras: r.rows };
+  } catch (e) { if (e.code === '42P01') return null; throw e; }
+}
+/** o tipo da via no eixo e, em SQL; campo já conferido com camposDaVia; $n: o parâmetro com o nome do atributo */
+const classeSql = (campo, n) => `nullif(upper(btrim(regexp_replace(${campo.startsWith('atributos.') ? `e.atributos ->> $${n}::text` : 'e.tipo'}, '\\s+', ' ', 'g'))), '')`;
+const parDaClasse = campo => (campo.startsWith('atributos.') ? [campo.slice(10)] : []);
+async function camposDaVia(ibge) {
+  const { rows } = await db.query(`SELECT DISTINCT k FROM cad_logradouros, LATERAL jsonb_object_keys(atributos) k WHERE cod_ibge = $1 ORDER BY k LIMIT 200`, [ibge]);
+  return ['tipo'].concat(rows.map(r => 'atributos.' + r.k));
+}
+router.put('/:ibge/zoneamento/vias', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try {
+    const campo = String((req.body || {}).campo || ''); if (campo && !(await camposDaVia(ibge)).includes(campo)) throw erroHttp(400, 'os logradouros não têm esse campo');
+    if (campo) await db.query(`INSERT INTO cfg_vias (cod_ibge, campo, atualizado_por_email) VALUES ($1, $2, $3) ON CONFLICT (cod_ibge) DO UPDATE SET campo = excluded.campo, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`, [ibge, campo, req.usuario.email || null]);
+    else await db.query('DELETE FROM cfg_vias WHERE cod_ibge = $1', [ibge]);
+    res.json({ ok: true, campo: campo || null });
+  } catch (e) { falha(res, e); }
+});
+router.put('/:ibge/zoneamento/regra-via', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try {
+    const d = V.conferirVia(req.body);
+    if (!Object.keys(d.parametros).length) { await db.query('DELETE FROM cad_zona_vias WHERE cod_ibge = $1 AND sigla = $2 AND classe = $3', [ibge, d.sigla, d.classe]); return res.json({ ok: true, sigla: d.sigla, classe: d.classe, apagada: true }); }
+    await db.query(`INSERT INTO cad_zona_vias (cod_ibge, sigla, classe, parametros, base_legal, atualizado_por_email) VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+      ON CONFLICT (cod_ibge, sigla, classe) DO UPDATE SET parametros = excluded.parametros, base_legal = excluded.base_legal, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`,
+      [ibge, d.sigla, d.classe, JSON.stringify(d.parametros), d.base_legal, req.usuario.email || null]);
+    res.json({ ok: true, sigla: d.sigla, classe: d.classe, parametros: d.parametros });
+  } catch (e) { falha(res, e); }
+});
+/** os logradouros a até 40 m do lote, do mais perto ao mais longe: [{ nome, classe, dist }] */
+async function viasDoLote(ibge, id, epsg, campo) {
+  const { rows } = await db.query(
+    `SELECT nome, classe, min(dist)::float8 AS dist FROM (SELECT coalesce(e.nome, 'sem nome') AS nome, ${classeSql(campo, 4)} AS classe, extensions.ST_Distance(extensions.ST_Transform(e.geom, $3::int), extensions.ST_Transform(l.geom, $3::int)) AS dist
+        FROM cad_logradouros e, cad_lotes l WHERE l.cod_ibge = $1 AND l.id = $2 AND e.cod_ibge = $1 AND e.geom OPERATOR(extensions.&&) extensions.ST_Expand(l.geom, 0.0006)) x WHERE dist <= 40 GROUP BY nome, classe ORDER BY dist, nome`, [ibge, id, epsg, ...parDaClasse(campo)]);
+  return rows;
+}
 
 /* ── regras das zonas ───────────────────────────────────────────────────── */
 router.get('/:ibge/zoneamento/regras', exigirLogin, async (req, res) => {
@@ -62,7 +108,12 @@ router.get('/:ibge/zoneamento/regras', exigirLogin, async (req, res) => {
     pol.rows.forEach(p => Object.assign(z(p.sigla), { nome: p.nome, poligonos: p.poligonos, area_ha: Math.round(Number(p.area) / 100) / 100 }));
     reg.rows.forEach(r => { const o = z(r.sigla); o.nome = r.nome || o.nome; o.regra = { parametros: r.parametros || {}, base_legal: r.base_legal, observacao: r.observacao, atualizado_em: r.atualizado_em, atualizado_por: req.usuario.admin ? r.atualizado_por_email : undefined }; });
     ati.rows.forEach(a => { z(a.sigla).atividades = a.n; });
-    res.set('Cache-Control', 'no-store').json({ habilitado: true, admin: !!req.usuario.admin, parametros: V.PARAMETROS, zonas: [...zonas.values()].sort((a, b) => a.sigla.localeCompare(b.sigla, 'pt-BR')) });
+    const vias = await viasDe(ibge); let tipos = [];
+    if (vias) {
+      vias.regras.forEach(v => { const o = z(v.sigla); (o.vias = o.vias || []).push({ classe: v.classe, parametros: v.parametros || {}, base_legal: v.base_legal }); });
+      if (vias.campo) tipos = (await db.query(`SELECT ${classeSql(vias.campo, 2)} AS classe, count(*)::int AS trechos FROM cad_logradouros e WHERE e.cod_ibge = $1 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 100`, [ibge, ...parDaClasse(vias.campo)])).rows.filter(t => t.classe);
+    }
+    res.set('Cache-Control', 'no-store').json({ habilitado: true, admin: !!req.usuario.admin, parametros: V.PARAMETROS, vias: vias && { campo: vias.campo, campos: req.usuario.admin ? await camposDaVia(ibge) : undefined, tipos }, zonas: [...zonas.values()].sort((a, b) => a.sigla.localeCompare(b.sigla, 'pt-BR')) });
   } catch (e) { falha(res, e); }
 });
 
@@ -86,6 +137,7 @@ router.delete('/:ibge/zoneamento/regra', exigirAdmin, async (req, res) => {
     const sigla = V.siglaLimpa(req.query.sigla);
     const r = await transacao(async q => {
       const a = await q(`DELETE FROM cad_zona_atividades WHERE cod_ibge = $1 AND sigla = $2`, [ibge, sigla]);
+      if ((await q(`SELECT to_regclass('public.cad_zona_vias') IS NOT NULL AS t`)).rows[0]?.t) await q(`DELETE FROM cad_zona_vias WHERE cod_ibge = $1 AND sigla = $2`, [ibge, sigla]);
       const b = await q(`DELETE FROM cad_zona_regras WHERE cod_ibge = $1 AND sigla = $2 RETURNING id`, [ibge, sigla]);
       return { regra: b.rows.length, atividades: a.rowCount || 0 };
     });
@@ -158,7 +210,6 @@ async function consultar(ibge, id, query) {
       cnaes.length ? db.query(`SELECT cnae, descricao, situacao, condicao FROM cad_zona_atividades WHERE cod_ibge = $1 AND sigla = $2`, [ibge, principal.sigla]) : { rows: [] },
     ]);
     regra = rg.rows[0] || null; tabela = at.rows;
-    if (!regra) avisos.push('A zona ' + principal.sigla + ' ainda não tem parâmetros cadastrados: a consulta mostra só as medidas do lote.');
   }
   // testada: BIC, se houver; senão, geometria
   let testada = { valor_m: null, origem: null, logradouro: null };
@@ -191,12 +242,28 @@ async function consultar(ibge, id, query) {
   let existentes = null;
   try {
     const e = await db.query(
-      `SELECT count(*)::int AS n, coalesce(sum(a.m2), 0) AS projecao, coalesce(sum(a.m2 * coalesce(nullif(e.pavimentos, '')::int, 1)), 0) AS construida
+      `SELECT count(*)::int AS n, coalesce(sum(a.m2), 0) AS projecao, coalesce(sum(a.m2 * coalesce(nullif(e.pavimentos, '')::int, 1)), 0) AS construida, max(nullif(e.pavimentos, '')::int) AS pavimentos
          FROM cad_edificacoes e, cad_lotes l, LATERAL (SELECT extensions.ST_Area(extensions.ST_Transform(e.geom, $3::int)) AS m2) a
         WHERE l.cod_ibge = $1 AND l.id = $2 AND e.cod_ibge = $1 AND e.geom OPERATOR(extensions.&&) l.geom AND extensions.ST_Contains(l.geom, extensions.ST_PointOnSurface(e.geom))`, [ibge, id, utm.epsg]);
-    existentes = { quantidade: e.rows[0].n, projecao: Number(e.rows[0].projecao), construida: Number(e.rows[0].construida) };
+    existentes = { quantidade: e.rows[0].n, projecao: Number(e.rows[0].projecao), construida: Number(e.rows[0].construida), pavimentos: e.rows[0].pavimentos == null ? null : Number(e.rows[0].pavimentos) };
   } catch (e) { if (!(e && e.code === '42P01')) throw e; }
-  const p = regra ? (regra.parametros || {}) : {}, lote = { area, testada: testada.valor_m };
+  // o tipo da via da frente (o logradouro mais perto) pode mudar parâmetros da zona
+  let via = null, daVia = {};
+  const cfg = principal ? await viasDe(ibge) : null;
+  if (cfg && cfg.campo) {
+    const vs = await viasDoLote(ibge, id, utm.epsg, cfg.campo), regraDa = c => cfg.regras.find(x => x.sigla === principal.sigla && x.classe === c);
+    if (!vs.length) { if (cfg.regras.some(x => x.sigla === principal.sigla)) avisos.push('Nenhum logradouro a até 40 m do lote: os parâmetros que dependem do tipo da via não foram aplicados.'); }
+    else {
+      const rv = regraDa(vs[0].classe); daVia = rv ? rv.parametros || {} : {};
+      via = { nome: vs[0].nome, classe: vs[0].classe, parametros: Object.keys(daVia), base_legal: rv ? rv.base_legal : null };
+      // esquina: outro logradouro quase à mesma distância, de um tipo com outra regra
+      const outra = vs.find(v => v.nome !== vs[0].nome && v.dist <= vs[0].dist * 1.5 + 2 && (regraDa(v.classe) || rv) && v.classe !== vs[0].classe);
+      if (outra) avisos.push('O lote pode ter frente também para ' + outra.nome + ' (' + (outra.classe || 'tipo de via não informado') + '), com outros parâmetros. A consulta usa a via mais próxima, ' + vs[0].nome + '; a lei municipal define qual vale na esquina.');
+    }
+  }
+  const temRegra = !!regra || Object.keys(daVia).length > 0;
+  if (principal && !temRegra) avisos.push('A zona ' + principal.sigla + ' ainda não tem parâmetros cadastrados: a consulta mostra só as medidas do lote.');
+  const p = Object.assign({}, regra && regra.parametros, daVia), lote = { area, testada: testada.valor_m };
   const atividades = cnaes.map(c => {
     const r = principal ? V.regraDaAtividade(tabela, c) : null;
     return { cnae: c, cnae_formatado: V.cnaeFormatado(c), situacao: r ? r.situacao : 'nao_previsto', regra_cnae: r ? V.cnaeFormatado(r.cnae) : null, descricao_na_tabela: r ? r.descricao : null, condicao: r ? r.condicao : null };
@@ -210,11 +277,11 @@ async function consultar(ibge, id, query) {
     habilitado: true, emitida_em: new Date().toISOString(), municipio: { cod_ibge: ibge, nome: municipio, uf: String(ibge).startsWith('43') ? 'RS' : null },
     lote: { id: Number(l.id), cod_lote: l.cod_lote, inscricao: l.inscricao, quadra, area_m2: r2(area), perimetro_m: r2(med.rows[0].perimetro), lat: Number(l.lat), lon: Number(l.lon), geometria: med.rows[0].geometria },
     src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S' },
-    zonas, zona: principal ? { sigla: principal.sigla, nome: (regra && regra.nome) || principal.nome, regra_cadastrada: !!regra, parametros: p, base_legal: regra ? regra.base_legal : null, observacao: regra ? regra.observacao : null } : null,
-    parametros: V.PARAMETROS, testada,
+    zonas, zona: principal ? { sigla: principal.sigla, nome: (regra && regra.nome) || principal.nome, regra_cadastrada: temRegra, parametros: p, base_legal: regra ? regra.base_legal : null, observacao: regra ? regra.observacao : null } : null,
+    parametros: V.PARAMETROS, via, testada,
     edificacoes: existentes ? { quantidade: existentes.quantidade, projecao_m2: r2(existentes.projecao), construida_estimada_m2: r2(existentes.construida) } : null,
-    edificacao: principal && regra ? V.avaliarEdificacao(lote, existentes, p) : null,
-    parcelamento: principal && regra ? V.avaliarParcelamento(lote, p, n) : null,
+    edificacao: principal && temRegra ? V.avaliarEdificacao(lote, existentes, p) : null,
+    parcelamento: principal && temRegra ? V.avaliarParcelamento(lote, p, n) : null,
     atividades, avisos,
   };
 }

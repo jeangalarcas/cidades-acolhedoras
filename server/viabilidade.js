@@ -40,6 +40,9 @@ function siglaLimpa(v) {
 /** Confere a regra de uma zona. Só entram os parâmetros preenchidos; fora da faixa → erro 400. */
 function conferirRegra(c) {
   if (!c || typeof c !== 'object') throw erro('envie a regra da zona');
+  return { sigla: siglaLimpa(c.sigla), nome: txt(c.nome, 120), parametros: conferirParametros(c), base_legal: txt(c.base_legal, 500), observacao: txt(c.observacao, 1000) };
+}
+function conferirParametros(c) {
   const p = c.parametros && typeof c.parametros === 'object' ? c.parametros : {}, parametros = {};
   for (const d of PARAMETROS) {
     const v = numero(p[d.chave]); if (v == null) continue;
@@ -48,7 +51,15 @@ function conferirRegra(c) {
   }
   if (parametros.coef_aproveitamento_basico != null && parametros.coef_aproveitamento != null && parametros.coef_aproveitamento_basico > parametros.coef_aproveitamento)
     throw erro('o coeficiente de aproveitamento básico não pode ser maior que o máximo');
-  return { sigla: siglaLimpa(c.sigla), nome: txt(c.nome, 120), parametros, base_legal: txt(c.base_legal, 500), observacao: txt(c.observacao, 1000) };
+  return parametros;
+}
+/** o tipo da via como o sistema compara: sem espaço sobrando e em maiúsculas ("Via  Coletora" e "VIA COLETORA" são o mesmo) */
+const classeLimpa = v => (txt(v, 80) || '').toUpperCase() || null;
+/** Confere os parâmetros que mudam na zona para um tipo de via. */
+function conferirVia(c) {
+  if (!c || typeof c !== 'object') throw erro('envie os parâmetros do tipo de via');
+  const classe = classeLimpa(c.classe); if (!classe) throw erro('informe o tipo da via (até 80 caracteres)');
+  return { sigla: siglaLimpa(c.sigla), classe, parametros: conferirParametros(c), base_legal: txt(c.base_legal, 500) };
 }
 /** Código CNAE só com os dígitos ("47.11-3/02" → "4711302"). Tamanho fora de divisão/grupo/classe/subclasse → null. */
 function cnaeLimpo(v) {
@@ -79,7 +90,7 @@ function regraDaAtividade(tabela, cnae) {
 }
 
 /**
- * Viabilidade de edificação. lote: { area, testada (ou null) }; existentes: { projecao, construida } ou null; p: parâmetros da zona.
+ * Viabilidade de edificação. lote: { area, testada (ou null) }; existentes: { quantidade, projecao, construida, pavimentos (o maior; null se nenhuma informa) } ou null; p: parâmetros da zona.
  * Devolve os limites calculados e a conferência do que dá para conferir. Nada é avaliado sem parâmetro cadastrado.
  */
 function avaliarEdificacao(lote, existentes, p) {
@@ -97,6 +108,7 @@ function avaliarEdificacao(lote, existentes, p) {
   if (existentes) {
     if (lim.area_max_projecao_m2 != null) item('taxa_ocupacao_pct', lim.area_max_projecao_m2, r2(existentes.projecao), existentes.projecao <= lim.area_max_projecao_m2 + 0.005, 'área de projeção das edificações cadastradas');
     if (lim.area_max_construida_m2 != null) item('coef_aproveitamento', lim.area_max_construida_m2, r2(existentes.construida), existentes.construida <= lim.area_max_construida_m2 + 0.005, 'área construída estimada das edificações cadastradas');
+    if (tem('pavimentos_max') && existentes.quantidade) item('pavimentos_max', p.pavimentos_max, existentes.pavimentos == null ? null : existentes.pavimentos, existentes.pavimentos == null ? null : existentes.pavimentos <= p.pavimentos_max, 'maior número de pavimentos das edificações cadastradas');
     saldo = { projecao_m2: lim.area_max_projecao_m2 == null ? null : r2(lim.area_max_projecao_m2 - existentes.projecao), construida_m2: lim.area_max_construida_m2 == null ? null : r2(lim.area_max_construida_m2 - existentes.construida),
               ocupacao_atual_pct: A > 0 ? r2(existentes.projecao / A * 100) : null, aproveitamento_atual: A > 0 ? Math.round(existentes.construida / A * 1000) / 1000 : null };
   }
@@ -124,4 +136,4 @@ function avaliarParcelamento(lote, p, n) {
   return o;
 }
 
-module.exports = { PARAMETROS, SITUACOES, MAX_ATIVIDADES, MAX_CONSULTA_CNAE, MAX_LOTES_PRETENDIDOS, numero, siglaLimpa, conferirRegra, cnaeLimpo, cnaeFormatado, conferirAtividades, regraDaAtividade, avaliarEdificacao, avaliarParcelamento };
+module.exports = { PARAMETROS, SITUACOES, MAX_ATIVIDADES, MAX_CONSULTA_CNAE, MAX_LOTES_PRETENDIDOS, numero, siglaLimpa, classeLimpa, conferirRegra, conferirVia, cnaeLimpo, cnaeFormatado, conferirAtividades, regraDaAtividade, avaliarEdificacao, avaliarParcelamento };

@@ -4,6 +4,8 @@
  *    clicar na sigla (ou na linha da legenda) abre a zona. O polígono em si não recebe clique.
  *  • Zonas e regras: lista das zonas do município; para cada sigla, os parâmetros urbanísticos e a tabela de atividades
  *    (CNAE) que o administrador cadastra conforme a lei municipal. O sistema não traz parâmetro nenhum de fábrica.
+ *  • Tipo da via (F161): o administrador diz de que campo do logradouro ele sai (arterial, coletora, local…) e, em cada zona, os parâmetros que mudam para
+ *    cada tipo; na consulta vale o da via mais próxima do lote.
  *  • Consulta de viabilidade de um lote (clicando no mapa ou pela ficha do lote): edificação (limites pelos parâmetros
  *    da zona e conferência com as edificações cadastradas), parcelamento ou desmembramento (quantos lotes cabem pela
  *    área e pela testada mínimas) e atividades econômicas pela CNAE.
@@ -154,9 +156,35 @@ const ViabilidadeCadastro = {
         : '<div class="cdt-aviso">Nenhuma zona cadastrada neste município.</div>') +
       '<div class="cdt-nota"><b>Como incluir os polígonos das zonas:</b> em “Editar / desenhar”, desenhe o polígono ou copie as feições de um arquivo importado (Shapefile ou GeoJSON do zoneamento), selecione e use “Gravar no cadastro” com a camada <b>Zoneamento</b>, informando a sigla. ' +
         'Se o arquivo importado tiver uma coluna “sigla” (ou “zona”), ela é usada quando a sigla fica em branco.</div>' +
+      (r.admin && r.vias ? '<div class="vb-barra"><label>Tipo da via: campo do logradouro com a hierarquia viária<select id="vb-vcampo"><option value="">não usar</option>' + r.vias.campos.map(k => '<option value="' + E(k) + '"' + (k === r.vias.campo ? ' selected' : '') + '>' + E(k.replace(/^atributos\./, '')) + '</option>').join('') + '</select></label>' +
+        '<span id="vb-vtipos" class="cdt-cinza">' + (r.vias.tipos.length ? 'Tipos nos logradouros: ' + r.vias.tipos.slice(0, 12).map(t => E(t.classe) + ' (' + t.trechos + ')').join(', ') + (r.vias.tipos.length > 12 ? '…' : '') : r.vias.campo ? 'Nenhum logradouro tem esse campo preenchido.' : 'Escolha para cadastrar, em cada zona, os parâmetros que mudam conforme a via.') + '</span></div>' : '') +
       (r.admin ? '<div class="vb-barra"><label>Cadastrar a regra de uma sigla<input type="text" id="vb-nova" maxlength="20" placeholder="ex.: ZR1" style="width:120px"></label><button class="cdt-b" id="vb-nova-ok">Abrir</button></div>' : '');
+    const vc = folha.querySelector('#vb-vcampo'); if (vc) vc.onchange = async () => { vc.disabled = true; try { await this._req('PUT', '/zoneamento/vias', { campo: vc.value }); await this.abrirGestao(vc.value ? 'O tipo da via sai do campo “' + vc.value.replace(/^atributos\./, '') + '”.' : 'O tipo da via deixou de ser usado.'); } catch (e) { vc.disabled = false; window.alert(e.message); } };
     folha.querySelectorAll('tr[data-z]').forEach(tr => { tr.onclick = () => this.abrirZona(tr.dataset.z); });
     const nb = folha.querySelector('#vb-nova-ok'); if (nb) nb.onclick = () => { const s = folha.querySelector('#vb-nova').value.trim().toUpperCase(); if (s) this.abrirZona(s); };
+  },
+  /** os parâmetros que mudam na zona conforme o tipo da via; nada quando o tipo da via não é usado */
+  _htmlVias(z, r) {
+    const E = x => this._C().esc(x), vs = z.vias || []; if (!r.vias || !(r.vias.campo || vs.length)) return '';
+    const nome = k => (r.parametros.find(q => q.chave === k) || { rotulo: k });
+    return '<h2>O que muda conforme o tipo da via</h2>' + (r.vias.campo ? '' : '<div class="cdt-aviso">O campo do tipo da via não está escolhido em “Zonas e regras”: estes parâmetros não são usados.</div>') +
+      (vs.length ? '<table class="v" id="vb-vias"><thead><tr><th>Tipo da via</th><th>Parâmetros</th><th>Base legal</th><th></th></tr></thead><tbody>' + vs.map(v => '<tr><td><b>' + E(v.classe) + '</b></td><td>' + Object.keys(v.parametros).map(k => E(nome(k).rotulo) + ': <b>' + this._un(nome(k), v.parametros[k]) + '</b>').join('<br>') + '</td><td>' + E(v.base_legal || '—') + '</td><td>' +
+        (r.admin ? '<button class="cdt-b" data-via="' + E(v.classe) + '">✎</button>' : '') + '</td></tr>').join('') + '</tbody></table>' : '<div class="cdt-nota">Nenhum: em toda via valem os parâmetros da zona.</div>') +
+      (r.admin && r.vias.campo ? '<div class="cdt-acoes"><button class="cdt-b" data-via="">＋ Tipo de via</button></div>' : '');
+  },
+  _formVia(cx, modo, z, r, classe, feito, msg) {
+    const E = x => this._C().esc(x); if (!modo('via:' + classe)) return;
+    const v = (z.vias || []).find(x => x.classe === classe), p = (v && v.parametros) || {}, ja = new Set((z.vias || []).map(x => x.classe));
+    cx.innerHTML = '<div class="vb-form"><label class="vb-larga">Tipo da via *' + (v ? '<input type="text" id="vbf-classe" value="' + E(classe) + '" readonly>' : '<input type="text" id="vbf-classe" maxlength="80" list="vbf-classes" placeholder="como está no logradouro"><datalist id="vbf-classes">' + r.vias.tipos.filter(t => !ja.has(t.classe)).map(t => '<option value="' + E(t.classe) + '">').join('') + '</datalist>') + '</label>' +
+      r.parametros.map(q => '<label>' + E(q.rotulo) + (q.unidade ? ' (' + q.unidade + ')' : '') + '<input type="text" inputmode="decimal" data-p="' + q.chave + '" value="' + (typeof p[q.chave] === 'number' ? String(p[q.chave]).replace('.', ',') : '') + '" placeholder="o da zona"></label>').join('') +
+      '<label class="vb-larga">Base legal<input type="text" id="vbf-vlei" maxlength="500" value="' + E((v && v.base_legal) || '') + '"></label><div class="cdt-nota vb-larga" style="margin:0">Preencha só o que muda: o campo em branco segue o da zona.</div>' +
+      '<div class="cdt-acoes vb-larga"><button class="cdt-b cdt-pri" id="vbf-ok">Gravar</button>' + (v ? '<button class="cdt-b" id="vbf-tirar">🗑 Apagar este tipo de via</button>' : '') + '<button class="cdt-b" id="vbf-nao">Cancelar</button></div></div>';
+    const q = i => cx.querySelector(i), gravar = async (par, texto) => {
+      const c = q('#vbf-classe').value.trim(); if (!c) return msg('Informe o tipo da via.', true); if (!v && ja.has(c.replace(/\s+/g, ' ').toUpperCase())) return msg('Este tipo de via já está na lista: altere a linha dele.', true);
+      q('#vbf-ok').disabled = true; try { await this._req('PUT', '/zoneamento/regra-via', { sigla: z.sigla, classe: c, parametros: par, base_legal: q('#vbf-vlei').value }); await feito(texto); } catch (e) { q('#vbf-ok').disabled = false; msg(e.message, true); }
+    };
+    q('#vbf-ok').onclick = () => { const par = {}; cx.querySelectorAll('[data-p]').forEach(i => { if (i.value.trim() !== '') par[i.dataset.p] = i.value.trim(); }); return Object.keys(par).length ? gravar(par, 'Parâmetros do tipo de via gravados.') : msg('Preencha pelo menos um parâmetro.', true); };
+    q('#vbf-nao').onclick = () => modo('via:' + classe); if (v) q('#vbf-tirar').onclick = () => gravar({}, 'Tipo de via apagado.');
   },
   async abrirZona(sigla, fid, aviso) {
     const C = this._C(), E = x => C.esc(x), N = (v, c) => C.num(v, c);
@@ -173,6 +201,7 @@ const ViabilidadeCadastro = {
         '<tr><th>Base legal</th><td>' + (z.regra && z.regra.base_legal ? E(z.regra.base_legal) : '—') + '</td></tr><tr><th>Observação</th><td>' + (z.regra && z.regra.observacao ? E(z.regra.observacao) : '—') + '</td></tr>' +
         (z.regra ? '<tr><th>Atualizada em</th><td>' + E(new Date(z.regra.atualizado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + (z.regra.atualizado_por ? ' · ' + E(z.regra.atualizado_por) : '') + '</td></tr>' : '') + '</table>' +
       '<h2>Parâmetros urbanísticos</h2><table class="id" id="vb-par">' + r.parametros.map(q => '<tr><th style="width:40%">' + E(q.rotulo) + '</th><td>' + (typeof p[q.chave] === 'number' ? '<b>' + this._un(q, p[q.chave]) + '</b>' : '<span style="color:#666">não cadastrado</span>') + '</td></tr>').join('') + '</table>' +
+      this._htmlVias(z, r) +
       '<h2>Atividades econômicas (CNAE) — ' + at.atividades.length + '</h2>' +
       (at.atividades.length ? '<table class="v" id="vb-atv"><thead><tr><th>CNAE</th><th>Descrição</th><th>Situação</th><th>Condição</th></tr></thead><tbody>' +
           at.atividades.map(a => '<tr><td class="g">' + E(this._fmtCnae(a.cnae)) + '</td><td>' + E(a.descricao || '—') + '</td><td>' + this._chip(a.situacao) + '</td><td>' + E(a.condicao || '—') + '</td></tr>').join('') + '</tbody></table>' +
@@ -201,6 +230,7 @@ const ViabilidadeCadastro = {
         concluir: async gravou => { if (!gravou) return modo('par'); await this.recarregar(); await this.abrirZona(sigla, fid, 'Parâmetros gravados.'); },
       });
     };
+    folha.querySelectorAll('[data-via]').forEach(b => { b.onclick = () => this._formVia(cx, modo, z, r, b.dataset.via, (t, o) => this.recarregar().then(() => this.abrirZona(sigla, fid, t)), msg); });
     if (g('vb-ed-atv')) g('vb-ed-atv').onclick = () => {
       if (!modo('atv')) return;
       const SITS = { permitido: 'permitido', permissivel: 'permissivel', 'permissível': 'permissivel', proibido: 'proibido' };
@@ -399,7 +429,7 @@ const ViabilidadeCadastro = {
     const naoCad = '<span style="color:#666">não cadastrado</span>';
     const efeito = { taxa_ocupacao_pct: () => 'projeção máxima de <b>' + N(L2.area_max_projecao_m2, 2) + ' m²</b>', coef_aproveitamento: () => 'área construída máxima de <b>' + N(L2.area_max_construida_m2, 2) + ' m²</b>',
                      taxa_permeabilidade_pct: () => 'área permeável mínima de <b>' + N(L2.area_permeavel_min_m2, 2) + ' m²</b>' };
-    const conf = k => { const c = ed && ed.conferencia.find(x => x.chave === k); return c ? this._chip(c.situacao) + ' <span style="color:#444">' + E(c.texto) + ': ' + (c.encontrado == null ? 'sem medida' : N(c.encontrado, 2) + (k === 'testada_minima_m' ? ' m' : ' m²')) + '</span>' : ''; };
+    const conf = k => { const c = ed && ed.conferencia.find(x => x.chave === k); return c ? this._chip(c.situacao) + ' <span style="color:#444">' + E(c.texto) + ': ' + (c.encontrado == null ? 'sem medida' : N(c.encontrado, k === 'pavimentos_max' ? 0 : 2) + (k === 'testada_minima_m' ? ' m' : k === 'pavimentos_max' ? '' : ' m²')) + '</span>' : ''; };
     const tes = v.testada.valor_m == null ? '<span style="color:#8f2f00">não obtida</span>' : '<b>' + N(v.testada.valor_m, 2) + ' m</b> ' + (v.testada.origem === 'bic' ? '(BIC do lote)' : '(estimada pela geometria' + (v.testada.logradouro ? ', sobre o eixo de ' + E(v.testada.logradouro) : '') + ')');
     return '<div class="doc"><p style="text-align:center;margin:0;font-size:13px"><b>' + (mun ? 'PREFEITURA MUNICIPAL DE ' + E(mun.toUpperCase()) + (v.municipio.uf ? ' — ' + E(v.municipio.uf) : '') : 'PREFEITURA MUNICIPAL') + '</b></p>' +
       '<h1 style="margin-top:10px">CONSULTA PRÉVIA DE VIABILIDADE' + (v.emissao ? ' Nº ' + E(v.emissao.numero) : '') + '</h1>' +
@@ -409,15 +439,17 @@ const ViabilidadeCadastro = {
         '<tr><th>Inscrição</th><td colspan="3">' + E(v.lote.inscricao || '—') + '</td></tr>' +
         '<tr><th>Área</th><td><b>' + N(v.lote.area_m2, 2) + ' m²</b></td><th>Perímetro</th><td>' + N(v.lote.perimetro_m, 2) + ' m</td></tr>' +
         '<tr><th>Testada</th><td colspan="3">' + tes + '</td></tr>' +
+        (v.via ? '<tr><th>Via da frente</th><td colspan="3">' + E(v.via.nome) + ' — ' + (v.via.classe ? E(v.via.classe) : 'tipo não informado no cadastro') + '</td></tr>' : '') +
         '<tr><th>Ponto interno</th><td colspan="3">' + N(v.lote.lat, 6) + ', ' + N(v.lote.lon, 6) + ' (SIRGAS 2000)</td></tr></table>' +
         '<div class="croqui bloco">' + this._croqui(v) + '<div style="font-size:9.5px;color:#444">Esboço do contorno do lote, sem escala.</div></div></div>' +
       '<h2>Zoneamento</h2>' + (v.zonas.length ? '<table class="id" id="vbd-zonas"><tr><th>Zona</th><th style="width:auto">Nome</th><th>Área dentro do lote</th><th>Parte do lote</th></tr>' +
           v.zonas.map((x, i) => '<tr><td><b>' + E(x.sigla) + '</b>' + (i === 0 && v.zonas.length > 1 ? ' (considerada)' : '') + '</td><td>' + E((i === 0 && z.nome) || x.nome || '—') + '</td><td>' + N(x.area_m2, 2) + ' m²</td><td>' + N(x.pct, 1) + '%</td></tr>').join('') + '</table>' +
+          (v.via && v.via.parametros.length ? '<p class="txt" id="vbd-via" style="margin-top:4px"><b>Tipo da via:</b> em ' + E(v.via.classe) + ', a zona tem parâmetros próprios' + (v.via.base_legal ? ' (' + E(v.via.base_legal) + ')' : '') + '.</p>' : '') +
           (z.base_legal ? '<p class="txt" style="margin-top:4px"><b>Base legal informada no cadastro da zona:</b> ' + E(z.base_legal) + '</p>' : '') + (z.observacao ? '<p class="txt" style="margin-top:2px"><b>Observação da zona:</b> ' + E(z.observacao) + '</p>' : '')
         : '<p class="txt"><b>O lote não está dentro de nenhuma zona cadastrada.</b></p>') +
       (z ? '<h2>Parâmetros urbanísticos da zona ' + E(z.sigla) + ' e resultado para este lote</h2>' +
         (z.regra_cadastrada ? '<table class="id" id="vbd-par"><tr><th style="width:34%">Parâmetro</th><th style="width:18%">Valor da zona</th><th style="width:auto">Para este lote</th></tr>' +
-          v.parametros.map(q => '<tr><th style="width:34%">' + E(q.rotulo) + '</th><td>' + (tem(q.chave) ? '<b>' + this._un(q, p[q.chave]) + '</b>' : naoCad) + '</td><td>' +
+          v.parametros.map(q => '<tr><th style="width:34%">' + E(q.rotulo) + '</th><td>' + (tem(q.chave) ? '<b>' + this._un(q, p[q.chave]) + '</b>' + (v.via && v.via.parametros.includes(q.chave) ? '<br><span style="color:#444">pelo tipo da via</span>' : '') : naoCad) + '</td><td>' +
             (tem(q.chave) ? [efeito[q.chave] ? efeito[q.chave]() : '', conf(q.chave)].filter(Boolean).join(' &nbsp; ') || '<span style="color:#666">informativo (não é conferido pelo sistema)</span>' : '<span style="color:#666">não avaliado</span>') + '</td></tr>').join('') + '</table>'
           : '<p class="txt"><b>A zona ainda não tem parâmetros cadastrados</b>: a consulta mostra só as medidas do lote.</p>') : '') +
       (ed ? '<h2>Edificação</h2>' + (v.edificacoes ? '<table class="id" id="vbd-edif"><tr><th>Edificações cadastradas no lote</th><td>' + v.edificacoes.quantidade + '</td><th>Projeção somada</th><td>' + N(v.edificacoes.projecao_m2, 2) + ' m²</td></tr>' +

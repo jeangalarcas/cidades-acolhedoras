@@ -14,6 +14,18 @@ test('número: aceita vírgula ou ponto decimal; vazio é "não informado"; text
   for (const ruim of ['1.234,5', 'abc', '-3', '1e3', '12m', Infinity]) assert.ok(Number.isNaN(V.numero(ruim)), String(ruim));
 });
 
+test('tipo da via: nome normalizado, só os parâmetros preenchidos e as mesmas faixas da zona', () => {
+  assert.strictEqual(V.classeLimpa('  via   coletora '), 'VIA COLETORA'); assert.strictEqual(V.classeLimpa('   '), null); assert.strictEqual(V.classeLimpa(null), null);
+  assert.deepStrictEqual(V.conferirVia({ sigla: ' zr1 ', classe: ' via coletora', parametros: { pavimentos_max: '4', taxa_ocupacao_pct: '', estranho: 1 }, base_legal: 'Lei de teste' }), { sigla: 'ZR1', classe: 'VIA COLETORA', parametros: { pavimentos_max: 4 }, base_legal: 'Lei de teste' });
+  assert.throws(() => V.conferirVia({ sigla: 'ZR1', parametros: { pavimentos_max: 4 } }), /tipo da via/); assert.throws(() => V.conferirVia({ sigla: 'ZR1', classe: 'x', parametros: { taxa_ocupacao_pct: 120 } }), /Taxa de ocupação/); assert.throws(() => V.conferirVia(null), /tipo de via/);
+});
+
+test('número de pavimentos: confere o maior das edificações; sem o dado, não é avaliado; sem edificação, não aparece', () => {
+  const item = (existentes, max = 3) => V.avaliarEdificacao({ area: 300, testada: 10 }, existentes, { pavimentos_max: max }).conferencia.find(c => c.chave === 'pavimentos_max');
+  const e = (quantidade, pavimentos) => ({ quantidade, pavimentos, projecao: 0, construida: 0 });
+  assert.strictEqual(item(e(2, 4)).situacao, 'nao_atende'); assert.strictEqual(item(e(1, 3)).situacao, 'atende'); assert.strictEqual(item(e(1, null)).situacao, 'sem_dado'); assert.strictEqual(item(e(0, null)), undefined);
+});
+
 test('regra da zona: só entram os parâmetros preenchidos; fora da faixa é recusado', () => {
   const r = V.conferirRegra({ sigla: ' zr1 ', nome: '  Zona   Residencial 1 ', parametros: { taxa_ocupacao_pct: '60', coef_aproveitamento: '1,5', recuo_frontal_m: '', pavimentos_max: 4, campo_estranho: 9 }, base_legal: 'Lei de teste' });
   assert.deepStrictEqual(r, { sigla: 'ZR1', nome: 'Zona Residencial 1', parametros: { taxa_ocupacao_pct: 60, coef_aproveitamento: 1.5, pavimentos_max: 4 }, base_legal: 'Lei de teste', observacao: null });
