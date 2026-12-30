@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Geoportal — SGA Cidades Acolhedoras</title>
+  <link rel="icon" type="image/png" href="/app/icon-192.png">
+  <!-- Geoportal da IDE municipal (F012; Nova Prata NP55): camadas, serviços, downloads, metadados, documentos, tutorial e documentação. Tudo o que vem do servidor entra como texto. -->
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1b2a22; background: #f4f7f5; }
+    header { background: #1d3b2f; color: #fff; padding: 18px 16px 12px; } header div, main { max-width: 980px; margin: 0 auto; } h1 { font-size: 22px; margin: 0 0 4px; } header p { margin: 0; color: #cfe3d9; font-size: 14px; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 10px; } nav a { color: #bfe6d3; font-size: 14px; } main { padding: 16px; } a { color: #1d6b4a; }
+    section { background: #fff; border: 1px solid #dbe3df; border-radius: 8px; padding: 14px 16px; margin: 0 0 14px; } h2 { font-size: 18px; margin: 0 0 8px; } h3 { font-size: 15.5px; margin: 0; } h4 { font-size: 13.5px; margin: 12px 0 4px; } p { margin: 0 0 8px; }
+    .camada { border-top: 1px solid #e6ece9; padding: 12px 0; } .camada:first-of-type { border-top: 0; } .det { color: #55606a; font-size: 13px; margin: 2px 0 6px; } .baixar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+    .bt, button { display: inline-block; font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid #1d6b4a; background: #fff; color: #1d6b4a; text-decoration: none; cursor: pointer; } .bt.pri { background: #1d6b4a; color: #fff; } a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid #f2a900; outline-offset: 2px; }
+    summary { cursor: pointer; font-size: 13.5px; color: #1d6b4a; padding: 3px 0; } dl { display: grid; grid-template-columns: minmax(110px, 190px) 1fr; gap: 4px 12px; margin: 6px 0; font-size: 13.5px; } dt { color: #55606a; } dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+    .linha { display: flex; gap: 8px; } input { flex: 1; min-width: 0; font: 13px ui-monospace, Consolas, monospace; padding: 7px 8px; border: 1px solid #c9d3ce; border-radius: 6px; } code { font: 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; } ol { margin: 4px 0 8px; padding-left: 22px; } #aviso { padding: 40px 16px; text-align: center; }
+    @media (max-width: 560px) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 6px; } }
+  </style>
+</head>
+<body>
+  <header><div><h1 id="titulo">Geoportal</h1><p id="sub">Carregando…</p><nav id="menu" hidden></nav></div></header>
+  <main id="corpo"></main>
+  <script>
+  (function () {
+    const API = window.SGA_API || 'https://sga-api-1705.onrender.com', m = new URLSearchParams(location.search).get('m') || '', $ = id => document.getElementById(id);
+    const el = (tag, txt, ...filhos) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; e.append(...filhos.filter(x => x != null)); return e; }, com = (e, o) => { Object.assign(e, o); return e; }, link = (txt, href, o) => com(el('a', txt), Object.assign({ href }, o));
+    const num = n => Number(n).toLocaleString('pt-BR'), dia = t => (t ? new Date(t.length === 10 ? t + 'T12:00:00' : t).toLocaleDateString('pt-BR') : null), lista = (...i) => el('ol', null, ...i.map(x => (x instanceof Node ? x : el('li', x))));
+    const secao = (id, titulo, ...filhos) => { const s = com(el('section', null, el('h2', titulo), ...filhos), { id }); $('corpo').append(s); $('menu').append(link(titulo, '#' + id)); return s; }, defs = pares => el('dl', null, ...pares.filter(p => p[1] != null && p[1] !== '' && p[1].length !== 0).flatMap(([a, b]) => [el('dt', a), el('dd', Array.isArray(b) ? b.join(', ') : String(b))]));
+    const FORMATOS = [['GeoJSON', 'application/json&COUNT=30000', 'geojson'], ['Shapefile', 'SHAPE-ZIP'], ['KML', 'KML'], ['CSV', 'CSV'], ['GML', 'GML32&COUNT=30000', 'gml']];
+    function camada(c, g) {
+      const wfs = f => g.servico + '?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=' + encodeURIComponent(c.nome) + '&OUTPUTFORMAT=' + f, d = com(el('div', null, el('h3', c.titulo)), { className: 'camada', id: 'c-' + c.nome }), md = c.metadados, grande = c.feicoes > 30000;
+      d.append(com(el('p', [num(c.feicoes) + (c.feicoes === 1 ? ' feição' : ' feições'), dia(c.atualizado_em) && 'atualizada em ' + dia(c.atualizado_em), md.categoria].filter(Boolean).join(' · ')), { className: 'det' })); if (md.resumo) d.append(el('p', md.resumo));
+      if (c.feicoes) d.append(com(el('div', null, el('span', 'Baixar:'), ...FORMATOS.map(([n, f, ext]) => com(link(n, wfs(f), { className: 'bt' }), ext ? { onclick: ev => { ev.preventDefault(); baixar(ev.currentTarget, c, ext); } } : {}))), { className: 'baixar' }));
+      if (grande) d.append(com(el('p', 'Camada com mais de 30.000 feições: o arquivo inteiro não sai de uma vez. Use o WFS, por área.'), { className: 'det' }));
+      const x = el('details', null, el('summary', 'Metadados e campos'), defs([['Responsável', md.responsavel], ['E-mail', md.email], ['Telefone', md.telefone], ['Data', md.data && dia(md.data) + ' (' + md.data_tipo.toLowerCase() + ')'], ['Situação', md.situacao], ['Atualização', md.frequencia], ['Escala', md.escala && '1:' + num(md.escala)], ['Origem dos dados', md.linhagem], ['Palavras-chave', md.palavras], ['Restrição de uso', md.restricao], ['Condições de uso', md.uso],
+        ['Abrangência', c.caixa && 'oeste ' + c.caixa[0].toFixed(5) + ', sul ' + c.caixa[1].toFixed(5) + ', leste ' + c.caixa[2].toFixed(5) + ', norte ' + c.caixa[3].toFixed(5)], ['Referência', 'SIRGAS 2000 (EPSG:4674)'], ['Nome no serviço', c.nome], ['Campos', c.campos.length ? c.campos.map(k => k.rotulo + (k.rotulo === k.nome ? '' : ' (' + k.nome + ')')) : 'só o desenho']]));
+      x.append(md.completo ? link('Metadado em XML (Perfil MGB 2.0)', API + '/api/geoportal/' + m + '/metadados/' + c.nome + '.xml?baixar=1', { className: 'bt' }) : com(el('p', 'O metadado em XML sai quando o município completar as informações.'), { className: 'det' })); d.append(x); return d;
+    }
+    /** o navegador não baixa pelo endereço o que o servidor manda para abrir na tela: aqui vira arquivo */
+    async function baixar(b, c, ext) {
+      const t = b.textContent; b.textContent = 'Baixando…';
+      try { const r = await fetch(b.href); if (!r.ok) throw new Error('erro ' + r.status); const u = URL.createObjectURL(await r.blob()), a = link('', u, { download: c.nome + '.' + ext }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); b.textContent = t; }
+      catch (e) { b.textContent = t + ': falhou, tente de novo'; }
+    }
+    function montar(g) {
+      const nome = g.nome || 'Município ' + g.cod_ibge, consulta = 'consulta.html?m=' + m; $('titulo').textContent = 'Geoportal · ' + nome; document.title = 'Geoportal — ' + nome; $('sub').textContent = 'Dados geográficos abertos do município: ver no mapa, baixar e usar em outros programas.'; $('menu').hidden = false;
+      if (g.consulta) secao('mapa', 'Mapa', el('p', 'O mapa do município, com os lotes, a pesquisa e as camadas publicadas. Na primeira vez, é preciso aceitar os termos de uso.'), link('Abrir o mapa', consulta, { className: 'bt pri' }));
+      secao('camadas', 'Camadas e downloads', ...(g.camadas.length ? g.camadas.map(c => camada(c, g)) : [el('p', 'Nenhuma camada disponível no momento.')]));
+      if (g.consulta && g.documentos.length) secao('documentos', 'Documentos', el('p', 'Estes documentos são gerados na hora, em PDF, para o imóvel ou a feição escolhida no mapa:'), el('ul', null, ...g.documentos.map(d => el('li', d))), lista('Abra o mapa e aceite os termos.', 'Pesquise a inscrição ou clique no lote.', 'Na ficha, clique no botão do documento.'), link('Emitir no mapa', consulta, { className: 'bt pri' }));
+      const url = com(el('input'), { readOnly: true, value: g.servico, id: 'servico' }); url.setAttribute('aria-label', 'Endereço dos geosserviços'); const cop = com(el('button', 'Copiar'), { onclick: async () => { try { await navigator.clipboard.writeText(url.value); cop.textContent = 'Copiado'; } catch (_) { url.select(); cop.textContent = 'Use Ctrl+C'; } } });
+      secao('servicos', 'Geosserviços', el('p', 'Um endereço só, para WMS (imagens) e WFS (feições), sem usuário e senha:'), com(el('div', null, url, cop), { className: 'linha' }), com(el('p', null, link('Capacidades do WMS', g.servico + '?SERVICE=WMS&REQUEST=GetCapabilities', { target: '_blank', rel: 'noopener' }), ' · ', link('Capacidades do WFS', g.servico + '?SERVICE=WFS&REQUEST=GetCapabilities', { target: '_blank', rel: 'noopener' })), { style: 'margin-top:8px' }));
+      secao('tutorial', 'Como usar', el('h4', 'Baixar uma camada'), lista('Em “Camadas e downloads”, escolha o formato: Shapefile para programas de SIG, KML para o Google Earth, CSV para planilhas e GeoJSON para sistemas.', 'O Shapefile vem em um arquivo .zip: extraia antes de abrir.'),
+        el('h4', 'Usar no QGIS, sempre atualizado'), lista('No menu Camada, escolha Adicionar camada e depois Adicionar camada WMS/WMTS (imagem) ou Adicionar camada WFS (feições).', 'Clique em Nova conexão, dê um nome e cole o endereço dos geosserviços.', 'Clique em Conectar, escolha a camada e clique em Adicionar.'),
+        el('h4', 'Usar no ArcGIS Pro'), lista('Na faixa Inserir, em Conexões, escolha Servidor e depois Novo servidor WMS ou Novo servidor WFS.', 'Cole o endereço dos geosserviços e clique em OK.', 'No painel Catálogo, em Servidores, arraste a camada para o mapa.'),
+        el('h4', 'Abrir o CSV em uma planilha'), lista('Abra o arquivo: as colunas são separadas por ponto e vírgula.', 'A última coluna, geom_wkt, tem o desenho em texto (WKT); se não for usar, apague.'));
+      secao('documentacao', 'Documentação técnica', defs([['WMS', '1.3.0 e 1.1.1: GetCapabilities, GetMap (PNG e JPEG), GetFeatureInfo e GetLegendGraphic'], ['WFS', '2.0.0 e 1.1.0: GetCapabilities, DescribeFeatureType e GetFeature, com BBOX, FILTER, RESOURCEID, COUNT e STARTINDEX; só leitura'], ['Formatos', 'GeoJSON, GML 3.2 e 3.1.1, Shapefile, KML e CSV'], ['Coordenadas', 'SIRGAS 2000 (EPSG:4674), UTM 17S a 25S (EPSG:31977 a 31985), WGS 84 (EPSG:4326) e Web Mercator (EPSG:3857)'], ['Metadados', 'Perfil MGB 2.0 (ISO 19115-1:2014), em XML ISO 19115-3']]), el('p', null, link('Detalhes dos geosserviços e da API de integração', 'api-integracao.html#geosservicos')));
+      if (g.contato.organizacao || g.contato.email || g.contato.telefone) secao('contato', 'Contato', defs([['Responsável', g.contato.organizacao], ['E-mail', g.contato.email], ['Telefone', g.contato.telefone]]));
+      if (location.hash) { const a = document.getElementById(decodeURIComponent(location.hash.slice(1))); if (a) a.scrollIntoView(); }
+    }
+    const aviso = t => { $('sub').textContent = ''; $('corpo').append(com(el('p', t), { id: 'aviso' })); };
+    if (!/^\d{7}$/.test(m)) return aviso('Endereço incompleto: falta o município (m=código IBGE).');
+    fetch(API + '/api/geoportal/' + m).then(async r => { const j = await r.json().catch(() => null); if (!r.ok || !j) throw new Error((j && j.erro) || 'erro ' + r.status); return j; }).then(montar).catch(e => aviso('Geoportal indisponível: ' + e.message + '.'));
+  })();
+  </script>
+</body>
+</html>
