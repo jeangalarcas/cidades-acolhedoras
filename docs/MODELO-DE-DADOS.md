@@ -586,6 +586,24 @@ Cadastro — parâmetros urbanísticos de cada zona, digitados pelo administrado
 - Único: `UNIQUE (cod_ibge, sigla)`
 - Chave: `PRIMARY KEY (id)`
 
+### `cad_zona_vias`
+
+Viabilidade: parâmetros da zona que mudam conforme o tipo da via (SGA, F161)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `cod_ibge` | integer | sim |
+| `sigla` | text | sim |
+| `classe` | text | sim |
+| `parametros` | jsonb | sim |
+| `base_legal` | text |  |
+| `atualizado_por_email` | text |  |
+| `atualizado_em` | timestamp with time zone | sim |
+
+- Único: `UNIQUE (cod_ibge, sigla, classe)`
+- Chave: `PRIMARY KEY (id)`
+
 ### `cad_zonas`
 
 Cadastro — polígonos do zoneamento municipal (SGA)
@@ -3512,6 +3530,19 @@ Configuração — projeto por município: nome, status, descrição, URL, acess
 | `atualizado_em` | timestamp with time zone | sim |
 
 - Único: `UNIQUE (apelido)`
+- Chave: `PRIMARY KEY (cod_ibge)`
+
+### `cfg_vias`
+
+Viabilidade: o campo do logradouro que diz o tipo da via (SGA, F161)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_ibge` | integer | sim |
+| `campo` | text | sim |
+| `atualizado_por_email` | text |  |
+| `atualizado_em` | timestamp with time zone | sim |
+
 - Chave: `PRIMARY KEY (cod_ibge)`
 
 ## Avisos no celular

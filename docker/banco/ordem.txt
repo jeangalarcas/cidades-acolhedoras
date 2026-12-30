@@ -77,3 +77,4 @@
 2026-12-30_confrontantes.sql
 2026-12-30_elevacao.sql
 2026-12-30_edificacao_pessoas_consultas.sql
+2026-12-30_viabilidade_vias.sql
