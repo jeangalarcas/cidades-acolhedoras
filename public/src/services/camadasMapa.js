@@ -583,14 +583,23 @@ const CamadasMapa = {
     const carregada = this._feicoes(c).length > 0;
     return '<div class="cm-caixa" id="cm-exp">' +
       (carregada ? '' : '<div class="cm-nota">A camada ainda não foi carregada; ela será lida ao exportar.</div>') +
-      '<label>Formato <select id="cm-fmt"><option value="geojson">GeoJSON</option><option value="kml">KML</option><option value="shp">Shapefile (.zip)</option>' +
+      '<label>Formato <select id="cm-fmt" onchange="CamadasMapa._opDxf()"><option value="geojson">GeoJSON</option><option value="kml">KML</option><option value="shp">Shapefile (.zip)</option>' +
       '<option value="dxf">DXF</option><option value="xlsx">Atributos em XLSX</option><option value="csv">Atributos em CSV</option></select></label>' +
-      '<label>Sistema de referência <select id="cm-src">' + Object.keys(this.SRC).map(k => '<option value="' + k + '">' + this.SRC[k].nome + '</option>').join('') + '</select></label>' +
+      '<label>Sistema de referência <select id="cm-src" onchange="CamadasMapa._opDxf()">' + Object.keys(this.SRC).map(k => '<option value="' + k + '">' + this.SRC[k].nome + '</option>').join('') + '</select></label>' +
       '<label style="justify-content:flex-start"><input type="checkbox" id="cm-vis" ' + (c.tipo === 'oficial' ? 'checked' : '') + '> Só as feições da área visível</label>' +
       (campos.length ? 'Atributos:<div class="cm-attrs">' + campos.map(k => '<label><input type="checkbox" class="cm-at" value="' + E(k) + '" checked> ' + E(k) + '</label>').join('') + '</div>' : '') +
+      '<div id="cm-dxf" hidden><div class="cm-nota" id="cm-dxf-n">Medidas, azimutes e textos no desenho pedem um sistema em metros: escolha o UTM do município.</div><fieldset id="cm-dxf-f" style="border:0;padding:0;margin:0">' +
+        '<label style="justify-content:flex-start"><input type="checkbox" id="cm-dxf-med"> Medidas dos lados (camada MEDIDAS)</label><label style="justify-content:flex-start"><input type="checkbox" id="cm-dxf-az"> Azimutes dos lados (camada AZIMUTES)</label>' +
+        '<label style="justify-content:flex-start"><input type="checkbox" id="cm-dxf-atr"> Atributos marcados, como texto (uma camada para cada)</label><label>Altura do texto (m) <input type="number" id="cm-dxf-h" value="1" min="0.1" max="100" step="0.1" style="width:70px"></label></fieldset></div>' +
       '<div class="cm-nota">KML sai sempre em WGS 84. No Shapefile, os nomes dos campos têm até 10 caracteres.</div>' +
       (c.tipo === 'cadastro' ? '<div class="cm-nota">No cadastro, a exportação leva as feições carregadas na área do mapa.</div>' : '') +
       '<button class="cm-b" onclick="CamadasMapa.exportar(' + a + ')">⬇ Baixar</button> <span id="cm-exp-msg" class="cm-nota"></span></div>';
+  },
+
+  /** F118: medidas, azimutes e atributos no DXF, só em sistema plano */
+  _opDxf() {
+    const g = i => document.getElementById(i), dxf = g('cm-fmt').value === 'dxf', plano = !this.SRC[g('cm-src').value].geo;
+    g('cm-dxf').hidden = !dxf; g('cm-dxf-n').hidden = plano; g('cm-dxf-f').disabled = !plano;
   },
 
   /* ── exportação ─────────────────────────────────────────────────────── */
@@ -627,6 +636,7 @@ const CamadasMapa = {
     const op = { formato: document.getElementById('cm-fmt').value, src: document.getElementById('cm-src').value,
       soVisivel: document.getElementById('cm-vis').checked, campos: [...document.querySelectorAll('#cm-exp .cm-at')].filter(x => x.checked).map(x => x.value) };
     if (!document.querySelector('#cm-exp .cm-at')) op.campos = null;
+    if (op.formato === 'dxf' && !this.SRC[op.src].geo) { const v = i => document.getElementById(i).checked; op.dxf = { medidas: v('cm-dxf-med'), azimutes: v('cm-dxf-az'), textos: v('cm-dxf-atr'), altura: Number(document.getElementById('cm-dxf-h').value.replace(',', '.')) }; }
     try {
       msg('Preparando…');
       const r = await this.gerar(id, op);
@@ -647,7 +657,7 @@ const CamadasMapa = {
       return fim(new Blob([JSON.stringify(gj)], { type: 'application/geo+json' }), '.geojson');
     }
     if (op.formato === 'kml') return fim(new Blob([this._kml(d.feicoes, base)], { type: 'application/vnd.google-earth.kml+xml' }), '.kml');
-    if (op.formato === 'dxf') return fim(new Blob([this._dxf(d.feicoes, base)], { type: 'application/dxf' }), '_' + d.cod.replace(':', '') + '.dxf');
+    if (op.formato === 'dxf') return fim(new Blob([DxfEscrita.bytes(this._dxf(d, base, op))], { type: 'application/dxf' }), '_' + d.cod.replace(':', '') + '.dxf');
     if (op.formato === 'csv' || op.formato === 'xlsx') {
       const cols = op.campos || [...new Set(d.feicoes.flatMap(f => Object.keys(f.properties)))];
       if (op.formato === 'csv') {
@@ -687,6 +697,10 @@ const CamadasMapa = {
     throw new Error('formato desconhecido');
   },
 
+  _dxf(d, base, op) {
+    const x = op.dxf || {}, plano = !d.src.geo; if (x.altura != null && !(x.altura >= 0.1 && x.altura <= 100)) throw new Error('a altura do texto tem de ser de 0,1 a 100 m');
+    return DxfEscrita.camadas(d.feicoes, base, { graus: !plano, medidas: plano && x.medidas, azimutes: plano && x.azimutes, altura: x.altura, atributos: plano && x.textos ? op.campos || [...new Set(d.feicoes.flatMap(f => Object.keys(f.properties)))] : [] });
+  },
   _kml(fs, nome) {
     const E = s => String(s == null ? '' : s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     const cs = co => co.map(p => p[0] + ',' + p[1] + ',0').join(' ');
@@ -704,31 +718,6 @@ const CamadasMapa = {
       fs.map(f => { const p = f.properties, k = Object.keys(p), rot = p.nome || p.NM_BAIRRO || p.NM_MUN || p.NOME || p.name || (k.length ? p[k[0]] : '');
         return '<Placemark><name>' + E(rot) + '</name><ExtendedData>' + k.map(x => '<Data name="' + E(x).replace(/"/g, '&quot;') + '"><value>' + E(p[x]) + '</value></Data>').join('') +
           '</ExtendedData>' + g(f.geometry) + '</Placemark>'; }).join('\n') + '\n</Document></kml>\n';
-  },
-
-  // DXF R12 (ASCII): pontos como POINT, linhas e anéis como POLYLINE (anel fechado = 70/1)
-  _dxf(fs, nome) {
-    const cam = (nome || 'CAMADA').toUpperCase().replace(/[^A-Z0-9_$-]/g, '_').slice(0, 31) || 'CAMADA';
-    const o = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '0', 'ENDSEC',
-      '0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LAYER', '70', '1', '0', 'LAYER', '2', cam, '70', '0', '62', '7', '6', 'CONTINUOUS', '0', 'ENDTAB', '0', 'ENDSEC',
-      '0', 'SECTION', '2', 'ENTITIES'];
-    const n = v => String(Math.round(v * 1e6) / 1e6);
-    const ponto = p => o.push('0', 'POINT', '8', cam, '10', n(p[0]), '20', n(p[1]), '30', '0');
-    const poli = (co, fechada) => {
-      let v = co;
-      if (fechada && v.length > 1 && v[0][0] === v[v.length - 1][0] && v[0][1] === v[v.length - 1][1]) v = v.slice(0, -1);
-      if (v.length < 2) return;
-      o.push('0', 'POLYLINE', '8', cam, '66', '1', '70', fechada ? '1' : '0');
-      v.forEach(p => o.push('0', 'VERTEX', '8', cam, '10', n(p[0]), '20', n(p[1]), '30', '0'));
-      o.push('0', 'SEQEND', '8', cam);
-    };
-    fs.forEach(f => { const ge = f.geometry, c = ge.coordinates;
-      if (ge.type === 'Point') ponto(c); else if (ge.type === 'MultiPoint') c.forEach(ponto);
-      else if (ge.type === 'LineString') poli(c, false); else if (ge.type === 'MultiLineString') c.forEach(l => poli(l, false));
-      else if (ge.type === 'Polygon') c.forEach(r => poli(r, true)); else if (ge.type === 'MultiPolygon') c.forEach(pg => pg.forEach(r => poli(r, true)));
-    });
-    o.push('0', 'ENDSEC', '0', 'EOF');
-    return o.join('\r\n') + '\r\n';
   },
 
   /* ── mapa base: ajustes de imagem e comparador ──────────────────────── */

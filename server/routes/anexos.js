@@ -1,7 +1,7 @@
 /**
  * SGA — Anexos do cadastro imobiliário (server/routes/anexos.js)
  *
- *   GET    /api/cadastro/:ibge/anexos?camada=&id=     usuário logado → anexos de uma feição; sem filtro, todos (árvore de arquivos)
+ *   GET    /api/cadastro/:ibge/anexos?camada=&id=     usuário logado → anexos de uma feição; sem filtro, todos (árvore de arquivos). No logradouro, os de todos os trechos de mesmo nome
  *   GET    /api/cadastro/:ibge/anexo/:aid/link        usuário logado → endereço assinado de 10 minutos para abrir o arquivo (?baixar=1: para baixar com o nome original)
  *   POST   /api/cadastro/:ibge/anexos                 só admin · multipart: arquivo, camada, id | pasta, descricao
  *   DELETE /api/cadastro/:ibge/anexo/:aid             só admin · { motivo } — apaga o arquivo e mantém o registro, marcado como excluído
@@ -47,9 +47,11 @@ router.get('/:ibge/anexos', PERM.exigirPermissao('arquivos'), async (req, res) =
       if (camada !== 'projeto' && !TABELAS[camada]) return res.status(400).json({ erro: 'camada inválida' });
       const id = camada === 'projeto' ? null : idDe(req.query.id);
       if (camada !== 'projeto' && id == null) return res.status(400).json({ erro: 'informe o id da feição' });
+      // o logradouro é guardado em trechos: os documentos de qualquer trecho valem para a via inteira (F124: Planalto nº 60)
+      const via = camada === 'logradouros' ? ` OR a.feicao_id IN (SELECT x.id FROM cad_logradouros x JOIN cad_logradouros y ON y.cod_ibge = x.cod_ibge AND y.nome = x.nome WHERE y.cod_ibge = $1::int AND y.id = $3::bigint)` : '';
       const r = await db.query(
         `SELECT ${COLUNAS} FROM cad_anexos a
-          WHERE a.cod_ibge = $1::int AND a.camada = $2 AND a.excluido_em IS NULL AND ($3::bigint IS NULL OR a.feicao_id = $3::bigint)
+          WHERE a.cod_ibge = $1::int AND a.camada = $2 AND a.excluido_em IS NULL AND ($3::bigint IS NULL OR a.feicao_id = $3::bigint${via})
           ORDER BY a.enviado_em DESC, a.id DESC LIMIT 200`, [ibge, camada, id]);
       return res.json({ habilitado: true, itens: r.rows });
     }

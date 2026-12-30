@@ -101,6 +101,19 @@ test('confrontantes: lote vizinho na divisa, rua à frente, dois vizinhos no mes
   assert.strictEqual(M.textoConfrontante(c[0]), 'a RUA DO NORTE');
 });
 
+test('confrontantes da camada auxiliar (F132): antes dos lotes ou só onde não há lote; linha ou polígono; partes de mesmo nome; antes da rua; fora do alcance não vale', () => {
+  const per = M.perimetro([q(0, 0), q(20, 0), q(20, 10), q(0, 10)], {}), poli = (x0, y0, x1, y1) => ({ type: 'Polygon', coordinates: [[q(x0, y0), q(x1, y0), q(x1, y1), q(x0, y1), q(x0, y0)]] });
+  const lotes = [{ id: 7, rotulo: 'o lote 0007', geom: poli(20.05, 0, 40, 10) }], eixos = [{ nome: 'RUA DO NORTE', geom: { type: 'LineString', coordinates: [q(-50, 18), q(70, 18)] } }];
+  const auxiliares = [{ rotulo: 'Arroio', geom: { type: 'LineString', coordinates: [q(-0.8, -5), q(-0.8, 15)] } }, { rotulo: 'Gleba X', geom: poli(20.3, -5, 60, 4) }, { rotulo: 'Faixa', geom: poli(-5, 10.5, 9, 20) }, { rotulo: 'Faixa', geom: poli(9, 10.5, 30, 20) }, { rotulo: 'Longe', geom: poli(0, -20, 20, -3) }];
+  const nomes = (op, l) => M.confrontantes(per, l || lotes, eixos, Object.assign({ auxiliares }, op)).map(c => c.itens.map(i => i.tipo + ':' + i.rotulo));
+  assert.deepStrictEqual(nomes({ alcanceAuxiliar: 1, auxiliarAntes: true }), [['auxiliar:Faixa'], ['lote:o lote 0007', 'auxiliar:Gleba X'], [], ['auxiliar:Arroio']]);
+  assert.deepStrictEqual(nomes({ alcanceAuxiliar: 1, auxiliarAntes: false }), [['auxiliar:Faixa'], ['lote:o lote 0007'], [], ['auxiliar:Arroio']]);
+  assert.deepStrictEqual(nomes({ alcanceAuxiliar: 0.4, auxiliarAntes: false }), [['logradouro:RUA DO NORTE'], ['lote:o lote 0007'], [], []]);
+  assert.deepStrictEqual(nomes({ alcanceAuxiliar: 3.5, auxiliarAntes: false }, [])[2], ['auxiliar:Longe']);
+  auxiliares[0].geom.coordinates = [q(0.2, -5), q(0.2, 15)]; assert.deepStrictEqual(nomes({ alcanceAuxiliar: 1, auxiliarAntes: false })[3], ['auxiliar:Arroio'], 'desenhada um pouco para dentro do lote');
+  assert.strictEqual(M.textoConfrontante({ itens: [{ tipo: 'auxiliar', rotulo: 'Arroio' }] }), 'Arroio');
+});
+
 test('redação do memorial: começa em P1, fecha em P1 e declara datum, fuso e meridiano', () => {
   const per = M.perimetro([q(0, 0), q(20, 0), q(20, 10), q(0, 10)], {});
   const t = M.texto(per, M.confrontantes(per, [], []), M.fusoUTM(-51.34, -29.22));

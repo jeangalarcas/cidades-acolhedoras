@@ -5,7 +5,7 @@
  */
 const fs = require('fs'), path = require('path'), { Client } = require(path.join(__dirname, '..', 'server', 'node_modules', 'pg'));
 const RAIZ = path.join(__dirname, '..'), MIG = path.join(RAIZ, 'docs', 'migracoes');
-const GRUPOS = [['cad', 'Cadastro territorial'], ['cam', 'Camadas do município'], ['mapa', 'Mapa: imagens de fundo, serviços e temas'], ['geo', 'Geosserviços e geoportal'], ['pgv', 'Planta genérica de valores'], ['rur', 'Cadastro rural'], ['proc', 'Processo digital'], ['loc', 'Consulta locacional'], ['rec', 'Recadastramento'], ['mnt', 'Manutenção urbana'], ['pat', 'Patrimônio público'], ['cem', 'Cemitérios'], ['hab', 'Social e habitacional'],
+const GRUPOS = [['cad', 'Cadastro territorial'], ['mem', 'Cadastro territorial'], ['cam', 'Camadas do município'], ['mapa', 'Mapa: imagens de fundo, serviços e temas'], ['geo', 'Geosserviços e geoportal'], ['pgv', 'Planta genérica de valores'], ['rur', 'Cadastro rural'], ['proc', 'Processo digital'], ['loc', 'Consulta locacional'], ['rec', 'Recadastramento'], ['mnt', 'Manutenção urbana'], ['pat', 'Patrimônio público'], ['cem', 'Cemitérios'], ['hab', 'Social e habitacional'],
   ['i360', 'Imagens 360°'], ['m3d', 'Maquetes 3D'], ['bim', 'BIM'], ['pc', 'Nuvens de pontos'], ['ras', 'Imagens georreferenciadas'], ['doc', 'Modelos de documento'], ['cib', 'Sinter e CIB'], ['trib', 'Integração tributária'], ['int', 'API de integração'], ['cid', 'Aplicativo do cidadão'], ['app', 'Aplicativo'], ['pnl', 'Painel'], ['seg', 'Acesso e segurança'], ['aud', 'Auditoria'], ['cfg', 'Configuração'], ['acessos', 'Acesso e segurança'], ['push', 'Avisos no celular']];
 
 /** tabela → a primeira linha útil do arquivo que a cria */

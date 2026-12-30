@@ -316,10 +316,11 @@ const FerramentasMapa = {
       m.fitBounds(this._destaque.getBounds(), { maxZoom: 19, padding: [60, 60], animate: false });
       const a = i.abre, C = CadastroMapa;
       if (a.t === 'lote') { C.toggle('lotes', true); C.abrirLote(a.id); }
+      else if (a.t === 'logradouro' && a.id) { C.toggle('logradouros', true); TerritoriosCadastro.abrirEntidade('logradouros', a.id); }
       else if (a.t === 'edificacao' && window.EdificacoesCadastro) EdificacoesCadastro.abrir(a.id);
       else if (a.t === 'entidade' && window.TerritoriosCadastro && TerritoriosCadastro._def(a.k)) TerritoriosCadastro.abrirEntidade(a.k, a.id);
       else {
-        if (a.t === 'quadra') C.toggle('quadras', true); else if (a.t === 'logradouro') C.toggle('logradouros', true);
+        if (a.t === 'quadra') C.toggle('quadras', true);
         L.popup().setLatLng(this._destaque.getBounds().getCenter()).setContent('<b>' + esc(i.nome) + '</b>' + (i.sub ? '<br>' + esc(i.sub) : '') + '<br><span style="opacity:.65">' + esc(i.cat) + '</span>').openOn(m);
         if (a.t === 'camada' && window.CamadasMunicipio) CamadasMunicipio.mostrarFeicao(a.k, a.id);
       }

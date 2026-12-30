@@ -117,7 +117,8 @@ const CadastroMapa = {
       style: () => Object.assign({}, def.estilo),
       onEachFeature(f, l) {
         if (k === 'lotes') l.on('click', e => { if (self._captura) return; L.DomEvent.stopPropagation(e); self.abrirLote(f.properties.id); });
-        else l.bindTooltip(() => self.esc(k === 'quadras' ? 'Quadra ' + (f.properties.nome || 's/ nº') : (f.properties.nome || 'Logradouro sem denominação')), { sticky: true });
+        if (k === 'logradouros') l.on('click', e => { if (self._ocupado()) return; L.DomEvent.stopPropagation(e); TerritoriosCadastro.abrirEntidade('logradouros', f.properties.id); });
+        if (k !== 'lotes') l.bindTooltip(() => self.esc(k === 'quadras' ? 'Quadra ' + (f.properties.nome || 's/ nº') : (f.properties.nome || 'Logradouro sem denominação')), { sticky: true });
       },
     });
     return (this._c[k] = { camada, ligada: false, caixa: null, ctrl: null });
@@ -355,8 +356,9 @@ const CadastroMapa = {
         '<button class="cdt-b" id="cdm-copiar">📋 Copiar a descrição</button>' +
         '<button class="cdt-b" id="cdm-csv">⬇ Vértices (CSV)</button>' +
         '<button class="cdt-b" id="cdm-dxf" title="Perímetro, vértices, medidas, azimutes e confrontantes em camadas separadas, em coordenadas UTM">⬇ DXF</button>' +
+        '<button class="cdt-b" id="cdm-aux" hidden title="De onde saem os confrontantes que não estão no cadastro: rio, faixa, gleba, divisa informada à mão">Camada auxiliar</button>' +
         '<button class="cdt-b" id="cdm-fechar">Fechar</button>' +
-      '</div><div class="cdt-folha" id="cdm-folha"><div class="cdt-nota">Calculando…</div></div></div>';
+      '</div><div id="cdm-auxf"></div><div class="cdt-folha" id="cdm-folha"><div class="cdt-nota">Calculando…</div></div></div>';
     const refaz = () => this._calcularMemorial(id);
     ['cdm-sentido', 'cdm-inicio', 'cdm-col', 'cdm-tol', 'cdm-prefixo', 'cdm-primeiro'].forEach(i => { d.querySelector('#' + i).onchange = refaz; });
     ['cdm-quadro', 'cdm-resp', 'cdm-reg'].forEach(i => { d.querySelector('#' + i).onchange = () => { this._lerOpcoes(); this._desenharMemorial(); }; });
@@ -365,8 +367,27 @@ const CadastroMapa = {
     d.querySelector('#cdm-copiar').onclick = () => this._copiar();
     d.querySelector('#cdm-csv').onclick = () => this._csv();
     d.querySelector('#cdm-dxf').onclick = () => this._baixarDxf();
+    const aux = d.querySelector('#cdm-aux'); this._admin().then(a => { aux.hidden = !a; }); aux.onclick = () => this._auxiliar(d.querySelector('#cdm-auxf'), refaz);
     this._opcoesInicio(0);
     await this._calcularMemorial(id);
+  },
+  /** F132: o administrador escolhe a camada auxiliar de confrontantes do município */
+  async _auxiliar(el, refaz) {
+    if (el.innerHTML) { el.innerHTML = ''; return; }
+    el.innerHTML = '<div class="cdt-caixa cdt-nota">Lendo as camadas…</div>'; const E = x => this.esc(x);
+    let r; try { r = await this._get('/memorial/auxiliar'); } catch (e) { el.innerHTML = '<div class="cdt-aviso">' + E(e.message) + '</div>'; return; }
+    const a = r.auxiliar || {}, cs = r.camadas || [], op = (v, t, s) => '<option value="' + E(v) + '"' + (String(v) === String(s) ? ' selected' : '') + '>' + E(t) + '</option>';
+    el.innerHTML = '<div class="cdt-barra"><span class="cdt-nota" style="flex-basis:100%">Os confrontantes que não estão no cadastro podem sair de uma camada de linhas ou polígonos do município. O texto do campo escolhido vai para o memorial de qualquer usuário.</span>' +
+      '<label>Camada <select id="cda-cam">' + op('', cs.length ? 'nenhuma' : 'nenhuma camada de linhas ou polígonos', a.vetorial_id || '') + cs.map(c => op(c.id, c.nome, a.vetorial_id)).join('') + '</select></label> ' +
+      '<label>Campo com o nome <select id="cda-campo"></select></label> <label>Até <input id="cda-alc" type="text" inputmode="decimal" value="' + this.num(a.alcance_m || 1, 2) + '" style="width:56px"> m da divisa</label> ' +
+      '<label>Usar <select id="cda-ord">' + op('1', 'antes dos lotes vizinhos', a.antes_dos_lotes === false ? '0' : '1') + op('0', 'só onde não há lote vizinho', a.antes_dos_lotes === false ? '0' : '1') + '</select></label> ' +
+      '<button class="cdt-b cdt-pri" id="cda-ok">Gravar</button> <span class="cdt-nota" id="cda-msg"></span></div>';
+    const g = i => el.querySelector('#' + i), campos = () => { const c = cs.find(x => String(x.id) === g('cda-cam').value); g('cda-campo').innerHTML = c ? c.campos.map(k => op(k, k, a.campo)).join('') : ''; g('cda-campo').disabled = !c; };
+    g('cda-cam').onchange = campos; campos();
+    g('cda-ok').onclick = async () => {
+      try { await this._enviar('PUT', '/memorial/auxiliar', { vetorial_id: g('cda-cam').value || null, campo: g('cda-campo').value, alcance_m: g('cda-alc').value, antes_dos_lotes: g('cda-ord').value === '1' }); g('cda-msg').textContent = 'Gravado.'; await refaz(); }
+      catch (e) { g('cda-msg').textContent = e.message; }
+    };
   },
   _opcoesInicio(n) {
     const s = document.getElementById('cdm-inicio'); if (!s) return;
@@ -487,9 +508,9 @@ const CadastroMapa = {
       caixas.push([cx0, cy0, w, h]);
       s += '<text x="' + r.x.toFixed(1) + '" y="' + r.y.toFixed(1) + '" font-size="9.5" fill="' + (r.v.confronta ? '#333' : '#777') + '" text-anchor="middle" dominant-baseline="middle">' + E(r.v.curto) + '</text>';
     });
-    // eixos de logradouro, com o nome uma vez por logradouro
+    // eixos de logradouro e confrontantes da camada auxiliar, com o nome uma vez para cada
     const nomeados = new Set();
-    (d.croqui.eixos || []).forEach(e => linhas(e.geom).forEach(l => {
+    (d.croqui.eixos || []).concat(d.croqui.auxiliares || []).forEach(e => linhas(e.geom).concat(aneis(e.geom)).forEach(l => {
       s += '<polyline points="' + l.map(P).join(' ') + '" fill="none" stroke="#777" stroke-width="1" stroke-dasharray="7 5"/>';
       if (!e.nome || nomeados.has(e.nome)) return;
       for (let i = 0; i < l.length - 1; i++) {
@@ -582,21 +603,14 @@ const CadastroMapa = {
    * DXF R12 (AC1009), em metros no plano UTM do memorial. Camadas: PERIMETRO, VERTICES, VERTICES_NOME, MEDIDAS,
    * AZIMUTES e CONFRONTANTES. Os textos dos lados acompanham a direção do lado, sem ficar de cabeça para baixo. */
   _dxfMemorial(d) {
-    const V = d.vertices, Ld = d.lados, n = v => (Math.round(v * 1e4) / 1e4).toFixed(4);
+    const V = d.vertices, Ld = d.lados, D = window.DxfEscrita, o = [];
     const xs = V.map(v => v.e), ys = V.map(v => v.n);
     const diag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     const h = Math.min(5, Math.max(0.2, diag / 90));                      // altura do texto proporcional ao imóvel
     const cam = [['PERIMETRO', 7], ['VERTICES', 1], ['VERTICES_NOME', 1], ['MEDIDAS', 3], ['AZIMUTES', 5], ['CONFRONTANTES', 6]];
-    const o = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$DWGCODEPAGE', '3', 'ANSI_1252', '9', '$INSUNITS', '70', '6', '0', 'ENDSEC',
-      '0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LAYER', '70', String(cam.length)];
-    cam.forEach(c => o.push('0', 'LAYER', '2', c[0], '70', '0', '62', String(c[1]), '6', 'CONTINUOUS'));
-    o.push('0', 'ENDTAB', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES');
-    const texto = (camada, x, y, t, rot, alt, centro) => { o.push('0', 'TEXT', '8', camada, '10', n(x), '20', n(y), '30', '0', '40', n(alt || h), '1', String(t), '50', n(rot || 0));
-      if (centro) o.push('72', '1', '11', n(x), '21', n(y), '31', '0'); };
-    o.push('0', 'POLYLINE', '8', 'PERIMETRO', '66', '1', '70', '1');
-    V.forEach(v => o.push('0', 'VERTEX', '8', 'PERIMETRO', '10', n(v.e), '20', n(v.n), '30', '0'));
-    o.push('0', 'SEQEND', '8', 'PERIMETRO');
-    V.forEach(v => { o.push('0', 'POINT', '8', 'VERTICES', '10', n(v.e), '20', n(v.n), '30', '0'); texto('VERTICES_NOME', v.e + h * 0.6, v.n + h * 0.6, v.nome, 0, h * 1.1); });
+    const texto = (camada, x, y, t, rot, alt, centro) => D.texto(o, camada, x, y, t, rot, alt, centro);
+    D.linha(o, 'PERIMETRO', V.map(v => [v.e, v.n]), true);
+    V.forEach(v => { D.ponto(o, 'VERTICES', [v.e, v.n]); texto('VERTICES_NOME', v.e + h * 0.6, v.n + h * 0.6, v.nome, 0, h * 1.1); });
     // sentido do contorno, para saber qual lado da linha fica para fora do imóvel
     let a2 = 0; V.forEach((v, i) => { const w = V[(i + 1) % V.length]; a2 += (v.e - V[0].e) * (w.n - V[0].n) - (w.e - V[0].e) * (v.n - V[0].n); });
     const horario = a2 < 0;
@@ -604,18 +618,16 @@ const CadastroMapa = {
       const w = V[(i + 1) % V.length], l = Ld[i], de = w.e - v.e, dn = w.n - v.n, L = Math.hypot(de, dn) || 1;
       const mx = (v.e + w.e) / 2, my = (v.n + w.n) / 2;
       let nx = -dn / L, ny = de / L; if (!horario) { nx = -nx; ny = -ny; }         // normal apontando para fora
-      let rot = Math.atan2(dn, de) * 180 / Math.PI; if (rot > 90) rot -= 180; if (rot <= -90) rot += 180;
+      const rot = D.giro(de, dn);
       texto('MEDIDAS', mx - nx * h * 1.1, my - ny * h * 1.1, this.num(l.distancia, 2) + ' m', rot, h, true);            // por dentro
       texto('AZIMUTES', mx + nx * h * 1.1, my + ny * h * 1.1, 'Az ' + l.azimuteTxt, rot, h * 0.85, true);                   // por fora
-      texto('CONFRONTANTES', mx + nx * h * 2.9, my + ny * h * 2.9, String(l.confrontanteTxt || '').replace(/\s+/g, ' ').slice(0, 120), rot, h * 0.85, true);
+      texto('CONFRONTANTES', mx + nx * h * 2.9, my + ny * h * 2.9, String(l.confrontanteTxt || '').slice(0, 120), rot, h * 0.85, true);
     });
-    o.push('0', 'ENDSEC', '0', 'EOF');
-    return o.join('\r\n') + '\r\n';
+    return D.documento(cam, o, true);
   },
   _baixarDxf() {
     const d = this._mem; if (!d) return;
-    const t = this._dxfMemorial(d), by = new Uint8Array(t.length);
-    for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); by[i] = c < 256 ? c : 63; }       // ANSI_1252 (os acentos do português cabem)
+    const by = DxfEscrita.bytes(this._dxfMemorial(d));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([by], { type: 'application/dxf' }));
     a.download = 'memorial_' + (d.lote ? 'lote_' + (d.lote.inscricao || d.lote.id) : 'poligono') + '.dxf';
@@ -779,13 +791,15 @@ const CadastroMapa = {
   },
   _cliqueTiles(e) {
     if (!this._modoTiles || !this._tv || !this._map || !this._map.hasLayer(this._tv)) return;
-    const m = this._map;
-    if (this._captura || (window.MedirMapa && MedirMapa._modo) || (m.pm && m.pm.globalDrawModeEnabled && m.pm.globalDrawModeEnabled())) return;
+    const m = this._map; if (this._ocupado()) return;
     const f = this._tv.feicaoEm(e.latlng); if (!f) return;
     if (f.camada === 'lotes') this.abrirLote(f.id);
     else if (f.camada === 'edificacoes' && window.EdificacoesCadastro) EdificacoesCadastro.abrir(f.id);
-    else L.popup().setLatLng(e.latlng).setContent(this.esc(f.camada === 'quadras' ? 'Quadra ' + (f.props.nome || 's/ nº') : (f.props.nome || 'Logradouro sem denominação'))).openOn(m);
+    else if (f.camada === 'logradouros') TerritoriosCadastro.abrirEntidade('logradouros', f.id);
+    else L.popup().setLatLng(e.latlng).setContent(this.esc('Quadra ' + (f.props.nome || 's/ nº'))).openOn(m);
   },
+  /** outra ferramenta está usando os cliques no mapa */
+  _ocupado() { const m = this._map; return !!(this._captura || (window.MedirMapa && MedirMapa._modo) || (m.pm && m.pm.globalDrawModeEnabled && m.pm.globalDrawModeEnabled())); },
   _formFicha(modo) {
     const f = this._ficha, c = document.getElementById('cdt-form'); if (!f || !c) return;
     if (c.dataset.modo === modo) { c.innerHTML = ''; c.dataset.modo = ''; return; }

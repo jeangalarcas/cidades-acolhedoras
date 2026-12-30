@@ -309,6 +309,11 @@ function lerOpcoes(o) {
   };
 }
 
+/* camada auxiliar de confrontantes (F132) · sem a migração 2026-12-30_confrontantes.sql, só os lotes e os eixos */
+const auxiliarDe = async ibge => (!(await temTabela('mem_confrontantes')) ? null : (await db.query(
+  `SELECT m.vetorial_id::int AS vetorial_id, m.campo, m.alcance_m::float8 AS alcance_m, m.antes_dos_lotes, c.nome, (c.excluido_em IS NULL AND c.estado <> 'rascunho') AS vale
+     FROM mem_confrontantes m JOIN cam_camadas c ON c.id = m.vetorial_id WHERE m.cod_ibge = $1`, [ibge])).rows[0] || null);
+
 /**
  * alvo: { geo: <GeoJSON em EPSG:4674, texto>, lon, lat, idLote: número ou null }
  * Devolve o corpo da resposta ou lança { status, message }.
@@ -341,13 +346,23 @@ async function montarMemorial(ibge, alvo, opcoes) {
         AND e.geom OPERATOR(extensions.&&) extensions.ST_Expand(a.g, ${raio('0.0009')})
       LIMIT 600`, [ibge, alvo.geo, utm.epsg]);
 
+  // da camada auxiliar não entram o polígono que está dentro do descrito nem o que o contém (ex.: a gleba de que ele faz parte)
+  const aux = await auxiliarDe(ibge), usaAux = !!(aux && aux.vale);
+  const auxiliares = !usaAux ? [] : (await db.query(
+    `SELECT left(btrim(f.propriedades ->> $5), 200) AS nome, extensions.ST_AsGeoJSON(extensions.ST_Transform(f.geom, $3::int), 4)::json AS g
+       FROM cam_feicoes f, (SELECT ${G} AS g) a
+      WHERE f.cod_ibge = $1 AND f.camada_id = $4 AND f.geom OPERATOR(extensions.&&) extensions.ST_Expand(a.g, ${raio('0.0006')})
+        AND btrim(coalesce(f.propriedades ->> $5, '')) <> '' AND extensions.ST_Dimension(f.geom) > 0
+        AND NOT (extensions.ST_Dimension(f.geom) = 2 AND (extensions.ST_Contains(a.g, extensions.ST_PointOnSurface(f.geom)) OR extensions.ST_Contains(f.geom, extensions.ST_PointOnSurface(a.g))))
+      LIMIT 1500`, [ibge, alvo.geo, utm.epsg, aux.vetorial_id, aux.campo])).rows.map(r => ({ rotulo: r.nome, geom: r.g }));
+
   const per = M.perimetro(principal.anel, opcoes);
   const areaBase = Math.abs(M.areaAssinada(M.semRepeticao(principal.anel)));     // polígono como foi recebido
   // lote que fica DENTRO do polígono descrito (ex.: os lotes de origem de uma unificação) não é confrontante
   const todos = viz.rows.map(v => ({ id: Number(v.id), rotulo: rotuloLote(v), curto: v.cod_lote || '', geom: v.g, dentro: v.dentro, sobrepoe: v.sobrepoe }));
   const vizinhos = todos.filter(v => !v.dentro);
   const eixos = eix.rows.map(e => ({ id: Number(e.id), nome: e.nome, geom: e.g }));
-  const confs = M.confrontantes(per, vizinhos, eixos);
+  const confs = M.confrontantes(per, vizinhos, eixos, { auxiliares, alcanceAuxiliar: usaAux ? aux.alcance_m : 0, auxiliarAntes: usaAux && aux.antes_dos_lotes });
 
   const geo = await db.query(
     `SELECT t.i, extensions.ST_X(p.g) AS lon, extensions.ST_Y(p.g) AS lat
@@ -357,7 +372,10 @@ async function montarMemorial(ibge, alvo, opcoes) {
   per.vertices.forEach((v, i) => { v.lat = geo.rows[i].lat; v.lon = geo.rows[i].lon; });
 
   const avisos = ['Confrontantes identificados automaticamente a partir da base cadastral carregada no sistema: conferir antes de usar em documento oficial.'];
-  if (!todos.length && !eixos.length) avisos.push('Não há lotes nem eixos de logradouro do cadastro perto deste polígono: os confrontantes precisam ser informados à parte.');
+  if (aux && !aux.vale) avisos.push('A camada auxiliar de confrontantes (' + aux.nome + ') foi excluída ou voltou a rascunho, e não foi usada.');
+  const deAux = new Set(confs.flatMap(c => c.itens.filter(i => i.tipo === 'auxiliar').map(i => i.rotulo)));
+  if (deAux.size) avisos.push(deAux.size + (deAux.size === 1 ? ' confrontante veio' : ' confrontantes vieram') + ' da camada auxiliar “' + aux.nome + '”.');
+  if (!todos.length && !eixos.length && !deAux.size) avisos.push('Não há lotes nem eixos de logradouro do cadastro perto deste polígono: os confrontantes precisam ser informados à parte.');
   const nSobre = todos.filter(v => v.sobrepoe).length;
   if (nSobre && alvo.idLote == null) avisos.push('O polígono se sobrepõe a ' + nSobre + (nSobre === 1 ? ' lote' : ' lotes') + ' do cadastro (' + todos.filter(v => v.dentro).length +
     ' com o centro dentro dele). Onde a divisa corta lotes em vez de acompanhá-los, o lado sai sem confrontante.');
@@ -382,6 +400,7 @@ async function montarMemorial(ibge, alvo, opcoes) {
     croqui: {
       vizinhos: todos.map(v => ({ id: v.id, curto: v.curto, confronta: usados.has(v.id), dentro: !!v.dentro, geom: v.geom })),
       eixos: eixos.map(e => ({ nome: e.nome, geom: e.geom })),
+      auxiliares: auxiliares.filter(a => deAux.has(a.rotulo)).map(a => ({ nome: a.rotulo, geom: a.geom })),
     },
     geradoEm: new Date().toISOString(),
   };
@@ -400,6 +419,32 @@ router.get('/:ibge/lote/:id/memorial', exigirLogin, async (req, res) => {
     corpo.lote = { id: Number(l.id), inscricao: l.inscricao, cod_lote: l.cod_lote, quadra: await quadraDoLote(ibge, id) };
     res.json(corpo);
   } catch (e) { if (e && e.status) return res.status(e.status).json({ erro: e.message }); falha(res, e); }
+});
+
+/* GET e PUT /:ibge/memorial/auxiliar (admin) — a camada auxiliar de confrontantes · corpo: { vetorial_id, campo, alcance_m, antes_dos_lotes }, ou { vetorial_id: null } para deixar de usar */
+router.get('/:ibge/memorial/auxiliar', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  try {
+    if (!(await temTabela('mem_confrontantes'))) return res.status(503).json({ erro: 'a camada auxiliar de confrontantes ainda não foi habilitada neste ambiente' });
+    const mun = await require('../camadasConsulta').camadasMun(req, ibge);
+    res.set('Cache-Control', 'no-store').json({ auxiliar: await auxiliarDe(ibge), camadas: [...mun.values()].filter(c => c.estado !== 'rascunho' && c.geometria !== 'ponto').map(c => ({ id: Number(c.id), nome: c.nome, campos: c.campos || [] })) });
+  } catch (e) { falha(res, e); }
+});
+router.put('/:ibge/memorial/auxiliar', exigirAdmin, async (req, res) => {
+  const ibge = ibgeDe(req, res); if (ibge == null) return;
+  const b = req.body || {}, ruim = m => res.status(400).json({ erro: m });
+  try {
+    if (!(await temTabela('mem_confrontantes'))) return res.status(503).json({ erro: 'a camada auxiliar de confrontantes ainda não foi habilitada neste ambiente' });
+    if (b.vetorial_id == null || b.vetorial_id === '') { await db.query('DELETE FROM mem_confrontantes WHERE cod_ibge = $1', [ibge]); return res.json({ ok: true, auxiliar: null }); }
+    const c = (await require('../camadasConsulta').camadasMun(req, ibge)).get('mun:' + b.vetorial_id), alcance = Number(String(b.alcance_m == null || b.alcance_m === '' ? 1 : b.alcance_m).replace(',', '.'));
+    if (!c || c.estado === 'rascunho' || c.geometria === 'ponto') return ruim('escolha uma camada de linhas ou polígonos deste município, que não seja rascunho');
+    if (!(c.campos || []).includes(b.campo)) return ruim('escolha o campo com o nome do confrontante');
+    if (!(alcance >= 0.05 && alcance <= 50)) return ruim('a distância até a divisa tem de ser de 0,05 a 50 m');
+    await db.query(`INSERT INTO mem_confrontantes (cod_ibge, vetorial_id, campo, alcance_m, antes_dos_lotes, atualizado_por_email) VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (cod_ibge) DO UPDATE SET vetorial_id = excluded.vetorial_id, campo = excluded.campo, alcance_m = excluded.alcance_m, antes_dos_lotes = excluded.antes_dos_lotes,
+        atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`, [ibge, Number(c.id), b.campo, alcance, b.antes_dos_lotes !== false, req.usuario.email]);
+    res.json({ ok: true, auxiliar: await auxiliarDe(ibge) });
+  } catch (e) { falha(res, e); }
 });
 
 /* POST /:ibge/memorial — memorial de um polígono enviado (gleba, lote desenhado, unificação, parte de um desmembramento).

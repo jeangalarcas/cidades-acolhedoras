@@ -103,6 +103,11 @@ router.get('/:ibge/entidade/:camada/:id', exigirLogin, async (req, res) => {
       const d = await db.query(`SELECT ${partes.join(', ')} FROM ${def.tabela} a WHERE a.cod_ibge = $1 AND a.id = $2`, [ibge, id, epsg]);
       o.dentro = Object.assign({}, d.rows[0], { area_lotes_m2: Number(d.rows[0].area_lotes_m2) });
     }
+    // logradouro: o cadastro guarda trechos; os de mesmo nome formam a via
+    if (nome === 'logradouros' && o.nome) {
+      const v = (await db.query(`SELECT count(*)::int AS trechos, sum(extensions.ST_Length(extensions.ST_Transform(x.geom, $3::int))) AS m FROM cad_logradouros x WHERE x.cod_ibge = $1 AND x.nome = $2`, [ibge, o.nome, epsg])).rows[0];
+      o.via = { trechos: v.trechos, comprimento_m: Math.round(Number(v.m) * 100) / 100 };
+    }
     // seção: lotes de frente (o contorno do lote acompanha a linha da seção por pelo menos 1 m, numa faixa de 1 m)
     if (nome === 'secoes') {
       const f = await db.query(
