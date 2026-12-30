@@ -9,7 +9,7 @@
 const AnexosCadastro = {
   MAX: 10 * 1024 * 1024,
   EXT: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'docx', 'xlsx'],
-  ROTULO: { lotes: 'Lotes', quadras: 'Quadras', logradouros: 'Trechos de logradouro', projeto: 'Arquivos gerais' },
+  ROTULO: { lotes: 'Lotes', quadras: 'Quadras', logradouros: 'Logradouros', projeto: 'Arquivos gerais' },
 
   _C() { return window.CadastroMapa; },
   _url(c) { const C = this._C(); return C._API + '/api/cadastro/' + C._ibge + c; },
@@ -158,6 +158,8 @@ const AnexosCadastro = {
     const pastas = [...new Set(gerais.map(a => a.pasta || ''))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     const lista = arr => '<div class="ax-lista">' + arr.map(a => this._linha(a, adm)).join('') + '</div>';
     const grupoFeicoes = (c, nomeUm) => { const arr = por(c); if (!arr.length) return '';
+      if (c === 'logradouros') { const nomes = [...new Set(arr.map(a => a.rotulo || ''))].sort((a, b) => a.localeCompare(b, 'pt-BR'));          // a via inteira, pelo nome
+        return '<details class="ax-grupo"><summary>' + E(this.ROTULO[c]) + ' (' + arr.length + (arr.length === 1 ? ' arquivo' : ' arquivos') + ')</summary>' + nomes.map(n => '<details><summary>' + E(n || 'Sem denominação, ou que não está mais no cadastro') + '</summary>' + lista(arr.filter(a => (a.rotulo || '') === n)) + '</details>').join('') + '</details>'; }
       const ids = [...new Set(arr.map(a => String(a.feicao_id)))];
       return '<details class="ax-grupo"><summary>' + E(this.ROTULO[c]) + ' (' + arr.length + (arr.length === 1 ? ' arquivo' : ' arquivos') + ')</summary>' + ids.map(id => { const meus = arr.filter(a => String(a.feicao_id) === id), rot = meus[0].rotulo;
         return '<details><summary>' + E(nomeUm) + ' ' + E(rot || 's/ código') + ' <span class="ax-m" style="color:#666;font-size:10.5px">· id ' + E(id) + (rot == null ? ' · não está mais no cadastro' : '') + '</span>' +
@@ -170,9 +172,9 @@ const AnexosCadastro = {
                                            : lista(gerais.filter(a => !a.pasta))).join('')
                        : '<div class="cdt-nota" style="margin-left:18px">Nenhum arquivo geral' + (adm ? '.' : '. Seu perfil não inclui anexar arquivos.') + '</div>') +
         (adm ? '<div class="ax-lista">' + this._form({ camada: 'projeto' }) + '<datalist id="ax-pastas">' + pastas.filter(Boolean).map(p => '<option value="' + E(p) + '">').join('') + '</datalist></div>' : '') + '</details>' +
-      grupoFeicoes('lotes', 'Lote') + grupoFeicoes('quadras', 'Quadra') + grupoFeicoes('logradouros', 'Trecho') +
+      grupoFeicoes('lotes', 'Lote') + grupoFeicoes('quadras', 'Quadra') + grupoFeicoes('logradouros') +
       '<div class="ax-msg">' + E(aviso || '') + '</div>' +
-      '<div class="cdt-nota">Para anexar a um lote, abra a ficha do lote; a uma quadra, busque a quadra na barra Cadastro e use “📎 Anexos”. ' +
+      '<div class="cdt-nota">Para anexar a um lote, abra a ficha do lote; a um logradouro, clique nele com a camada “Eixos de logradouro” ligada; a uma quadra, busque a quadra na barra Cadastro e use “📎 Anexos”. ' +
         'Para baixar uma camada em GeoJSON, use “Camadas e estilos” → Exportar.</div>';
     folha.querySelectorAll('[data-ficha]').forEach(b => { b.onclick = ev => { ev.preventDefault(); d.remove(); C.toggle('lotes', true); C.abrirLote(+b.dataset.ficha); }; });
     this._ligar(folha, { camada: 'projeto' }, txt => this.abrirArquivos(txt));

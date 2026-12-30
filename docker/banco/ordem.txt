@@ -74,3 +74,4 @@
 2026-12-30_modelo_sfs.sql
 2026-12-30_imagens_360_config.sql
 2026-12-30_camadas_edicao.sql
+2026-12-30_confrontantes.sql

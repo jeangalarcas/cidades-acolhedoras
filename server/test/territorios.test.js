@@ -21,6 +21,7 @@ const responder = async (sql, params) => {
   if (/^SELECT 1 FROM cad_lotes/.test(s)) return { rows: temLote ? [{}] : [] };
   if (/FROM cad_bairros t, LATERAL/.test(s)) return { rows: [{ id: '4', codigo: '07', nome: 'Centro', w: -51.4, s: -29.3, e: -51.3, n: -29.2, area_m2: '1234.5', perimetro_m: '150.25', origem: 'Edição no SGA', atualizado_em: 'x', geom: { type: 'MultiPolygon', coordinates: [] } }] };
   if (/FROM cad_logradouros t, LATERAL/.test(s)) return { rows: [{ id: '9', nome: 'RUA A', tipo: 'RUA', situacao: null, w: 1, s: 2, e: 3, n: 4, comprimento_m: '88.8' }] };
+  if (/AS trechos, sum/.test(s)) return { rows: [{ trechos: 3, m: '250.456' }] };
   if (/AS lotes/.test(s)) return { rows: [{ lotes: 12, area_lotes_m2: '900.5', quadras: 2, logradouros: 3, edificacoes: 5 }] };
   if (/ST_PointOnSurface\(geom\) AS p FROM cad_lotes/.test(s)) return { rows: /cad_bairros/.test(s) ? [{ id: '4', codigo: '07', nome: 'Centro' }] : [] };
   return { rows: [] };
@@ -84,7 +85,7 @@ test('entidade: dados, contorno e o que há dentro (pela posição); linha não 
   assert.deepStrictEqual([r.corpo.id, r.corpo.nome, r.corpo.area_m2, r.corpo.rotulo, r.corpo.epsg, r.corpo.geometry.type], [4, 'Centro', 1234.5, 'bairro', 31982, 'MultiPolygon']);
   assert.deepStrictEqual(r.corpo.dentro, { lotes: 12, area_lotes_m2: 900.5, quadras: 2, logradouros: 3, edificacoes: 5 });
   consultas.length = 0; const l = await chamar('/entidade/logradouros/9', 'tok-comum');
-  assert.strictEqual(l.corpo.comprimento_m, 88.8); assert.ok(!('dentro' in l.corpo)); assert.ok(!consultas.some(c => /AS lotes/.test(c.sql)));
+  assert.strictEqual(l.corpo.comprimento_m, 88.8); assert.deepStrictEqual(l.corpo.via, { trechos: 3, comprimento_m: 250.46 }); assert.ok(!('dentro' in l.corpo)); assert.ok(!consultas.some(c => /AS lotes/.test(c.sql)));
 });
 
 test('divisões do lote: uma por tipo, a menor que contém o ponto interno; sem as tabelas, diz que não está habilitado', async () => {

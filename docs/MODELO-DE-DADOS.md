@@ -563,6 +563,23 @@ Cadastro — polígonos do zoneamento municipal (SGA)
 
 - Chave: `PRIMARY KEY (id)`
 
+### `mem_confrontantes`
+
+Memorial descritivo: camada auxiliar de onde saem os confrontantes que não estão no cadastro (SGA, F132)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `cod_ibge` | integer | sim |
+| `vetorial_id` | bigint | sim |
+| `campo` | text | sim |
+| `alcance_m` | numeric(5,2) | sim |
+| `antes_dos_lotes` | boolean | sim |
+| `atualizado_por_email` | text |  |
+| `atualizado_em` | timestamp with time zone | sim |
+
+- Chave: `PRIMARY KEY (cod_ibge)`
+- Ligação: `FOREIGN KEY (vetorial_id) REFERENCES cam_camadas(id)`
+
 ## Camadas do município
 
 ### `cam_anexos`

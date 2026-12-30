@@ -283,7 +283,8 @@ window.TerritoriosCadastro = {
       const d = o.dentro;
       p.innerHTML = '<button class="cdt-x" title="Fechar">×</button><h3>' + E(this._titulo(k, o)) + '</h3>' + (aviso ? '<div class="cdt-ok">' + E(aviso) + '</div>' : '') + '<table class="cdt-tab">' +
         lin('Nº interno', o.id) + Object.keys(ent.campos).map(c => c in o ? lin(E(ent.campos[c]), o[c] == null || o[c] === '' ? vazio : E(this._val(k, c, o[c]))) : '').join('') +
-        (o.area_m2 != null ? lin('Área', N(o.area_m2, 2) + ' m²' + (o.area_m2 >= 10000 ? ' <span class="cdt-cinza">(' + N(o.area_m2 / 10000, 4) + ' ha)</span>' : '')) + lin('Perímetro', N(o.perimetro_m, 2) + ' m') : lin('Comprimento', N(o.comprimento_m, 2) + ' m')) +
+        (o.area_m2 != null ? lin('Área', N(o.area_m2, 2) + ' m²' + (o.area_m2 >= 10000 ? ' <span class="cdt-cinza">(' + N(o.area_m2 / 10000, 4) + ' ha)</span>' : '')) + lin('Perímetro', N(o.perimetro_m, 2) + ' m') : lin(o.via ? 'Comprimento do trecho' : 'Comprimento', N(o.comprimento_m, 2) + ' m')) +
+        (o.via ? lin('Logradouro inteiro', N(o.via.trechos, 0) + (o.via.trechos === 1 ? ' trecho' : ' trechos') + ', ' + N(o.via.comprimento_m, 2) + ' m <span class="cdt-cinza">(pelo nome)</span>') : '') +
         (d ? lin('Dentro (pela posição)', N(d.lotes, 0) + (d.lotes === 1 ? ' lote' : ' lotes') + ' (' + N(d.area_lotes_m2, 2) + ' m²)' + (d.quadras != null ? '<br>' + N(d.quadras, 0) + (d.quadras === 1 ? ' quadra' : ' quadras') : '') +
           (d.logradouros != null ? '<br>' + N(d.logradouros, 0) + (d.logradouros === 1 ? ' logradouro' : ' logradouros') + ' (por nome)' : '') + (d.edificacoes != null ? '<br>' + N(d.edificacoes, 0) + (d.edificacoes === 1 ? ' edificação' : ' edificações') : '')) : '') +
         (Array.isArray(o.lotes_de_frente) ? lin('Lotes de frente', o.lotes_de_frente.length ? o.lotes_de_frente.slice(0, 30).map(l => '<a class="tr-a" data-lote="' + l.id + '">' + E(l.cod_lote || ('id ' + l.id)) + '</a> <span class="cdt-cinza">(' + N(l.testada_m, 2) + ' m)</span>').join(', ') +
@@ -292,7 +293,7 @@ window.TerritoriosCadastro = {
         '<div class="cdt-acoes"><button class="cdt-b" id="tre-zoom">🔍 Aproximar</button><button class="cdt-b" id="tre-hist">🕘 Histórico</button>' +
         (window.EditorMapa ? '<button class="cdt-b" id="tre-ed" title="Copia a geometria para o editor; lá ela pode ser alterada e regravada no cadastro">✏ Levar ao editor</button>' : '') +
         (k === 'zonas' && window.ViabilidadeCadastro ? '<button class="cdt-b" id="tre-zona">📑 Parâmetros da zona</button>' : '') +
-        '<button class="cdt-b" id="tre-lista">☰ Gestão</button></div><div id="tre-docs"></div><div id="tre-adm"></div>' + (k === 'secoes' ? '<div id="tre-anexos"></div>' : '');
+        '<button class="cdt-b" id="tre-lista">☰ Gestão</button></div><div id="tre-docs"></div><div id="tre-adm"></div>' + (k === 'secoes' || k === 'logradouros' ? '<div id="tre-anexos"></div>' : '');
       p.querySelector('.cdt-x').onclick = () => C.fecharFicha();
       p.querySelector('#tre-zoom').onclick = () => m.fitBounds(C._sel.getBounds(), { maxZoom: 19, padding: [60, 60] });
       p.querySelector('#tre-hist').onclick = () => C.abrirHistorico({ camada: k, id: o.id, titulo: this._titulo(k, o) });
@@ -301,7 +302,7 @@ window.TerritoriosCadastro = {
       if (p.querySelector('#tre-zona')) p.querySelector('#tre-zona').onclick = () => ViabilidadeCadastro.abrirZona(o.sigla, o.id);
       p.querySelectorAll('[data-lote]').forEach(a => { a.onclick = () => C.abrirLote(+a.dataset.lote); });
       if (window.DocumentosModelos) DocumentosModelos.naFeicao(p.querySelector('#tre-docs'), 'cad:' + k, o.id);
-      if (p.querySelector('#tre-anexos') && window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#tre-anexos'), 'secoes', o.id);
+      if (p.querySelector('#tre-anexos') && window.AnexosCadastro) AnexosCadastro.naFeicao(p.querySelector('#tre-anexos'), k, o.id);
       C._pode('edicao:' + k).then(adm => { const a = document.getElementById('tre-adm'); if (!a || !adm || !this._ent || this._ent.id !== o.id) return;
         a.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" id="tre-corr">✎ Corrigir dados</button><button class="cdt-b" id="tre-exc">🗑 Excluir do cadastro</button></div><div id="tre-form"></div>';
         a.querySelector('#tre-corr').onclick = () => this._form(k, o, 'corrigir'); a.querySelector('#tre-exc').onclick = () => this._form(k, o, 'excluir'); });

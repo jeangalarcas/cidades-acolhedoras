@@ -193,13 +193,20 @@ function distAnel(p, anel, fechado) {
  *   per      : retorno de perimetro()
  *   vizinhos : [{ id, rotulo, geom (GeoJSON em UTM) }]  — outros lotes
  *   eixos    : [{ nome, geom (GeoJSON em UTM) }]        — eixos de logradouro
- * Devolve, na ordem dos lados, [{ itens:[{tipo:'lote'|'logradouro', rotulo, id?, extensao?}], semBase }]
+ *   opts.auxiliares : [{ rotulo, geom (linha ou polígono, em UTM) }] — a camada auxiliar (F132), até opts.alcanceAuxiliar metros da divisa; com
+ *                     opts.auxiliarAntes, ela vale mais que o lote; sem, só onde não há lote. As partes de mesmo nome contam como uma só.
+ * Devolve, na ordem dos lados, [{ itens:[{tipo:'lote'|'auxiliar'|'logradouro', rotulo, id?, extensao?}], semBase }]
  */
 function confrontantes(per, vizinhos, eixos, opts) {
   opts = opts || {};
   const tol = opts.tolVizinho == null ? TOL_VIZINHO_M : opts.tolVizinho;
   const alcance = opts.alcanceEixo == null ? ALCANCE_EIXO_M : opts.alcanceEixo;
-  const V = (vizinhos || []).map(v => ({ v, aneis: aneisDe(v.geom) }));
+  const V = (vizinhos || []).map(v => ({ v, tipo: 'lote', aneis: aneisDe(v.geom), linhas: [] })), nLotes = V.length;
+  const porNome = new Map();
+  (opts.auxiliares || []).forEach(a => {
+    if (!porNome.has(a.rotulo)) { porNome.set(a.rotulo, V.length); V.push({ v: a, tipo: 'auxiliar', aneis: [], linhas: [] }); }
+    const x = V[porNome.get(a.rotulo)]; x.aneis.push(...aneisDe(a.geom)); x.linhas.push(...linhasDe(a.geom));
+  });
   const E = (eixos || []).map(e => ({ e, linhas: linhasDe(e.geom) }));
   const horario = per.sentido !== 'anti';
 
@@ -208,15 +215,21 @@ function confrontantes(per, vizinhos, eixos, opts) {
     const A = [a.e, a.n], B = [b.e, b.n];
     const comp = Math.hypot(B[0] - A[0], B[1] - A[1]);
     const n = Math.max(5, Math.min(200, Math.ceil(comp / 0.5)));
+    const d = [(B[0] - A[0]) / (comp || 1), (B[1] - A[1]) / (comp || 1)], fora = horario ? [-d[1], d[0]] : [d[1], -d[0]];   // normal que aponta para fora do lote
     const dono = [];                                   // vizinho de cada amostra (ou -1)
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n, p = [A[0] + t * (B[0] - A[0]), A[1] + t * (B[1] - A[1])];
-      let melhor = -1, dmin = tol;
-      V.forEach((x, ix) => x.aneis.forEach(an => {
-        const d = distAnel(p, an, true).d;
-        if (d <= dmin) { dmin = d; melhor = ix; }
-      }));
-      dono.push(melhor);
+      const perto = (de, ate, dmin) => {
+        let melhor = -1;
+        for (let ix = de; ix < ate; ix++) {
+          const x = V[ix], m = x.aneis.map(an => distAnel(p, an, true)).concat(x.linhas.map(l => distAnel(p, l, false))).reduce((a, b) => (b.d < a.d ? b : a), { d: Infinity });
+          // mais longe que a tolerância dos lotes, tem de estar em frente ao lado: a que só passa da esquina é do outro lado
+          if (m.d <= dmin && (m.d <= tol || ((m.q[0] - p[0]) * fora[0] + (m.q[1] - p[1]) * fora[1]) >= 0.7 * m.d)) { dmin = m.d; melhor = ix; }
+        }
+        return melhor;
+      };
+      const lote = perto(0, nLotes, tol), aux = opts.auxiliarAntes || lote < 0 ? perto(nLotes, V.length, opts.alcanceAuxiliar || 0) : -1;
+      dono.push(aux >= 0 ? aux : lote);
     }
     const itens = [];
     const vistos = new Map();
@@ -224,14 +237,12 @@ function confrontantes(per, vizinhos, eixos, opts) {
     [...vistos.keys()].sort((x, y) => dono.indexOf(x) - dono.indexOf(y)).forEach(ix => {
       const ext = vistos.get(ix) / n * comp;
       if (ext >= Math.min(0.5, comp * 0.5) && vistos.get(ix) / n >= 0.1)
-        itens.push({ tipo: 'lote', id: V[ix].v.id, rotulo: V[ix].v.rotulo, extensao: ext });
+        itens.push({ tipo: V[ix].tipo, id: V[ix].v.id, rotulo: V[ix].v.rotulo, extensao: ext });
     });
     const livre = dono.filter(ix => ix < 0).length / n;
 
     if (livre >= 0.5 || !itens.length) {               // lado (ou a maior parte dele) sem lote vizinho: procurar a rua
       const meio = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
-      const d = [(B[0] - A[0]) / (comp || 1), (B[1] - A[1]) / (comp || 1)];
-      const fora = horario ? [-d[1], d[0]] : [d[1], -d[0]];   // normal que aponta para fora do lote
       let melhor = null;
       E.forEach(x => x.linhas.forEach(l => {
         const r = distAnel(meio, l, false);
@@ -249,7 +260,7 @@ function confrontantes(per, vizinhos, eixos, opts) {
 
 function textoConfrontante(c) {
   if (!c || !c.itens.length) return 'área sem confrontante identificado na base cadastral';
-  return c.itens.map(i => i.tipo === 'lote' ? i.rotulo : 'a ' + i.rotulo).join(' e ');
+  return c.itens.map(i => i.tipo === 'logradouro' ? 'a ' + i.rotulo : i.rotulo).join(' e ');
 }
 
 /* ── texto ──────────────────────────────────────────────────────────────── */

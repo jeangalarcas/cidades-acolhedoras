@@ -12,7 +12,7 @@ const cad = require('./routes/cadastro');
 async function camadasMun(req, ibge) {
   const estados = (await PERM.pode(req, ibge, 'camadas_gravar')) ? null : V.ESTADOS_DO_LEITOR;
   try {
-    const { rows } = await db.query('SELECT id, nome, campos, estilo FROM cam_camadas WHERE cod_ibge = $1 AND excluido_em IS NULL AND ($2::text[] IS NULL OR estado = ANY($2)) ORDER BY lower(nome), id', [ibge, estados]);
+    const { rows } = await db.query('SELECT id, nome, campos, estilo, estado, geometria FROM cam_camadas WHERE cod_ibge = $1 AND excluido_em IS NULL AND ($2::text[] IS NULL OR estado = ANY($2)) ORDER BY lower(nome), id', [ibge, estados]);
     return new Map(rows.map(r => ['mun:' + r.id, r]));
   } catch (e) { if (e.code === '42P01') return new Map(); throw e; }          // sem as camadas vetoriais neste ambiente, ficam as do cadastro
 }
