@@ -414,6 +414,14 @@ window.CamadasMunicipio = {
   /** o estilo de fábrica, pelo tipo de geometria */
   _estilo(d) { return d.estilo_geral ? SimboloCamada.opcoes(d.estilo_geral) : { color: d.cor || this.COR, weight: 2, opacity: 1, dashArray: null, fillColor: null, fillOpacity: d.geometria === 'ponto' ? 0.6 : 0.15, radius: 5 }; },
   noMapa(id) { const n = this._no[id], m = this._mapa(); return !!(n && m && m.hasLayer(n.camada)); },
+  /** liga a camada, se preciso, e abre o painel de uma feição que está na tela (a barra de pesquisa, F070); false quando a camada ou a feição não está à vista */
+  async mostrarFeicao(id, fid) {
+    this._sincronizar(); if (!this._cfg) { try { await this.listar(); } catch (_) { return false; } }
+    if (!this._no[id]) await this.ligar(id); else await this._carregar(id);
+    let l = null; for (let i = 0; i < 50 && !l && this._no[id]; i++) { l = this._no[id].camada.getLayers().find(x => x.feature && String(x.feature.id) === String(fid)); if (!l) { if (!this._no[id].ctrl) break; await new Promise(ok => setTimeout(ok, 200)); } }
+    if (!l) return false;
+    this._mapa().closePopup(); this.painel(id, l); return true;
+  },
   desligar(id) {
     const n = this._no[id]; if (!n) return;
     if (this._pf && this._pf.id == id) this.fecharPainel();
