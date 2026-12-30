@@ -60,7 +60,7 @@ async function camposRegistros(camada) {
 async function leitor(req, ibge) {
   const mun = await camadasMun(req, ibge), lidas = new Map();
   return async camada => {
-    if (!lidas.has(camada)) { const r = await camposReais(ibge, camada, mun); lidas.set(camada, r && r.concat(await camposRegistros(camada)).map(c => c.campo)); }
+    if (!lidas.has(camada)) { const r = await camposReais(ibge, camada, mun, { bic: true }); lidas.set(camada, r && r.concat(await camposRegistros(camada)).map(c => c.campo)); }
     return lidas.get(camada);
   };
 }
@@ -116,7 +116,7 @@ router.get('/:ibge', rota('pesquisa', async (req, res, ibge) => {
 }));
 
 router.get('/:ibge/camadas', rota('configuracao', async (req, res, ibge) => {
-  const camadas = await camadasComCampos(req, ibge); for (const c of camadas) c.campos = c.campos.concat(await camposRegistros(c.camada));
+  const camadas = await camadasComCampos(req, ibge, { bic: true }); for (const c of camadas) c.campos = c.campos.concat(await camposRegistros(c.camada));
   res.json({ operadores: I.OPERADORES, max_secoes: I.MAX_SECOES, max_indicadores: I.MAX_INDICADORES, max_condicoes: I.MAX_CONDICOES, max_grupos: I.MAX_GRUPOS, camadas });
 }));
 

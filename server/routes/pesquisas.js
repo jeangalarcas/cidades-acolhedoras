@@ -12,7 +12,10 @@
  *
  *   GET    /:ibge/bases             pesquisa · as camadas em que se pode procurar pelo entorno: [{ camada, nome, grupo }]
  *   POST   /:ibge/entorno           pesquisa · { camada, entorno: { geometry, raio (m, 0 a 5.000) } } → até 2.000 feições de qualquer camada, com os campos, a distância no plano UTM
- *                                   e a geometria (F074: Planalto nº 61)
+ *                                   e a geometria (F074: Planalto nº 61). Aceita também o filtro
+ *   GET    /:ibge/campos?camada=    pesquisa · os campos em que se pode filtrar, com os do BIC que não são restritos e as medidas, e os operadores
+ *   POST   /:ibge/filtrar           pesquisa · { camada, filtro, entorno, geometria, limite } → a camada inteira ou só o que atende ao filtro (F073: Planalto nº 13) — base
+ *                                   dos relatórios das entidades (F120: Planalto nº 62). filtro: o dos indicadores (server/indicadores.js). Sem geometria, até 50.000 feições
  *
  * As camadas e os campos reais estão em server/camadasConsulta.js.
  */
@@ -22,6 +25,7 @@ const db = require('../db');
 const { exigirLogin } = require('../auth');
 const PERM = require('../permissoes');
 const P = require('../pesquisas');
+const I = require('../indicadores');
 const { camadasMun, camposReais, camadasComCampos, origemDe } = require('../camadasConsulta');
 const cad = require('./cadastro');
 const M = require('../cadastroMemorial');
@@ -46,7 +50,7 @@ const rota = (recurso, fn) => [exigirLogin, async (req, res) => {
 const idDe = req => { if (!/^[1-9]\d{0,14}$/.test(req.params.id)) throw erroHttp(404, 'pesquisa não encontrada'); return req.params.id; };
 
 async function daConfig(req, ibge) {
-  const camada = P.texto((req.body || {}).camada), reais = await camposReais(ibge, camada, await camadasMun(req, ibge));
+  const camada = P.texto((req.body || {}).camada), reais = await camposReais(ibge, camada, await camadasMun(req, ibge), { bic: true });
   if (!reais) throw erroHttp(400, 'escolha a camada em que a pesquisa procura');
   return P.conferir(Object.assign({}, req.body, { camada }), reais.map(c => c.campo));
 }
@@ -59,7 +63,7 @@ router.get('/:ibge', rota('pesquisa', async (req, res, ibge) => {
 }));
 
 router.get('/:ibge/camadas', rota('configuracao', async (req, res, ibge) => {
-  res.json({ modos: P.MODOS, max_campos: P.MAX_CAMPOS, max_colunas: P.MAX_COLUNAS, camadas: await camadasComCampos(req, ibge) });
+  res.json({ modos: P.MODOS, max_campos: P.MAX_CAMPOS, max_colunas: P.MAX_COLUNAS, camadas: await camadasComCampos(req, ibge, { bic: true }) });
 }));
 
 router.post('/:ibge', rota('configuracao', async (req, res, ibge) => {
@@ -86,7 +90,7 @@ router.delete('/:ibge/pesquisa/:id', rota('configuracao', async (req, res, ibge)
 
 router.post('/:ibge/pesquisa/:id/buscar', rota('pesquisa', async (req, res, ibge) => {
   const c = (await db.query(`SELECT ${COLS} FROM cfg_pesquisas WHERE cod_ibge = $1 AND id = $2`, [ibge, idDe(req)])).rows[0]; if (!c) throw erroHttp(404, 'pesquisa não encontrada');
-  const mun = await camadasMun(req, ibge), reais = await camposReais(ibge, c.camada, mun); if (!reais) throw erroHttp(404, 'a camada desta pesquisa não está disponível');
+  const mun = await camadasMun(req, ibge), reais = await camposReais(ibge, c.camada, mun, { bic: true }); if (!reais) throw erroHttp(404, 'a camada desta pesquisa não está disponível');
   // a camada pode ter mudado depois da configuração: um campo que saiu dela não vai para o SQL
   const fora = c.campos.concat(c.colunas).find(x => !reais.some(r => r.campo === x.campo)); if (fora) throw erroHttp(409, 'a camada não tem mais o campo “' + fora.rotulo + '”: a pesquisa precisa ser configurada de novo');
   const params = [ibge], param = v => '$' + params.push(v), { de, expr } = origemDe(c.camada, param);
@@ -96,27 +100,50 @@ router.post('/:ibge/pesquisa/:id/buscar', rota('pesquisa', async (req, res, ibge
   res.json({ camada: c.camada, colunas: c.colunas.map(x => x.rotulo), total: rows.length ? rows[0].total : 0, itens: rows.map(r => ({ id: Number(r.id), valores: c.colunas.map((_, i) => r['c' + i]), geometria: JSON.parse(r.g) })) });
 }));
 
-/* ── feições de qualquer camada num entorno ────────────────────────────── */
-const MAX_ENTORNO = 2000, MAX_CAMPOS_ENTORNO = 30, X = 'extensions.';
+/* ── feições de qualquer camada: num entorno, por atributos ou a camada inteira ── */
+const MAX_ENTORNO = 2000, MAX_TABELA = 50000, MAX_CAMPOS_ENTORNO = 60, X = 'extensions.';
+const MEDIDAS = [{ campo: 'medida.area', nome: 'Área (m²)', sql: g => `CASE WHEN ${X}ST_Dimension(t.geom) = 2 THEN round(${X}ST_Area(${g})::numeric, 2) END` },
+                 { campo: 'medida.comprimento', nome: 'Comprimento ou perímetro (m)', sql: g => `CASE ${X}ST_Dimension(t.geom) WHEN 2 THEN round(${X}ST_Perimeter(${g})::numeric, 2) WHEN 1 THEN round(${X}ST_Length(${g})::numeric, 2) END` }];
 router.get('/:ibge/bases', rota('pesquisa', async (req, res, ibge) => {
   const mun = await camadasMun(req, ibge), camadas = [];
   for (const k of Object.keys(cad.CAMADAS)) if (await cad._temTabela(cad.CAMADAS[k].tabela)) camadas.push({ camada: 'cad:' + k, nome: PERM.CAMADAS_EDICAO[k].replace(/^./, x => x.toUpperCase()), grupo: 'Cadastro' });
   for (const [camada, c] of mun) camadas.push({ camada, nome: c.nome, grupo: 'Camadas do município' });
   res.json({ camadas });
 }));
-router.post('/:ibge/entorno', rota('pesquisa', async (req, res, ibge) => {
-  const camada = P.texto((req.body || {}).camada), reais = await camposReais(ibge, camada, await camadasMun(req, ibge)); if (!reais) throw erroHttp(400, 'escolha a camada em que procurar');
-  const ent = cad._h.lerEntorno((req.body || {}).entorno), utm = M.fusoUTM(ent.lon, ent.lat); if (!utm) throw erroHttp(422, 'área fora dos fusos UTM atendidos (SIRGAS 2000, hemisfério sul)');
-  const params = [ibge], param = v => '$' + params.push(v), { de, expr } = origemDe(camada, param), campos = reais.slice(0, MAX_CAMPOS_ENTORNO), cols = campos.map((c, i) => `, ${expr(c.campo)} AS c${i}`).join('');
-  const alvo = `${X}ST_SetSRID(${X}ST_GeomFromGeoJSON(${param(ent.g)}), 4674)`, epsg = param(utm.epsg) + '::int', raio = param(ent.raio) + '::float8', folga = param(ent.raio / 80000 + 0.00002) + '::float8';          // a folga em graus é só para o índice
+/** o nome das colunas do cadastro na tela e nos relatórios; os outros campos já vêm com o nome deles */
+const NOMES = { inscricao: 'Inscrição', cod_lote: 'Código do lote', nome: 'Nome', situacao: 'Situação', tipo: 'Tipo', cadastro: 'Cadastro', unidade: 'Unidade', face_quadra: 'Face de quadra', numero_predial: 'Número predial', pavimentos: 'Pavimentos',
+                observacao: 'Observação', sigla: 'Sigla', codigo: 'Código', ato: 'Ato de aprovação', logradouro: 'Logradouro', quadra: 'Quadra', lado: 'Lado', valor_m2: 'Valor (R$/m²)' };
+const nomeDe = (camada, c) => (camada.startsWith('cad:') && Object.hasOwn(NOMES, c.campo) ? NOMES[c.campo] : c.nome);
+router.get('/:ibge/campos', rota('pesquisa', async (req, res, ibge) => {
+  const camada = P.texto(req.query.camada), reais = await camposReais(ibge, camada, await camadasMun(req, ibge), { bic: true }); if (!reais) throw erroHttp(400, 'escolha a camada em que procurar');
+  res.json({ campos: reais.concat(MEDIDAS).map(c => ({ campo: c.campo, nome: nomeDe(camada, c) })), operadores: I.OPERADORES, max_condicoes: I.MAX_CONDICOES });
+}));
+/** o fuso das medidas quando não há entorno: o do meio da camada */
+async function fusoDaCamada(de, params) {
+  const { rows: [c] } = await db.query(`SELECT ${X}ST_X(c) AS lon, ${X}ST_Y(c) AS lat FROM (SELECT ${X}ST_Centroid(${X}ST_Extent(t.geom)::${X}geometry) AS c FROM ${de}) e`, params);
+  return c && c.lon != null ? M.fusoUTM(Number(c.lon), Number(c.lat)) : M.fusoUTM(-51, -29);          // camada vazia: não há o que medir
+}
+const procurar = comEntorno => rota('pesquisa', async (req, res, ibge) => {
+  const b = req.body || {}, camada = P.texto(b.camada), reais = await camposReais(ibge, camada, await camadasMun(req, ibge), { bic: true }); if (!reais) throw erroHttp(400, 'escolha a camada em que procurar');
+  const ent = comEntorno || b.entorno != null ? cad._h.lerEntorno(b.entorno) : null, filtro = I.conferirFiltro(b.filtro, reais.concat(MEDIDAS).map(c => c.campo));
+  const params = [ibge], param = v => '$' + params.push(v), { de, expr: base } = origemDe(camada, param), utm = ent ? M.fusoUTM(ent.lon, ent.lat) : await fusoDaCamada(de, params); if (!utm) throw erroHttp(422, 'área fora dos fusos UTM atendidos (SIRGAS 2000, hemisfério sul)');
+  const epsg = param(utm.epsg) + '::int', plano = `${X}ST_Transform(t.geom, ${epsg})`, medida = c => MEDIDAS.find(x => x.campo === c), expr = c => (medida(c) ? `(${medida(c).sql(plano)})::text` : base(c));
+  const comGeo = b.geometria !== false, max = comGeo ? MAX_ENTORNO : MAX_TABELA, limite = Number.isInteger(b.limite) && b.limite > 0 ? Math.min(b.limite, max) : max;
+  const campos = reais.slice(0, MAX_CAMPOS_ENTORNO).concat(ent ? [] : MEDIDAS), cond = filtro ? ' AND ' + I.filtroSql(filtro, expr, param) : '';
+  const alvo = ent && `${X}ST_SetSRID(${X}ST_GeomFromGeoJSON(${param(ent.g)}), 4674)`, raio = ent && param(ent.raio) + '::float8', folga = ent && param(ent.raio / 80000 + 0.00002) + '::float8';          // a folga em graus é só para o índice
+  // primeiro só o número das feições, com o total; os campos e a geometria, depois, das que voltam
+  const escolhidas = ent ? `SELECT id, dist, dist AS o, NULL::text AS o2, count(*) OVER ()::int AS total FROM (SELECT t.id, ${X}ST_Distance(${plano}, ${X}ST_Transform(${alvo}, ${epsg})) AS dist FROM ${de} AND t.geom OPERATOR(${X}&&) ${X}ST_Expand(${alvo}, ${folga})${cond}) f WHERE dist <= ${raio} ORDER BY o, id LIMIT ${limite}`
+    : `SELECT t.id, NULL::float8 AS dist, NULL::float8 AS o, ${expr(campos[0].campo)} AS o2, count(*) OVER ()::int AS total FROM ${de}${cond} ORDER BY o2 NULLS LAST, t.id LIMIT ${limite}`;
   let r;
   try {
-    r = (await db.query(`SELECT * FROM (SELECT t.id, ${X}ST_Distance(${X}ST_Transform(t.geom, ${epsg}), ${X}ST_Transform(${alvo}, ${epsg})) AS dist, ${X}ST_X(${X}ST_PointOnSurface(t.geom)) AS lon, ${X}ST_Y(${X}ST_PointOnSurface(t.geom)) AS lat, ${X}ST_AsGeoJSON(t.geom, 9)::json AS geometria${cols}
-        FROM ${de} AND t.geom OPERATOR(${X}&&) ${X}ST_Expand(${alvo}, ${folga})) f WHERE dist <= ${raio} ORDER BY dist, id LIMIT ${MAX_ENTORNO + 1}`, params)).rows;
-  } catch (e) { if (e.code === 'XX000' || e.code === '22023') throw erroHttp(400, 'entorno inválido: geometria não reconhecida'); throw e; }
-  const truncado = r.length > MAX_ENTORNO;
-  res.json({ camada, campos: campos.map(c => c.nome), total: Math.min(r.length, MAX_ENTORNO), truncado, limite: MAX_ENTORNO, src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S' },
-    itens: r.slice(0, MAX_ENTORNO).map(x => ({ id: Number(x.id), distancia_m: Number(x.dist), lon: Number(x.lon), lat: Number(x.lat), valores: campos.map((_, i) => x['c' + i]), geometria: x.geometria })) });
-}));
+    r = (await db.query(`SELECT s.id, s.dist, s.total, ${X}ST_X(p.g) AS lon, ${X}ST_Y(p.g) AS lat${comGeo ? `, ${X}ST_AsGeoJSON(t.geom, 9)::json AS geometria` : ''}${campos.map((c, i) => `, ${expr(c.campo)} AS c${i}`).join('')}
+        FROM (${escolhidas}) s JOIN ${de.split(' ')[0]} t ON t.id = s.id, LATERAL (SELECT ${X}ST_PointOnSurface(t.geom) AS g) p ORDER BY s.o, s.o2 NULLS LAST, s.id`, params)).rows;
+  } catch (e) { if (ent && (e.code === 'XX000' || e.code === '22023')) throw erroHttp(400, 'entorno inválido: geometria não reconhecida'); throw e; }
+  const total = r.length ? r[0].total : 0, numero = i => campos[i].campo.startsWith('medida.');
+  res.json({ camada, campos: campos.map(c => nomeDe(camada, c)), total, truncado: total > r.length, limite, src: { datum: 'SIRGAS 2000', epsg: utm.epsg, fuso: utm.fuso + 'S' },
+    itens: r.map(x => Object.assign({ id: Number(x.id), lon: Number(x.lon), lat: Number(x.lat), valores: campos.map((_, i) => (numero(i) && x['c' + i] != null ? Number(x['c' + i]) : x['c' + i])) }, ent ? { distancia_m: Number(x.dist) } : null, comGeo ? { geometria: x.geometria } : null)) });
+});
+router.post('/:ibge/entorno', procurar(true));
+router.post('/:ibge/filtrar', procurar(false));
 
 module.exports = router;
