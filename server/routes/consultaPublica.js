@@ -60,7 +60,7 @@ publico.get('/:ibge', rota(async (req, res, ibge) => {
   const s = await T.situacao(ibge), disp = await T.dispensado(req, ibge);
   res.set('Cache-Control', 'no-store').json({ cod_ibge: ibge, nome: await nomeMunicipio(ibge), aberta: s.aberta, dispensado: disp,
     termos: s.aberta ? { versao: s.termos.versao, texto: s.termos.texto, publicado_em: s.termos.publicado_em } : null,
-    guardado: T.GUARDADO, caixa: (s.aberta || disp) ? await caixa(ibge) : null });
+    guardado: T.GUARDADO, caixa: (s.aberta || disp) ? await caixa(ibge) : null, geoportal: (await require('./ows')._h.config(ibge)).aberto });
 }));
 publico.post('/:ibge/aceite', rota(async (req, res, ibge) => {
   limite(req, 'aceite', 20);

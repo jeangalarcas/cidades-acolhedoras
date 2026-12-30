@@ -70,3 +70,4 @@
 2026-12-30_camadas_externas.sql
 2026-12-30_tributario.sql
 2026-12-30_geosservicos.sql
+2026-12-30_geoportal.sql

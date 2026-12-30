@@ -17,6 +17,7 @@ const db = require('../db');
 const { exigirAdmin } = require('../auth');
 const O = require('../ows');
 const N = require('../integracao');
+const A = require('../arquivosGeo');
 const PUB = require('../publicoCadastro');
 const CV = require('../camadasVetoriais');
 const CAD = require('./cadastro');
@@ -132,12 +133,20 @@ async function feicoes(q) {
   if (q.filtro) onde.push(condicao(c, q.filtro, arg));
   const W = onde.join(' AND '), total = (await db.query(`SELECT count(*)::int AS n FROM ${c.tabela} t WHERE ${W}`, par)).rows[0].n;
   if (q.soConta || !q.limite) return { total, feicoes: [] };
+  if (q.arquivo && !q.parcial && total > q.limite) throw O.erro('OperationProcessingFailed', 'a camada tem ' + total + ' feições, mais que as ' + q.limite + ' de um arquivo: peça por partes, com BBOX ou com COUNT e STARTINDEX', 'outputformat');
   const casas = [4674, 4326].includes(q.srs.srid) ? 8 : 3, multi = ['poligono', 'linha'].includes(c.geometria) ? `${X}ST_Multi(t.geom)` : 't.geom', g = q.srs.srid === 4674 ? multi : `${X}ST_Transform(${multi}, ${arg(q.srs.srid)}::int)`;
-  const saida = q.formato === O.JSONF ? `${X}ST_AsGeoJSON(${q.srs.latLon ? `${X}ST_FlipCoordinates(${g})` : g}, ${casas}, 0)` : `replace(${X}ST_AsGML(3, ${g}, ${casas}, ${q.srs.latLon ? 20 : 4}), 'srsName="EPSG:${q.srs.srid}"', 'srsName="' || ${arg(q.srs.nome)}::text || '"')`;
+  const saida = q.arquivo || q.formato === O.JSONF ? `${X}ST_AsGeoJSON(${q.srs.latLon ? `${X}ST_FlipCoordinates(${g})` : g}, ${casas}, 0)` : `replace(${X}ST_AsGML(3, ${g}, ${casas}, ${q.srs.latLon ? 20 : 4}), 'srsName="EPSG:${q.srs.srid}"', 'srsName="' || ${arg(q.srs.nome)}::text || '"')`;
   const { rows } = await db.query(`SELECT t.id, ${saida} AS g${colunas(c)} FROM ${c.tabela} t WHERE ${W} ORDER BY t.id LIMIT ${arg(q.limite)} OFFSET ${arg(q.inicio)}`, par);
   return { total, feicoes: rows.map(r => ({ id: r.id, g: r.g, valores: valores(c, r) })) };
 }
 
+/** o arquivo para baixar: nome sem acento, conteúdo e tipo */
+function arquivo(q, fs) {
+  const c = q.camada, nome = (O.nomesXml([c.titulo])[0] || c.nome).toLowerCase();
+  if (q.formato === O.KMLF) return { nome: nome + '.kml', tipo: O.KMLF, corpo: Buffer.from(A.kml(c.titulo, q.campos, fs, c.estilo.cor)) };
+  if (q.formato === O.CSVF) return { nome: nome + '.csv', tipo: 'text/csv; charset=utf-8', corpo: Buffer.from(A.csv(q.campos, fs)) };
+  return { nome: nome + '_shp.zip', tipo: 'application/zip', corpo: A.shapefile(nome, q.campos, fs, q.srs.srid) };
+}
 /** o Express não aceita a barra sem aspas de "subtype=gml/3.1.1", que é como a norma e os programas escrevem: vai direto no cabeçalho */
 const gmlPara = (res, tipo, texto) => { res.setHeader('Content-Type', tipo); res.send(Buffer.from(texto)); };
 
@@ -170,7 +179,10 @@ const FAZ = {
       const gml = /3\.?1/.test(p.outputformat || '') || (v === '1.1.0' && !/3\.?2/.test(p.outputformat || '')) ? O.GML31 : O.GML32; gmlPara(res, gml, O.esquema(gml, l.length ? l : cs));
     },
     getfeature: async (p, cs, res, srv, v, req) => {
-      const q = O.lerFeicoes(p, cs, v), r = await feicoes(q), agora = new Date().toISOString(), url = enderecoDe(req);
+      const q = O.lerFeicoes(p, cs, v), pesado = q.arquivo || q.limite > O.MAX_FEICOES; let r;
+      if (pesado) { r = await comVez(async () => { const x = await feicoes(q); if (q.arquivo && !q.soConta) x.arquivo = arquivo(q, x.feicoes.map(f => Object.assign(f, { g: f.g && JSON.parse(f.g) }))); return x; }); } else r = await feicoes(q);
+      const agora = new Date().toISOString(), url = enderecoDe(req);
+      if (r.arquivo) return res.set({ 'Content-Type': r.arquivo.tipo, 'Content-Disposition': 'attachment; filename="' + r.arquivo.nome + '"' }).send(r.arquivo.corpo);
       if (q.umaSo && !r.feicoes.length) throw O.erro('NotFound', 'feição não encontrada', 'id');
       if (q.formato === O.JSONF) return res.type('application/json; charset=utf-8').send(JSON.stringify(O.colecaoJson(q, r, agora)));
       const seg = q.inicio + r.feicoes.length, prox = !q.soConta && !q.ids.length && r.feicoes.length && seg < r.total ? url + '?' + new URLSearchParams(Object.assign({}, p, { startindex: seg, count: q.limite })) : null;
@@ -216,3 +228,4 @@ router.put('/:ibge/config', adm(async (req, res, ibge) => {
 }));
 
 module.exports = router;
+module.exports._h = { camadasDe, comCaixas, config, enderecoDe, porIp, ipDe };

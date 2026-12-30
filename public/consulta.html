@@ -59,7 +59,7 @@
   <div id="mapa"></div>
   <div id="resultados" style="display:none"></div>
   <div id="aviso"></div>
-  <div id="rodape"><span id="status"></span><a id="ver-termos" style="display:none">Termos de uso</a><a href="login.html">Entrar no sistema</a></div>
+  <div id="rodape"><span id="status"></span><a id="ver-geoportal" style="display:none">Geoportal</a><a id="ver-termos" style="display:none">Termos de uso</a><a href="login.html">Entrar no sistema</a></div>
 
   <div id="termos" role="dialog" aria-modal="true" aria-labelledby="termos-titulo">
     <div class="caixa">
@@ -404,6 +404,7 @@
         info = await r.json().catch(() => null);
         if (!r.ok || !info) throw new Error((info && info.erro) || ('erro ' + r.status));
       } catch (e) { return aviso('Consulta indisponível: ' + e.message); }
+      if (info.geoportal) { $('ver-geoportal').href = 'geoportal.html?m=' + IBGE; $('ver-geoportal').style.display = ''; }          // camadas para baixar, serviços e metadados (F012)
       const nome = info.nome || ('Município ' + IBGE);
       $('titulo').textContent = 'Consulta pública · ' + nome; document.title = 'Consulta pública — ' + nome;
       if (info.dispensado) { $('subtitulo').textContent = 'Você está logado e autorizado neste município: não precisa aceitar os termos.'; return iniciarMapa(); }

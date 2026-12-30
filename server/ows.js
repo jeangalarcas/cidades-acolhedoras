@@ -5,7 +5,7 @@
  * Normas: WMS 06-042 (1.3.0) e 01-068r3 (1.1.1); WFS 09-025r2 (2.0.0) e 04-094 (1.1.0). O WFS atende GetFeature com BBOX, RESOURCEID, FILTER
  * (comparações, e/ou/não, área e identificador), paginação e a consulta guardada GetFeatureById. SORTBY e gravação (WFS-T) não são atendidos, e a resposta diz isso.
  */
-const NS = 'https://cidades-acolhedoras.vercel.app/ows', MAX_LADO = 2048, MAX_CAMADAS = 20, MAX_DESENHO = 20000, MAX_FEICOES = 5000, MAX_INFO = 50;
+const NS = 'https://cidades-acolhedoras.vercel.app/ows', MAX_LADO = 2048, MAX_CAMADAS = 20, MAX_DESENHO = 20000, MAX_FEICOES = 5000, MAX_ARQUIVO = 30000, MAX_INFO = 50;
 const METRO_PIXEL = 0.00028, METRO_GRAU = 111319.49079327358, ESCALA_Z0 = 559082264.0287178;
 
 const esc = s => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, ' ').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -132,7 +132,7 @@ function capacidadesWms(v, s, camadas) {
 }
 
 /* ── WFS ───────────────────────────────────────────────────────────────── */
-const GML32 = 'application/gml+xml; version=3.2', GML31 = 'text/xml; subtype=gml/3.1.1', JSONF = 'application/json', POR_ID = 'urn:ogc:def:query:OGC-WFS::GetFeatureById';
+const GML32 = 'application/gml+xml; version=3.2', GML31 = 'text/xml; subtype=gml/3.1.1', JSONF = 'application/json', KMLF = 'application/vnd.google-earth.kml+xml', CSVF = 'text/csv', SHPF = 'SHAPE-ZIP', ARQUIVOS = [KMLF, CSVF, SHPF], POR_ID = 'urn:ogc:def:query:OGC-WFS::GetFeatureById';
 /* o filtro (FES 2.0, 09-026r2; Filter 1.1, 04-095): vem em XML, no endereço. A leitura é própria e curta: sem DTD nem entidades além das cinco do XML */
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }, desc = s => s.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d{1,7})|#x([0-9a-f]{1,6}));/gi, (m, n, d, h) => { if (n) return ENT[n.toLowerCase()]; const k = d ? +d : parseInt(h, 16); return k <= 0x10ffff ? String.fromCodePoint(k) : ' '; });
 const filtroRuim = m => erro('InvalidParameterValue', 'FILTER inválido: ' + m, 'filter');
@@ -195,15 +195,17 @@ function lerFeicoes(p, camadas, v) {
   if (!nomes.length || !nomes[0]) throw erro('MissingParameterValue', 'informe a camada em TYPENAMES', 'typenames');
   if (nomes.length > 1) throw erro('OperationProcessingFailed', 'peça uma camada por vez', 'typenames');
   const camada = camadas.find(c => c.nome === nomes[0].replace(/^\w+:/, '')); if (!camada) throw erro(umaSo ? 'NotFound' : 'InvalidParameterValue', 'camada desconhecida: ' + nomes[0].slice(0, 80), umaSo ? 'id' : 'typenames');
-  const f = (p.outputformat || '').toLowerCase().replace(/\s+/g, ''), formato = !f ? (v === '2.0.0' ? GML32 : GML31) : /json/.test(f) ? JSONF : /3\.?2/.test(f) ? GML32 : /gml/.test(f) || f === 'text/xml' ? (/3\.?1/.test(f) || v === '1.1.0' ? GML31 : GML32) : null;
-  if (!formato) throw erro('InvalidParameterValue', 'formato não atendido: use ' + [GML32, GML31, JSONF].join(' ou '), 'outputformat');
-  const srs = lerSrs(p.srsname || 'urn:ogc:def:crs:EPSG::4674', false), b = lista(p.bbox); let caixa = null;
+  const f = (p.outputformat || '').toLowerCase().replace(/\s+/g, ''), formato = !f || (/^hits$/i.test(p.resulttype || '') && !/json|gml/.test(f)) ? (v === '2.0.0' ? GML32 : GML31) : /json/.test(f) ? JSONF : /3\.?2/.test(f) ? GML32 : /kml/.test(f) ? KMLF : /csv/.test(f) ? CSVF : /^(shape-?zip|shp)$/.test(f) ? SHPF : /gml/.test(f) || f === 'text/xml' ? (/3\.?1/.test(f) || v === '1.1.0' ? GML31 : GML32) : null;
+  if (!formato) throw erro('InvalidParameterValue', 'formato não atendido: use ' + [GML32, GML31, JSONF, ...ARQUIVOS].join(' ou '), 'outputformat');
+  const arquivo = ARQUIVOS.includes(formato), teto = arquivo || formato === JSONF ? MAX_ARQUIVO : MAX_FEICOES, srs = lerSrs(p.srsname || (arquivo ? 'EPSG:4674' : 'urn:ogc:def:crs:EPSG::4674'), false), b = lista(p.bbox);
+  if (arquivo) srs.latLon = false;          // nos arquivos, a longitude vem antes, como os programas esperam
+  if (formato === KMLF) Object.assign(srs, { srid: 4326, nome: 'EPSG:4326' }); if (formato === SHPF && [4326, 3857].includes(srs.srid)) throw erro('InvalidParameterValue', 'o Shapefile sai em SIRGAS 2000: use EPSG:4674 ou UTM, de EPSG:31977 a EPSG:31985', 'srsname'); let caixa = null;
   if (b.length) { if (lidos.length) throw erro('InvalidParameterValue', 'use BBOX ou RESOURCEID, não os dois', 'bbox'); const s = lerSrs(b.length === 5 ? b.pop() : 'urn:ogc:def:crs:EPSG::4674', false); caixa = { srid: s.srid, b: lerCaixa(b, s.latLon) }; }
   if (p.filter && lidos.length) throw erro('InvalidParameterValue', 'use FILTER ou RESOURCEID, não os dois', 'filter');
   const conta = p.count || p.maxfeatures, campos = p.propertyname ? lista(p.propertyname.replace(/[()]/g, '')).map(x => x.replace(/^\w+:/, '')).filter(x => x !== 'geom' && x !== '*') : null;
   if (campos) for (const c of campos) if (!camada.campos.some(x => x.nome === c)) throw erro('InvalidParameterValue', 'campo desconhecido na camada: ' + c.slice(0, 60), 'propertyname');
   if (p.resulttype && !/^(hits|results)$/i.test(p.resulttype)) throw erro('InvalidParameterValue', 'RESULTTYPE tem de ser results ou hits', 'resulttype');
-  return { camada, formato, srs, caixa, filtro: p.filter ? lerFiltro(p.filter, camada) : null, ids: lidos.map(m => +m[2]), umaSo, soConta: /^hits$/i.test(p.resulttype || ''), limite: conta ? Math.min(MAX_FEICOES, inteiro(conta, p.count ? 'COUNT' : 'MAXFEATURES', 0, 999999999)) : MAX_FEICOES, inicio: p.startindex ? inteiro(p.startindex, 'STARTINDEX', 0, 999999999) : 0,
+  return { camada, formato, arquivo, srs, caixa, filtro: p.filter ? lerFiltro(p.filter, camada) : null, ids: lidos.map(m => +m[2]), umaSo, soConta: /^hits$/i.test(p.resulttype || ''), limite: conta ? Math.min(teto, inteiro(conta, p.count ? 'COUNT' : 'MAXFEATURES', 0, 999999999)) : arquivo ? teto : MAX_FEICOES, parcial: !!(conta || p.startindex), inicio: p.startindex ? inteiro(p.startindex, 'STARTINDEX', 0, 999999999) : 0,
     campos: campos && campos.length ? camada.campos.filter(c => campos.includes(c.nome)) : camada.campos };
 }
 /** nomes de elemento XML para os atributos do arquivo, que podem ter espaço, acento e símbolo; repetido ganha número */
@@ -236,7 +238,7 @@ function colecaoJson(q, r, agora) {
   return q.umaSo ? fs[0] : { type: 'FeatureCollection', name: q.camada.nome, crs: { type: 'name', properties: { name: q.srs.nome.startsWith('EPSG:') ? 'urn:ogc:def:crs:EPSG::' + q.srs.srid : q.srs.nome } }, numberMatched: r.total, numberReturned: fs.length, timeStamp: agora, features: fs };
 }
 function capacidadesWfs(v, s, camadas) {
-  const dois = v === '2.0.0', url = esc(s.url), ows = dois ? 'http://www.opengis.net/ows/1.1' : 'http://www.opengis.net/ows', wfs = dois ? 'http://www.opengis.net/wfs/2.0' : 'http://www.opengis.net/wfs', fes = dois ? 'http://www.opengis.net/fes/2.0' : 'http://www.opengis.net/ogc', saidas = dois ? [GML32, GML31, JSONF] : [GML31, GML32, JSONF];
+  const dois = v === '2.0.0', url = esc(s.url), ows = dois ? 'http://www.opengis.net/ows/1.1' : 'http://www.opengis.net/ows', wfs = dois ? 'http://www.opengis.net/wfs/2.0' : 'http://www.opengis.net/wfs', fes = dois ? 'http://www.opengis.net/fes/2.0' : 'http://www.opengis.net/ogc', saidas = [...(dois ? [GML32, GML31] : [GML31, GML32]), JSONF, ...ARQUIVOS];
   const val = (nome, vs, tag) => '<ows:' + (tag || 'Parameter') + ' name="' + nome + '">' + (dois ? '<ows:AllowedValues>' : '') + vs.map(x => '<ows:Value>' + esc(x) + '</ows:Value>').join('') + (dois ? '</ows:AllowedValues>' : '') + '</ows:' + (tag || 'Parameter') + '>';
   const op = (n, ps) => '<ows:Operation name="' + n + '"><ows:DCP><ows:HTTP><ows:Get xlink:href="' + url + '?"/></ows:HTTP></ows:DCP>' + (ps || '') + '</ows:Operation>', diz = (n, x) => '<ows:Constraint name="' + n + '"><ows:NoValues/><ows:DefaultValue>' + x + '</ows:DefaultValue></ows:Constraint>';
   const ops = op('GetCapabilities', val('AcceptVersions', ['2.0.0', '1.1.0'])) + op('DescribeFeatureType', val('outputFormat', saidas.slice(0, 2))) + op('GetFeature', val('resultType', ['results', 'hits']) + val('outputFormat', saidas)) + (dois ? op('ListStoredQueries') + op('DescribeStoredQueries') + '<ows:Parameter name="version"><ows:AllowedValues><ows:Value>2.0.0</ows:Value><ows:Value>1.1.0</ows:Value></ows:AllowedValues></ows:Parameter>' +
@@ -266,5 +268,5 @@ function excecao(servico, versao, e) {
   return { status: e.status || (e.codigo === 'NotFound' ? 404 : 400), tipo: 'text/xml', corpo: X + '<ows:ExceptionReport version="' + (dois ? '2.0.0' : '1.0.0') + '" xmlns:ows="http://www.opengis.net/ows' + (dois ? '/1.1' : '') + '"><ows:Exception exceptionCode="' + esc(e.codigo || 'NoApplicableCode') + '"' + (e.onde ? ' locator="' + esc(e.onde) + '"' : '') + '><ows:ExceptionText>' + esc(e.message) + '</ows:ExceptionText></ows:Exception></ows:ExceptionReport>\n' };
 }
 
-module.exports = { NS, MAX_LADO, MAX_DESENHO, MAX_FEICOES, SRS_LISTA, GML32, GML31, JSONF, POR_ID, esc, erro, kvp, lerSrs, lerCaixa, versaoWms, acharCamadas, lerMapa, lerInfo, naEscala, escalas, zoomDe, estiloEm, svg, legenda, infoTexto, capacidadesWms,
+module.exports = { NS, MAX_LADO, MAX_DESENHO, MAX_FEICOES, MAX_ARQUIVO, SRS_LISTA, GML32, GML31, JSONF, KMLF, CSVF, SHPF, POR_ID, esc, erro, kvp, lerSrs, lerCaixa, versaoWms, acharCamadas, lerMapa, lerInfo, naEscala, escalas, zoomDe, estiloEm, svg, legenda, infoTexto, capacidadesWms,
   lerXml, lerFiltro, versaoWfs, lerFeicoes, nomesXml, esquema, comIds, colecaoGml, colecaoJson, capacidadesWfs, consultas, excecao };
