@@ -1,0 +1,109 @@
+name: Esquema — levantar do banco, cifrado (manual)
+
+# Levanta o ESQUEMA do banco do Supabase do SGA (tabelas, índices, funções, políticas e permissões), sem nenhuma
+# linha de dado, e o guarda como artefato CIFRADO para a chave pública informada (age, https://age-encryption.org).
+#
+# Para que serve: parte das tabelas do SGA (as do monitoramento climático) é anterior às migrações de docs/migracoes/
+# e não tem o esquema versionado. Com este arquivo dá para levantar e revisar esse esquema antes de decidir o que
+# vai para o repositório.
+#
+# O repositório é público e os artefatos podem ser baixados por qualquer conta do GitHub. Por isso:
+#   - o esquema nunca aparece nos registros da execução nem sai em texto aberto;
+#   - o arquivo só abre com a chave privada de quem pediu (a chave pública vai no campo da execução);
+#   - chaves e tokens que estejam escritos dentro de funções ou tarefas agendadas são trocados por <oculto> antes de cifrar;
+#   - o artefato dura 1 dia. Apague-o depois de baixar (aba Actions → a execução → Artifacts).
+#
+# Só roda pelo botão "Run workflow" (aba Actions), por quem tem acesso de escrita ao repositório. Usa o mesmo
+# segredo do backup (SUPABASE_DB_URL) e só lê.
+on:
+  workflow_dispatch:
+    inputs:
+      chave_publica:
+        description: 'Chave pública age de quem vai abrir o arquivo (começa com age1)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  levantar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir a chave pública
+        env:
+          CHAVE: ${{ inputs.chave_publica }}
+        run: |
+          if ! printf '%s' "$CHAVE" | grep -Eq '^age1[02-9ac-hj-np-z]{58}$'; then
+            echo "::error::Chave pública age inválida (esperado: age1 seguido de 58 caracteres)."; exit 1
+          fi
+
+      - name: Instalar cliente PostgreSQL 17 e age
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          sudo sh -c 'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17 age
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          age --version
+
+      - name: Levantar o esquema e cifrar
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          CHAVE: ${{ inputs.chave_publica }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_DB_URL" || { echo "::error::Segredo SUPABASE_DB_URL não definido"; exit 1; }
+          umask 077
+          D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+          PG=/usr/lib/postgresql/17/bin
+          # as mensagens do pg_dump e do psql vão para arquivo, não para o registro
+          falhou() { echo "::error::$1 (a mensagem não é mostrada aqui; veja o arquivo cifrado, se houver)"; exit 1; }
+
+          # 1) esquema, sem dados: os esquemas do SGA (o que é do Supabase — auth, storage, extensions — fica de fora)
+          "$PG/pg_dump" "$SUPABASE_DB_URL" --schema-only --no-owner \
+            --schema=public --schema=sga_privado --schema=sga_sfs \
+            --file="$D/esquema.sql" 2> "$D/pg_dump.txt" || falhou "pg_dump falhou"
+
+          # 2) o que o esquema não diz: tamanho e número estimado de linhas de cada tabela, extensões e versão (sem nenhum conteúdo de tabela)
+          "$PG/psql" "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 --no-psqlrc -q -At -F $'\t' > "$D/tabelas.tsv" 2> "$D/psql.txt" <<'SQL' || falhou "consulta das tabelas falhou"
+          select n.nspname, c.relname, c.relkind, c.reltuples::bigint, pg_total_relation_size(c.oid), c.relrowsecurity,
+                 coalesce(obj_description(c.oid, 'pg_class'), '')
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+           where n.nspname in ('public', 'sga_privado', 'sga_sfs') and c.relkind in ('r', 'p', 'v', 'm')
+           order by 1, 2;
+          SQL
+          "$PG/psql" "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 --no-psqlrc -q -At -F $'\t' > "$D/ambiente.tsv" 2>> "$D/psql.txt" <<'SQL' || falhou "consulta do ambiente falhou"
+          select 'versao', version();
+          select 'extensao', e.extname, e.extversion, n.nspname from pg_extension e join pg_namespace n on n.oid = e.extnamespace order by 2;
+          select 'esquema', nspname from pg_namespace where nspname !~ '^pg_' and nspname <> 'information_schema' order by 2;
+          SQL
+          # tarefas agendadas no banco (pg_cron), se houver: nome, horário e comando
+          if "$PG/psql" "$SUPABASE_DB_URL" --no-psqlrc -q -At -c "select 1 from pg_extension where extname = 'pg_cron'" 2>> "$D/psql.txt" | grep -q 1; then
+            "$PG/psql" "$SUPABASE_DB_URL" --no-psqlrc -q -At -F $'\t' -c "select jobname, schedule, active, command from cron.job order by 1" > "$D/agendadas.tsv" 2>> "$D/psql.txt" || true
+          fi
+
+          # 3) chaves e tokens escritos em funções ou comandos: trocados por <oculto>
+          for f in "$D"/esquema.sql "$D"/agendadas.tsv; do
+            [ -f "$f" ] || continue
+            sed -E -i \
+              -e 's/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/<oculto>/g' \
+              -e 's/sb_secret_[A-Za-z0-9_-]+/<oculto>/g' \
+              -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/-]{16,}/\1<oculto>/g' \
+              -e 's#(postgres(ql)?://[^:/@[:space:]]+:)[^@[:space:]]+@#\1<oculto>@#g' "$f"
+          done
+
+          # 4) cifrar para a chave informada; nada em texto aberto sai desta máquina
+          tar -C "$D" -czf - $(cd "$D" && ls) | age -r "$CHAVE" -o esquema-sga.tar.gz.age
+          echo "arquivos: $(cd "$D" && ls | tr '\n' ' ')"
+          echo "linhas do esquema: $(wc -l < "$D/esquema.sql")"
+          ls -l esquema-sga.tar.gz.age
+
+      - name: Guardar artefato cifrado (1 dia)
+        uses: actions/upload-artifact@v7
+        with:
+          name: esquema-sga-${{ github.run_id }}
+          path: esquema-sga.tar.gz.age
+          if-no-files-found: error
+          retention-days: 1
