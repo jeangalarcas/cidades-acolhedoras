@@ -6,7 +6,7 @@ Este guia instala o SGA em um servidor da prefeitura com Docker Engine e Docker 
 
 | Contêiner | Imagem de base (oficial) | O que faz |
 |---|---|---|
-| `banco` | `postgis/postgis:17-3.5` (PostgreSQL 17 + PostGIS 3.5) | Banco do SGA, criado na primeira partida com todas as migrações de `docs/migracoes/`, na ordem de `docker/banco/ordem.txt` |
+| `banco` | `postgis/postgis:17-3.5` (PostgreSQL 17 + PostGIS 3.5) | Banco do SGA, criado na primeira partida com o esquema base do monitoramento (`docker/banco/15-esquema-base.sql`) e todas as migrações de `docs/migracoes/`, na ordem de `docker/banco/ordem.txt` |
 | `api` | `node:24-bookworm-slim` (Node.js 24, a mesma versão principal usada no Render) | API do SGA (`server/`), sem usuário root |
 | `painel` | `nginx:stable-alpine` | Painel, aplicativo do cidadão e consulta pública (`public/`); repassa `/api/` para a API |
 
@@ -17,9 +17,9 @@ O navegador fala só com o endereço do painel. O Nginx repassa `/api/` para a A
 - **Login, convites e arquivos (Supabase):** o SGA usa o Supabase Auth para o login e os convites por e-mail, e o Supabase Storage para anexos e fotos. Pode ser o projeto do SGA no Supabase Cloud ou um Supabase instalado na própria prefeitura, pelo guia oficial de instalação com Docker: https://supabase.com/docs/guides/self-hosting/docker.
   - No Supabase escolhido, cadastre o endereço do painel nas Redirect URLs do Auth. O convite e a troca de senha voltam para `<endereço do painel>/login.html`.
 - **Integrações:** ANA (HidroWebService), CEMADEN, Open-Meteo e mapas de fundo são serviços na internet. O servidor precisa de acesso de saída a eles.
-- **Tabelas do módulo de monitoramento:** alertas, estações, relatos, municípios e câmeras não estão em `docs/migracoes/`, porque o esquema completo do banco ainda não está versionado (ver `docs/DEPLOYMENT.md`).
-  - O banco do Docker traz as tabelas do cadastro, planta de valores, cadastro rural, processo digital, perfis, auditoria e consulta pública.
-  - Para ter tudo, aponte `DATABASE_URL` para um banco completo (por exemplo, o do Supabase). Outro caminho é restaurar o banco do Supabase Cloud num Supabase da prefeitura, pelo guia oficial: https://supabase.com/docs/guides/self-hosting/restore-from-platform.
+- **Dados do módulo de monitoramento:** as tabelas de alertas, estações, relatos, municípios, câmeras, bacias, manchas e endereços do CNEFE são criadas por `docker/banco/15-esquema-base.sql`, antes das migrações. Elas nascem vazias: a carga inicial delas ainda não tem rotina neste repositório.
+  - O banco do Docker traz a estrutura de todas as tabelas do SGA (`docs/MODELO-DE-DADOS.md`).
+  - Para ter os dados do monitoramento, aponte `DATABASE_URL` para um banco já carregado (por exemplo, o do Supabase). Outro caminho é restaurar o banco do Supabase Cloud num Supabase da prefeitura, pelo guia oficial: https://supabase.com/docs/guides/self-hosting/restore-from-platform.
 
 ## Requisitos do servidor
 
@@ -126,4 +126,6 @@ Ambiente de teste: Ubuntu 24.04, Docker Engine 29.10.1, Docker Compose v5.8.1. I
 - os dados guardados depois de recriar os contêineres;
 - a partida barrada com endereço inválido.
 
-Não foram testados: Windows Server com WSL, HTTPS na frente, Supabase instalado na prefeitura e o módulo de monitoramento num banco novo.
+O esquema base do monitoramento entrou depois desse teste e foi conferido fora do Docker, em PostgreSQL 17.12 com PostGIS 3.7.1, na mesma ordem (compatibilidade, PostGIS, base e as 77 migrações): o banco ficou com as mesmas 203 tabelas, restrições, índices, políticas de acesso, sequências e visões do banco de produção, e o arquivo aplicado de novo não fez nada.
+
+Não foram testados: a criação do banco pelo Docker já com o esquema base, Windows Server com WSL, HTTPS na frente, Supabase instalado na prefeitura e o módulo de monitoramento num banco novo.
