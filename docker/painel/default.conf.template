@@ -7,7 +7,7 @@ server {
     client_max_body_size 50m;          # anexos (10 MB), importação de arquivos e fotos; os limites de cada rota ficam na API
 
     gzip on;
-    gzip_types text/css application/javascript application/json image/svg+xml application/manifest+json;
+    gzip_types text/css application/javascript application/json image/svg+xml application/manifest+json application/vnd.mapbox-vector-tile;
 
     # API no mesmo endereço do painel. O IP do navegador vai em X-Forwarded-For SUBSTITUINDO o que vier dele:
     # o registro de auditoria usa o primeiro endereço desse cabeçalho.
@@ -21,6 +21,14 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 180s;
+    }
+
+    # blocos vetoriais (MVT/PBF) das camadas oficiais: tipo do formato e um dia de cache (o endereço leva a versão do índice)
+    location ~* ^/data/tiles/.+\.pbf$ {
+        types { }
+        default_type application/vnd.mapbox-vector-tile;
+        add_header Cache-Control "public, max-age=86400";
+        try_files $uri =404;
     }
 
     # páginas e scripts sempre conferidos no servidor (o aviso de "sistema atualizado" do painel compara o ETag)

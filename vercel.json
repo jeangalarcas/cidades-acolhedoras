@@ -12,6 +12,13 @@
     {
       "source": "/(|index.html|login.html|selecionar.html|app/.*)",
       "headers": [{ "key": "X-Frame-Options", "value": "SAMEORIGIN" }]
+    },
+    {
+      "source": "/data/tiles/(.*)\\.pbf",
+      "headers": [
+        { "key": "Content-Type", "value": "application/vnd.mapbox-vector-tile" },
+        { "key": "Cache-Control", "value": "public, max-age=86400" }
+      ]
     }
   ]
 }

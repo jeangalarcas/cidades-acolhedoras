@@ -173,6 +173,8 @@ const CamadasMapa = {
     return [Math.max(de, e.zmin == null ? -Infinity : +e.zmin), Math.min(ate, e.zmax == null ? Infinity : +e.zmax)];
   },
   _campos(c) {
+    const dosBlocos = c.tipo === 'oficial' && window.GeoOficial && GeoOficial.camposDe ? GeoOficial.camposDe(c.chave) : null;      // camada desenhada por blocos vetoriais: os campos vêm do índice
+    if (dosBlocos) return dosBlocos;
     const s = new Set();
     this._feicoes(c).slice(0, 200).forEach(f => Object.keys(f.properties || {}).forEach(k => s.add(k)));
     return [...s];
@@ -437,6 +439,7 @@ const CamadasMapa = {
   /* ── rótulos por campo, só na área visível (rotulosMapa.js) ─────────── */
   _rotular() {
     if (this._lgRot) RotulosMapa.desenhar(this._map, this._lgRot, this.lista().filter(c => c.ativa && c.camada).map(c => ({ r: this.rotuloDe(c), camadas: [c.camada] })));
+    if (window.GeoOficial && GeoOficial.aoRotular) GeoOficial.aoRotular();          // camadas desenhadas por blocos vetoriais: o rótulo sai dos blocos
   },
 
   /* ── legenda das camadas ligadas ────────────────────────────────────── */
@@ -841,6 +844,8 @@ const CamadasMapa = {
         const ims = await Promise.all(ts.map(t => img(t.src)));
         cx.save(); cx.globalAlpha *= +sc.opacity || 1; cx.filter = sc.filter && sc.filter !== 'none' ? sc.filter : 'none';
         ts.forEach((t, i) => { if (!ims[i]) return; const r = t.getBoundingClientRect(); cx.drawImage(ims[i], r.left - R.left, r.top - R.top, r.width, r.height); });
+        // blocos vetoriais (MVT) desenhados em canvas: cadastro e camadas oficiais
+        cam.querySelectorAll('canvas.tv-bloco').forEach(t => { const r = t.getBoundingClientRect(); if (!fora(r) && t.width && +getComputedStyle(t).opacity > 0) cx.drawImage(t, r.left - R.left, r.top - R.top, r.width, r.height); });
         cx.restore();
       }
       // vetores

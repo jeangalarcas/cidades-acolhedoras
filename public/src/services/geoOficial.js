@@ -19,6 +19,13 @@
  * Geometrias simplificadas p/ web (Douglas-Peucker via mapshaper) — para uso
  * cartográfico de visualização; medições oficiais devem usar a fonte primária.
  * Todas as camadas iniciam DESLIGADAS; labels conforme zoom.
+ *
+ * Desenho (F005; Luiziana nº 7, Treze de Maio nº 18): por padrão as camadas são desenhadas por blocos vetoriais MVT/PBF
+ * gravados em public/data/tiles (gerados dos mesmos arquivos por scripts/gerar-tiles-oficiais.mjs), com o leitor e a
+ * grade de tilesVetoriais.js: só os blocos da tela são baixados, em vez do arquivo inteiro. As "Zonas de risco" do mapa
+ * (círculo por município) seguem o mesmo caminho. O botão "🧩 Blocos vetoriais (MVT)" da barra IBGE volta ao GeoJSON
+ * inteiro (a escolha fica neste navegador); sem o índice dos blocos, o GeoJSON entra sozinho. A Análise Espacial, a
+ * exportação e as demais contas continuam lendo o GeoJSON, que tem a geometria sem o arredondamento para a grade do bloco.
  */
 /* Valores do Censo por bairro: o IBGE publica "." quando não há dado ou há sigilo
  * (ex.: Ilha das Graças/Canoas, Industrial/Esteio). Esses valores não são zero:
@@ -52,6 +59,7 @@ const GeoOficial = {
   async toggle(id) {
     const mapa = this._mapa(); const btn = document.getElementById('lg-' + id);
     if (!mapa || this._carregando[id]) return;
+    if (this._layers[id] && this._layers[id]._mapaDe && this._layers[id]._mapaDe !== mapa) delete this._layers[id];     // camada por blocos feita para outro mapa
     if (this._layers[id] && mapa.hasLayer(this._layers[id])) {
       mapa.removeLayer(this._layers[id]);
       if (btn) btn.className = 'layer-btn';
@@ -60,8 +68,10 @@ const GeoOficial = {
     if (!this._layers[id]) {
       this._carregando[id] = true;
       if (btn) btn.textContent = '⏳ ' + this._defs[id].rotulo;
-      try { this._layers[id] = this._construir(id, await this.dados(id), mapa); }
-      catch (e) { console.warn('[GeoOficial]', id, e.message); }
+      try {
+        const ind = await this.indiceTiles();
+        this._layers[id] = ind && ind.camadas[id] ? this._construirTiles(id, mapa) : this._construir(id, await this.dados(id), mapa);
+      } catch (e) { console.warn('[GeoOficial]', id, e.message); }
       this._carregando[id] = false;
       if (btn) btn.textContent = this._btnRotulo(id);
     }
@@ -137,6 +147,203 @@ const GeoOficial = {
       });
     }
   },
+
+  /* ── blocos vetoriais (MVT/PBF) gravados em public/data/tiles ───────────── */
+  _modoTiles: null, _ind: undefined, _indP: null, _tiles: {}, _cacheTiles: new Map(), _dica: null,
+  ROTULOS: { mun: { campo: 'NM_MUN', zmin: 10, classe: 'geo-rot' }, bairros: { campo: 'NM_BAIRRO', zmin: 12, classe: 'geo-rot geo-rot-amber' } },
+
+  /** os blocos estão ligados? (padrão: sim; "geojson" guardado neste navegador desliga) */
+  modoTiles() {
+    if (this._modoTiles == null) { let v = null; try { v = localStorage.getItem('sga_oficiais_modo'); } catch (_) {} this._modoTiles = v !== 'geojson'; }
+    return this._modoTiles;
+  },
+  /** o índice dos blocos (public/data/tiles/indice.json) ou null: modo GeoJSON, arquivo ausente ou ilegível */
+  async indiceTiles() {
+    if (!this.modoTiles() || !window.TilesVetoriais) { this._botaoTiles(); return null; }
+    if (this._ind !== undefined) { this._botaoTiles(); return this._ind; }
+    if (!this._indP) this._indP = fetch('/data/tiles/indice.json').then(r => { if (!r.ok) throw new Error('indice.json HTTP ' + r.status); return r.json(); })
+      .then(j => { if (!j || !j.camadas || !j.versao) throw new Error('índice dos blocos inválido'); return j; })
+      .catch(e => { console.warn('[GeoOficial] blocos vetoriais indisponíveis, usando GeoJSON:', e.message); return null; })
+      .then(j => { this._ind = j; this._indP = null; this._botaoTiles(); return j; });
+    return this._indP;
+  },
+  camposDe(id) { const c = this._ind && this._ind.camadas[id]; return c && this._tiles[id] ? c.campos.slice() : null; },
+  _botaoTiles() {
+    const b = document.getElementById('of-tiles'); if (!b) return;
+    const on = this.modoTiles() && this._ind !== null;
+    b.className = on ? 'layer-btn on-blue' : 'layer-btn';
+    const st = document.getElementById('of-status');
+    if (st) st.textContent = this.modoTiles() && this._ind === null ? 'Blocos vetoriais indisponíveis: camadas em GeoJSON.' : '';
+  },
+  /** liga ou desliga o desenho por blocos; as camadas ligadas continuam ligadas, só muda a forma de desenhar */
+  async alternarTiles(forcar) {
+    const ligar = forcar == null ? !this.modoTiles() : !!forcar, mapa = this._mapa();
+    if (ligar === this.modoTiles() && !(ligar && this._ind === null)) return;
+    this._modoTiles = ligar; this._ind = undefined;
+    try { localStorage.setItem('sga_oficiais_modo', ligar ? 'tiles' : 'geojson'); } catch (_) {}
+    const ligadas = Object.keys(this._defs).filter(k => this._layers[k] && mapa && mapa.hasLayer(this._layers[k]));
+    Object.keys(this._layers).forEach(k => { if (mapa && mapa.hasLayer(this._layers[k])) mapa.removeLayer(this._layers[k]); delete this._layers[k]; });
+    this._tiles = {}; this._esconderDica();
+    await this.indiceTiles(); this._botaoTiles();
+    for (const k of ligadas) await this.toggle(k);                       // volta a ligar, agora no outro modo
+    if (window.MapUtils && MapUtils.refazerRisco) MapUtils.refazerRisco();
+  },
+
+  _css() {
+    if (document.getElementById('geo-tiles-css')) return;
+    const st = document.createElement('style'); st.id = 'geo-tiles-css';
+    st.textContent = '.tv-rot{background:none;border:none}.tv-rot>span{position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;display:inline-block;cursor:pointer}' +
+      '.tv-rot>span.geo-rot{color:#000;font:700 10px/1.2 var(--font,system-ui);padding:0 2px;pointer-events:none;text-shadow:0 1px 3px rgba(255,255,255,.95),0 0 6px rgba(255,255,255,.8)}' +
+      '.tv-rot>span.geo-rot-amber{color:#6B4A00}.tv-rot>span.geo-rot-risco{font-size:9px;text-shadow:0 0 3px #fff}';
+    document.head.appendChild(st);
+  },
+  /** o estilo do Leaflet (o padrão da camada ou o escolhido em "Camadas e estilos") nos campos do desenho por blocos */
+  _estiloTiles(id, props, atual) {
+    const d = this._defs[id] ? this._defs[id].estilo : {}, e = atual || d;
+    const traco = e.dashArray ? String(e.dashArray).split(/[ ,]+/).map(Number).filter(n => n >= 0) : null;
+    let larg = e.weight;
+    if (id === 'rios' && !atual) larg = (props.larguramed || 0) > 100 ? 2.4 : (props.larguramed || 0) > 30 ? 1.6 : 1;     // a espessura segue a largura do rio
+    const linha = this._defs[id] && this._defs[id].geometria === 'linha';
+    return { cor: e.color || '#3388ff', larg: larg == null ? 2 : larg, traco, opacLinha: e.opacity == null ? 1 : e.opacity,
+      preench: linha || !(e.fillOpacity > 0) ? null : e.fillColor || e.color || '#3388ff', opac: e.fillOpacity };
+  },
+  /** texto da dica (ao passar o mouse) e da janela (ao clicar), iguais aos do modo GeoJSON */
+  _dicaHtml(id, p) {
+    const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    if (id === 'uf') return '<b>Rio Grande do Sul</b><br>IBGE · Malha Territorial 2022';
+    if (id === 'mun') return '<b>' + E(p.NM_MUN) + '</b><br>IBGE ' + E(p.CD_MUN) + ' · ' + (+p.AREA_KM2).toLocaleString('pt-BR') + ' km²<br>Fonte: IBGE Malha Municipal 2022';
+    if (id === 'rios') return '<b>' + E(p.nome || '—') + '</b><br>Classe: ' + E(p.tipotrecho || '—') + ' · Regime: ' + E(p.regime || '—') +
+      (p.larguramed != null ? '<br>Largura média: ' + E(p.larguramed) + ' m' : '') + '<br><span style="opacity:.65">IBGE BC250 v2025 · vazão não publicada nesta base</span>';
+    if (id === 'massas') return '<b>' + E(p.nome || 'Massa d’água sem nome') + '</b><br>Tipo: ' + E(p.tipomassad || '—') + ' · Regime: ' + E(p.regime || '—') + '<br><span style="opacity:.65">IBGE BC250 v2025</span>';
+    if (id === 'risco') return '<b>' + E(p.nome) + '</b><br>Risco base (protótipo): ' + E(p.nivel_str || 'N/D') + '<br>Valor base (sintético): ' + (p.score == null ? 'N/D' : (+p.score).toFixed(3)) +
+      '<br>Pop: ' + (p.populacao == null ? 'N/D' : (+p.populacao).toLocaleString('pt-BR')) + '<br>Bacia: ' + E(p.bacia || 'N/D');
+    return '';
+  },
+  _janelaBairro(p) {
+    const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return '<b>' + E(p.NM_BAIRRO) + '</b> · ' + E(p.NM_MUN) +
+      '<br>População: <b>' + _fmtIBGE(p.pessoas, 'sem dado (IBGE)') + '</b>' + (_numIBGE(p.pessoas) != null ? ' pessoas' : '') +
+      '<br>Domicílios: <b>' + _fmtIBGE(p.domicilios, 'sem dado (IBGE)') + '</b>' + ' (' + _fmtIBGE(p.dom_ocupados) + ' ocupados)' +
+      '<br>Área: ' + (_numIBGE(p.area_km2) != null ? _numIBGE(p.area_km2).toFixed(2) : '—') + ' km² · Densidade: ' + _fmtIBGE(p.dens_hab_km2) + ' hab/km²' +
+      '<br><span style="opacity:.65">Censo 2022 (IBGE) · Agregados por bairros</span>';
+  },
+  /** o rótulo da camada nos blocos: o campo escolhido em "Camadas e estilos" (com a aparência de lá) ou o nome, a partir do zoom de sempre */
+  _rotuloTiles(id, mapa) {
+    const z = mapa.getZoom(), cm = window.CamadasMapa, c = cm && cm._map === mapa && cm._por ? cm._por((id === 'risco' ? 'op:' : 'of:') + id) : null;
+    const r = c && typeof RotulosMapa !== 'undefined' ? cm.rotuloDe(c) : null;
+    // dentro da faixa de zoom do rótulo escolhido no painel, vale ele; fora dela, o nome de sempre
+    if (r && r.campo && z >= r.zmin && z <= r.zmax) return { texto: p => p[r.campo] == null ? '' : p[r.campo], classe: 'cm-rot', estilo: RotulosMapa.css(r, r.angulo), fonte: (r.negrito ? '700 ' : '400 ') + r.tamanho + 'px sans-serif', alt: r.tamanho * r.linhas + 4 };
+    if (id === 'risco') return { texto: p => p.nome, classe: 'geo-rot geo-rot-risco', fonte: '700 9px sans-serif', alt: 13, folga: 6, estilo: p => 'color:' + (/^#[0-9a-fA-F]{3,8}$/.test(p.cor || '') ? p.cor : '#4BAF82') };
+    const d = this.ROTULOS[id];
+    return d && z >= d.zmin ? { texto: p => p[d.campo], classe: d.classe, fonte: '700 10px sans-serif', alt: 14, folga: 6 } : null;
+  },
+  /** a camada `id` desenhada pelos blocos: um grupo do Leaflet que o painel "Camadas e estilos" trata como as demais */
+  _construirTiles(id, mapa) {
+    const self = this, def = this._ind.camadas[id], v = this._ind.versao;
+    if (!mapa.getPane('oficTiles')) { const p = mapa.createPane('oficTiles'); p.style.zIndex = 380; p.style.pointerEvents = 'none'; }      // abaixo dos blocos do cadastro e dos vetores
+    if (!mapa.getPane('oficTilesRot')) { const p = mapa.createPane('oficTilesRot'); p.style.zIndex = 640; p.style.pointerEvents = 'none'; }
+    this._css();
+    const grupo = new (this._Grupo())();
+    const grade = TilesVetoriais.camada({
+      pane: 'oficTiles', paneRotulos: 'oficTilesRot', zmin: { [id]: def.zmin }, zNativo: def.zmax, maxNativeZoom: 22, cache: this._cacheTiles,
+      camadas: () => [id],
+      existe: (z, x, y) => { const c = def.blocos[z] && def.blocos[z][x]; return !!c && c.includes(y); },
+      url: c => '/data/tiles/' + id + '/' + c.z + '/' + c.x + '/' + c.y + '.pbf?v=' + v,
+      estilo: (n, p) => (id === 'risco' ? self._estiloRisco(p, grupo._atual) : self._estiloTiles(id, p, grupo._atual)),
+      rotulos: () => self._rotuloTiles(id, mapa),
+      aoErro: (st, msg) => console.warn('[GeoOficial] bloco de ' + id + ':', st, msg),
+    });
+    grupo._mapaDe = mapa;
+    grupo.preparar(grade, id === 'risco' ? { color: '#B83A2E', weight: 1.2, fillColor: '#B83A2E', fillOpacity: 0.3 } : this._defs[id].estilo);
+    this._tiles[id] = { grade, grupo };
+    this._ouvir(mapa);
+    return grupo;
+  },
+  _estiloRisco(p, atual) {
+    if (atual) return this._estiloTiles('risco', p, atual);
+    const cor = /^#[0-9a-fA-F]{3,8}$/.test(p.cor || '') ? p.cor : '#4BAF82', sc = p.score == null ? 0.1 : +p.score;
+    return { cor, larg: 1.2, preench: cor, opac: 0.15 + sc * 0.35 };               // o mesmo traço e a mesma opacidade dos círculos
+  },
+  /** grupo do Leaflet que desenha por uma camada de blocos. Para o painel "Camadas e estilos": uma feição de faz de conta guarda
+      o estilo (padrão ou escolhido) e manda redesenhar; as linhas dos blocos na tela servem ao encaixe (snap) da medição.
+      getLayers() devolve lista vazia: o Leaflet-Geoman a percorre ao criar qualquer grupo e espera feições de verdade. */
+  _Grupo() {
+    if (this._ClasseGrupo) return this._ClasseGrupo;
+    return (this._ClasseGrupo = L.LayerGroup.extend({
+      preparar(grade, padrao) {
+        const g = this;
+        this._grade = grade; this._atual = null; this.options.style = padrao;
+        this._estilo = { options: padrao, getLatLngs: () => [], setStyle(st) { g._atual = st || null; if (g._map) g._grade.redraw(); return this; } };
+        return this;
+      },
+      onAdd(map) { map.addLayer(this._grade); },
+      onRemove(map) { map.removeLayer(this._grade); },
+      resetStyle() { if (this._atual) { this._atual = null; if (this._map) this._grade.redraw(); } return this; },
+      setStyle(st) { this._estilo.setStyle(st); return this; },
+      bringToFront() { if (this._map) this._grade.bringToFront(); return this; },
+      bringToBack() { if (this._map) this._grade.bringToBack(); return this; },
+      toGeoJSON() { return { type: 'FeatureCollection', features: [] }; },
+      getLayers() { return []; },
+      eachLayer(fn, ctx) { if (!this._estilo) return this; fn.call(ctx, this._estilo); if (this._map) GeoOficial._linhasDosBlocos(this._grade).forEach(l => fn.call(ctx, l)); return this; },
+    }));
+  },
+  /** as linhas e os anéis dos blocos que estão na tela, como objetos com getBounds() e getLatLngs(): é o que o encaixe lê */
+  _linhasDosBlocos(g) {
+    const m = g._map, z = g._tileZoom, vistos = new Set(), out = [];
+    if (!m || z == null) return out;
+    const tam = g.getTileSize();
+    for (const key in g._tiles) {
+      const tl = g._tiles[key], t = tl.el; if (!tl.current || !t || !t._mvt || tl.coords.z !== z) continue;
+      const tr = t._tr || { esc: 1, fx: 0, fy: 0 }, bx = tl.coords.x - tr.fx, by = tl.coords.y - tr.fy, ch = bx + ':' + by + ':' + tr.esc;
+      if (vistos.has(ch)) continue; vistos.add(ch);                    // pedaços do mesmo bloco ampliado: uma vez só
+      for (const nome in t._mvt) {
+        const c = t._mvt[nome], s = tam.x * tr.esc / c.extent;
+        c.feicoes.forEach(f => { if (f.tipo !== 2 && f.tipo !== 3) return;
+          let lls = null;
+          const ler = () => lls || (lls = f.geom.map(a => a.filter(p => p[0] >= 0 && p[0] <= c.extent && p[1] >= 0 && p[1] <= c.extent)      // a margem do bloco não é da feição
+            .map(p => m.unproject([bx * tam.x + p[0] * s, by * tam.y + p[1] * s], z))).filter(a => a.length > 1));
+          // feição que só toca a margem do bloco não tem ponto aqui: o retângulo dela fica longe de qualquer clique
+          out.push({ getLatLngs: ler, getBounds: () => { const p = [].concat(...ler()); return L.latLngBounds(p.length ? p : [[-89, -179], [-89, -179]]); } });
+        });
+      }
+    }
+    return out;
+  },
+  /** dica ao passar o mouse e janela do bairro ao clicar: uma vez por mapa, para todas as camadas desenhadas por blocos */
+  _ouvir(mapa) {
+    if (mapa._geoTilesOuvindo) return; mapa._geoTilesOuvindo = true;
+    let pend = null;
+    mapa.on('mousemove', e => { pend = e; if (this._rAF) return; this._rAF = requestAnimationFrame(() => { this._rAF = 0; this._passar(mapa, pend); }); });
+    mapa.on('mouseout movestart zoomstart', () => this._esconderDica());
+    mapa.on('click', e => this._clicar(mapa, e));
+  },
+  /** a feição de cima sob o ponto, entre as camadas desenhadas por blocos que estão no mapa */
+  feicaoTilesEm(mapa, latlng) {
+    const ativas = Object.keys(this._tiles).filter(k => mapa.hasLayer(this._tiles[k].grupo)).sort((a, b) => (this._tiles[b].grade.options.zIndex || 0) - (this._tiles[a].grade.options.zIndex || 0));
+    for (const k of ativas) { const f = this._tiles[k].grade.feicaoEm(latlng); if (f) return f; }
+    return null;
+  },
+  _sobreVetor(e) { const t = e.originalEvent && e.originalEvent.target; return !!(t && t.closest && t.closest('.leaflet-interactive, .leaflet-marker-icon, .leaflet-popup, .leaflet-control, .cm-painel')); },
+  _esconderDica() { const m = this._mapa(); if (this._dica && m && m.hasLayer(this._dica)) m.removeLayer(this._dica); },
+  _passar(mapa, e) {
+    if (!e || this._sobreVetor(e) || (mapa.dragging && mapa.dragging.moving && mapa.dragging.moving())) return this._esconderDica();
+    const f = this.feicaoTilesEm(mapa, e.latlng), html = f && f.camada !== 'bairros' ? this._dicaHtml(f.camada, f.props) : '';
+    if (!html) return this._esconderDica();
+    if (!this._dica) this._dica = L.tooltip({ sticky: true, direction: 'auto', offset: [12, 0], className: 'geo-dica' });
+    this._dica.setLatLng(e.latlng).setContent(html);
+    if (!mapa.hasLayer(this._dica)) this._dica.addTo(mapa);
+  },
+  _clicar(mapa, e) {
+    if (this._sobreVetor(e) || (window.MedirMapa && MedirMapa._modo) || (mapa.pm && mapa.pm.globalDrawModeEnabled && mapa.pm.globalDrawModeEnabled())) return;
+    const C = window.CadastroMapa;
+    if (C && (C._captura || (C._modoTiles && C._tv && mapa.hasLayer(C._tv) && C._tv.feicaoEm(e.latlng)))) return;      // o clique é do cadastro
+    const f = this.feicaoTilesEm(mapa, e.latlng);
+    if (f && f.camada === 'bairros') L.popup().setLatLng(e.latlng).setContent(this._janelaBairro(f.props)).openOn(mapa);
+  },
+  /** os rótulos das camadas por blocos são refeitos (mudou o rótulo no painel "Camadas e estilos") */
+  aoRotular() { Object.keys(this._tiles).forEach(k => { const g = this._tiles[k].grade; if (g._map && g._rotAgendar) g._rotAgendar(); }); },
+  /** as "Zonas de risco" por blocos, ou null quando os blocos não estão ligados (o mapa desenha os círculos) */
+  camadaRisco(mapa) { return this._ind && this._ind.camadas.risco && mapa ? this._construirTiles('risco', mapa) : null; },
 
   /* Labels permanentes só a partir de um zoom mínimo (senão 499 nomes = ruído) */
   _labelsPorZoom(mapa, layer, campo, minZoom, cls) {

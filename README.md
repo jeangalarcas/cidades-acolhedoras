@@ -107,7 +107,7 @@ Fontes efetivamente chamadas ou carregadas pelo código:
 | SGB/CPRM — boletins SACE | Conferência dos limiares de inundação (Caí, Taquari e Uruguai) | `server/routes/sace.js` |
 | SGB/CPRM e IPH-UFRGS | Manchas de inundação publicadas | `public/src/services/camadasCheia.js` |
 | ANA/SNIRH (BHO) e ANADEM | Hidrografia orientada e simulação HAND | `public/src/services/camadasCheia.js` |
-| IBGE | Malha estadual e municipal, bairros, hidrografia BC250 e imóveis do CNEFE | `public/data/geo/`, `public/src/services/geoOficial.js` |
+| IBGE | Malha estadual e municipal, bairros, hidrografia BC250 e imóveis do CNEFE | `public/data/geo/`, `public/data/tiles/` (blocos MVT/PBF, ver `docs/TILES-VETORIAIS.md`), `public/src/services/geoOficial.js` |
 | SEMA-RS | Polígonos das bacias hidrográficas | `server/routes/bacias.js` |
 | OpenStreetMap | Mapa base e locais candidatos a abrigo | `public/src/utils/mapUtils.js`, `public/data/geo/abrigos_rs.geojson` |
 | niveldorio.com (Infotec Sistemas) | Câmeras de nível de rio, exibidas com atribuição e link | `server/routes/cameras.js` |

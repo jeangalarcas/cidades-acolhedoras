@@ -12,7 +12,7 @@ Este guia descreve como o código da versão 3.0.0 se conecta a cada fonte exter
 | SGB — boletins SACE | Nenhuma | `server/routes/sace.js` |
 | niveldorio.com — câmeras | Nenhuma | `server/routes/cameras.js` |
 | OpenStreetMap | Nenhuma | `public/src/utils/mapUtils.js`, `public/data/geo/abrigos_rs.geojson` |
-| IBGE — camadas oficiais | Arquivos estáticos | `public/data/geo/`, `public/src/services/geoOficial.js` |
+| IBGE — camadas oficiais | Arquivos estáticos | `public/data/geo/`, `public/data/tiles/` (blocos MVT/PBF gerados deles), `public/src/services/geoOficial.js` |
 | Supabase | Chaves do projeto | `server/auth.js`, `server/routes/cidadao.js` |
 
 ---

@@ -14,6 +14,10 @@
  *     dos blocos já carregados: para um polígono, o meio do trecho interior mais largo numa linha horizontal da parte
  *     visível (sempre dentro dele); para uma linha, o meio do trecho visível mais comprido. Um rótulo que continua
  *     dentro da feição e na tela não sai do lugar; os que se sobreporiam a outro já posto ficam de fora até aproximar.
+ *   • Blocos gravados em arquivo (camadas oficiais, public/data/tiles): com `zNativo`, acima desse zoom o bloco pedido é o
+ *     do zoom nativo que contém o bloco da tela, desenhado ampliado (os traços continuam com a espessura do estilo); com
+ *     `existe`, o bloco que o índice não lista não é pedido; com `cache`, os blocos da tela que saem do mesmo arquivo o
+ *     leem uma vez só.
  */
 const MVT = {
   ler(bytes) {
@@ -142,6 +146,13 @@ const MVT = {
     }
     return m;
   },
+  /** retângulo da feição nas coordenadas do bloco [x0, y0, x1, y1], guardado nela */
+  caixa(f) {
+    if (f._cx) return f._cx;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const a of f.geom) for (const p of a) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+    return (f._cx = [x0, y0, x1, y1]);
+  },
   area(partes) {                              // soma com sinal (exterior +, furo −, na convenção do MVT com y para baixo)
     let s = 0;
     for (const a of partes) for (let i = 1; i < a.length; i++) s += a[i - 1][0] * a[i][1] - a[i][0] * a[i - 1][1];
@@ -157,6 +168,8 @@ const TilesVetoriais = {
    *         clicaveis [camadas] → só elas respondem a feicaoEm (sem a opção, todas);
    *         rotulos(camada) → {texto(props), classe, fonte, folga} ou null; aoClicarRotulo(camada, id, props, evento);
    *         paneRotulos → painel do Leaflet dos rótulos
+   *         zNativo → maior zoom com bloco próprio (acima dele, o bloco desse zoom é ampliado); existe(z, x, y) → o bloco
+   *         existe? (sem a opção, todo bloco é pedido); cache → Map dos blocos já lidos (só para blocos que não mudam)
    */
   camada(o) {
     const Classe = L.GridLayer.extend({
@@ -165,15 +178,27 @@ const TilesVetoriais = {
         t.width = tam.x * r; t.height = tam.y * r; t.style.width = tam.x + 'px'; t.style.height = tam.y + 'px';
         const nomes = o.camadas().filter(c => coords.z >= (o.zmin[c] == null ? 99 : o.zmin[c]));
         t._mvt = {}; t._nomes = nomes;
-        if (!nomes.length) { setTimeout(() => pronto(null, t), 0); return t; }
-        const ctrl = t._ctrl = new AbortController();
-        fetch(o.url(coords, nomes), { headers: o.cabecalhos(), signal: ctrl.signal })
+        // acima do zoom nativo: o bloco da tela é um pedaço do bloco nativo que o contém (dz zooms acima, a partir da posição fx, fy)
+        const dz = o.zNativo != null && coords.z > o.zNativo ? coords.z - o.zNativo : 0, lado = Math.pow(2, dz);
+        const fonte = { z: coords.z - dz, x: Math.floor(coords.x / lado), y: Math.floor(coords.y / lado) };
+        t._tr = { esc: lado, fx: coords.x - fonte.x * lado, fy: coords.y - fonte.y * lado };
+        if (!nomes.length || (o.existe && !o.existe(fonte.z, fonte.x, fonte.y))) { setTimeout(() => pronto(null, t), 0); return t; }
+        const buscar = sinal => fetch(o.url(fonte, nomes), { headers: o.cabecalhos ? o.cabecalhos() : {}, signal: sinal })
           .then(async res => {
-            if (res.status === 204) return;
+            if (res.status === 204) return {};
             if (!res.ok) { let j = null; try { j = await res.json(); } catch (_) {} throw Object.assign(new Error((j && j.erro) || ('erro ' + res.status)), { status: res.status }); }
-            t._mvt = MVT.ler(new Uint8Array(await res.arrayBuffer()));
-            TilesVetoriais._desenhar(t, nomes, o, r);
-          })
+            return MVT.ler(new Uint8Array(await res.arrayBuffer()));
+          });
+        let lido;
+        if (o.cache) {                                        // bloco que não muda: lido uma vez e repartido entre os blocos da tela
+          const ch = fonte.z + '/' + fonte.x + '/' + fonte.y + '/' + nomes.join(',');
+          lido = o.cache.get(ch);
+          if (!lido) {
+            lido = buscar(); o.cache.set(ch, lido); lido.catch(() => o.cache.delete(ch));
+            if (o.cache.size > (o.cacheMax || 96)) o.cache.delete(o.cache.keys().next().value);
+          }
+        } else { const ctrl = t._ctrl = new AbortController(); lido = buscar(ctrl.signal); }
+        lido.then(mvt => { t._mvt = mvt; TilesVetoriais._desenhar(t, nomes, o, r); })
           .then(() => pronto(null, t))
           .catch(e => { if (e.name !== 'AbortError' && o.aoErro) o.aoErro(e.status || 0, e.message); pronto(e.name === 'AbortError' ? null : e, t); });
         return t;
@@ -244,12 +269,17 @@ const TilesVetoriais = {
     for (const k in ant) { const p = m.project(ant[k].getLatLng(), z); velho[k] = { x: p.x, y: p.y, fica: false }; }
     for (const key in g._tiles) {
       const tl = g._tiles[key], t = tl.el; if (!tl.current || !t || !t._mvt || !t._nomes || tl.coords.z !== z) continue;
-      const ox = tl.coords.x * tam.x, oy = tl.coords.y * tam.y;
+      const tr = t._tr || { esc: 1, fx: 0, fy: 0 };
+      const ox = (tl.coords.x - tr.fx) * tam.x, oy = (tl.coords.y - tr.fy) * tam.y;
       for (const nome of t._nomes) {
         const cfg = o.rotulos(nome), c = t._mvt[nome]; if (!cfg || !c) continue;
-        const s = tam.x / c.extent;
+        const s = tam.x * tr.esc / c.extent;
         for (const f of c.feicoes) {
           if (f.id == null || (f.tipo !== 2 && f.tipo !== 3)) continue;
+          if (tr.esc > 1) {                                  // bloco ampliado: só o que toca este pedaço dele
+            const b = MVT.caixa(f), x0 = tr.fx * tam.x / s, y0 = tr.fy * tam.y / s, la = tam.x / s;
+            if (b[2] < x0 || b[0] > x0 + la || b[3] < y0 || b[1] > y0 + la) continue;
+          }
           const chave = nome + ':' + f.id, pts = f.geom.map(a => a.map(p => [ox + p[0] * s, oy + p[1] * s]));
           const v = velho[chave];
           if (v && !v.fica && v.x >= V.x0 && v.x <= V.x1 && v.y >= V.y0 && v.y <= V.y1 &&
@@ -266,6 +296,7 @@ const TilesVetoriais = {
     for (const it of lista) {
       if (postos.length >= 400) break;
       it.texto = String(it.cfg.texto(it.props) || ''); if (!it.texto) continue;
+      it.css = typeof it.cfg.estilo === 'function' ? it.cfg.estilo(it.props) : it.cfg.estilo || '';      // aparência própria do rótulo (opcional)
       const w = this._largura(it.texto, it.cfg.fonte) + (it.cfg.folga == null ? 10 : it.cfg.folga), h = it.cfg.alt || 17;
       const cx = [it.x - w / 2 - 2, it.y - h / 2 - 2, it.x + w / 2 + 2, it.y + h / 2 + 2];
       if (caixas.some(q => cx[0] < q[2] && cx[2] > q[0] && cx[1] < q[3] && cx[3] > q[1])) continue;     // cobriria um rótulo já posto
@@ -274,10 +305,10 @@ const TilesVetoriais = {
     const novos = {};
     for (const it of postos) {
       const ll = m.unproject([it.x, it.y], z), a = ant[it.chave];
-      if (a && a._texto === it.texto) { if (!a.getLatLng().equals(ll)) a.setLatLng(ll); a._props = it.props; novos[it.chave] = a; delete ant[it.chave]; continue; }
+      if (a && a._texto === it.texto + '\u0000' + (it.css || '')) { if (!a.getLatLng().equals(ll)) a.setLatLng(ll); a._props = it.props; novos[it.chave] = a; delete ant[it.chave]; continue; }
       const mk = L.marker(ll, { pane: o.paneRotulos, keyboard: false, bubblingMouseEvents: true,
-        icon: L.divIcon({ className: 'tv-rot', iconSize: null, html: '<span class="' + this._esc(it.cfg.classe || '') + '">' + this._esc(it.texto) + '</span>' }) });
-      mk._texto = it.texto; mk._camada = it.nome; mk._fid = it.id; mk._props = it.props;
+        icon: L.divIcon({ className: 'tv-rot', iconSize: null, html: '<span class="' + this._esc(it.cfg.classe || '') + '"' + (it.css ? ' style="' + this._esc(it.css) + '"' : '') + '>' + this._esc(it.texto) + '</span>' }) });
+      mk._texto = it.texto + '\u0000' + (it.css || ''); mk._camada = it.nome; mk._fid = it.id; mk._props = it.props;
       mk.on('click', e => { if (o.aoClicarRotulo) o.aoClicarRotulo(mk._camada, mk._fid, mk._props, e); });
       g._rot.addLayer(mk); novos[it.chave] = mk;
     }
@@ -288,13 +319,15 @@ const TilesVetoriais = {
   _desenhar(t, nomes, o, r) {
     const ctx = t.getContext('2d'), tam = t.width / r;
     ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, tam, tam);
+    const tr = t._tr || { esc: 1, fx: 0, fy: 0 }, ox = tr.fx * tam, oy = tr.fy * tam;
     nomes.forEach(nome => {
       const c = t._mvt[nome]; if (!c) return;
-      const k = tam / c.extent;
+      const k = tam * tr.esc / c.extent, folga = 16 / k;
       c.feicoes.forEach(f => {
+        if (tr.esc > 1) { const b = MVT.caixa(f); if (b[2] < (ox - 16) / k || b[0] > (ox + tam) / k + folga || b[3] < (oy - 16) / k || b[1] > (oy + tam) / k + folga) return; }   // fora deste pedaço do bloco ampliado
         const e = o.estilo(nome, f.props) || {};
         ctx.beginPath();
-        f.geom.forEach(a => a.forEach((p, i) => { if (i) ctx.lineTo(p[0] * k, p[1] * k); else ctx.moveTo(p[0] * k, p[1] * k); }));
+        f.geom.forEach(a => a.forEach((p, i) => { if (i) ctx.lineTo(p[0] * k - ox, p[1] * k - oy); else ctx.moveTo(p[0] * k - ox, p[1] * k - oy); }));
         if (f.tipo === 3 && e.preench) { ctx.globalAlpha = e.opac == null ? 0.15 : e.opac; ctx.fillStyle = e.preench; ctx.fill('evenodd'); ctx.globalAlpha = 1; }
         if (f.tipo === 2 || f.tipo === 3) { ctx.setLineDash(e.traco || []); ctx.lineWidth = e.larg || 1; ctx.strokeStyle = e.cor || '#333'; ctx.globalAlpha = e.opacLinha == null ? 1 : e.opacLinha; ctx.stroke(); ctx.globalAlpha = 1; }
       });
@@ -311,7 +344,8 @@ const TilesVetoriais = {
     const t = b.el, nomes = t._nomes.filter(n => !o.clicaveis || o.clicaveis.includes(n)).reverse();   // divisões e zonas não tomam o clique
     for (const nome of nomes) {
       const c = t._mvt[nome]; if (!c) continue;
-      const k = c.extent / tam.x, px = (p.x - cx * tam.x) * k, py = (p.y - cy * tam.y) * k;
+      const tr = t._tr || { esc: 1, fx: 0, fy: 0 };
+      const k = c.extent / (tam.x * tr.esc), px = (p.x - (cx - tr.fx) * tam.x) * k, py = (p.y - (cy - tr.fy) * tam.y) * k;
       let achou = null, menor = Infinity;
       for (const f of c.feicoes) {
         if (f.tipo === 3 && MVT.dentro(px, py, f.geom)) { const a = Math.abs(MVT.area(f.geom)); if (a < menor) { menor = a; achou = f; } }   // o menor que contém o ponto
