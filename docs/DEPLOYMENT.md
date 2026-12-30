@@ -44,7 +44,8 @@ Variáveis de ambiente do serviço, lidas pelo código:
 | `SUPABASE_ANON_KEY` | Validação do token de login |
 | `SUPABASE_SERVICE_KEY` | Envio das fotos dos relatos; nunca vai para o painel |
 | `RASTER_TOTAL_MB` | Espaço para as imagens TIFF enviadas, em MB, somando todos os municípios (sem valor, 500) |
-| `SERVIDORES_INTERNOS` | Servidores de mapas da rede interna que podem ser cadastrados em "Camadas externas", como `geoserver:8080,10.0.0.5:80` (sem valor, só endereços https da internet) |
+| `SERVIDORES_INTERNOS` | Servidores da rede interna que podem ser cadastrados em "Camadas externas" e na integração tributária, como `geoserver:8080,10.0.0.5:80` (sem valor, só endereços https da internet) |
+| `TRIBUTARIO_SEGREDO_<código IBGE>` | Credencial do webservice do sistema tributário do município, como o fornecedor a entrega (docs/INTEGRACAO-TRIBUTARIA.md). Só na API |
 | `ANA_IDENTIFICADOR`, `ANA_SENHA` | Credenciais do HidroWebService da ANA |
 | `ANA_SYNC_TOKEN` | Chave das rotas de sincronização e das rotas da prefeitura |
 | `CEMADEN_EMAIL`, `CEMADEN_SENHA` | Credenciais da PED do CEMADEN |

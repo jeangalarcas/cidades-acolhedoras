@@ -63,7 +63,7 @@ test('camadas externas: a busca limita tamanho, tempo e redirecionamentos e acer
   const h = 'http://127.0.0.1:' + srv.address().port, antes = process.env.SERVIDORES_INTERNOS;
   try {
     process.env.SERVIDORES_INTERNOS = '127.0.0.1:' + srv.address().port;
-    assert.deepStrictEqual(await B.buscar(h + '/ok'), { texto: '<a>Praça</a>', tipo: 'text/xml' });
+    assert.deepStrictEqual(await B.buscar(h + '/ok'), { texto: '<a>Praça</a>', tipo: 'text/xml', status: 200 });
     assert.strictEqual((await B.buscar(h + '/latin')).texto, 'Praça'); assert.match((await B.buscar(h + '/xml')).texto, /<a>Ã§<\/a>/); assert.strictEqual((await B.buscar(h + '/estranha')).texto, 'Praça');
     assert.strictEqual((await B.buscar(h + '/justo', { max: 1000 })).texto.length, 1000);
     await assert.rejects(B.buscar(h + '/grande', { max: 1000 }), e => e.status === 502 && /grande demais/.test(e.message));

@@ -1,12 +1,12 @@
 /**
- * SGA — Busca em servidores de mapas externos (server/buscaExterna.js)
+ * SGA — Pedidos a servidores externos (server/buscaExterna.js)
  *
  * O navegador não consegue ler a resposta de um serviço WFS, de um GetFeatureInfo ou de um JSON do ArcGIS quando o servidor de origem não
  * libera isso (CORS), o que é o comum. Quem lê é a API, só nos endereços cadastrados pelo administrador e com os pedidos que ela mesma monta.
  *
  * Proteção: o endereço, e cada redirecionamento, precisa ser https e apontar para a internet pública. Endereço da própria máquina, de rede interna ou
  * reservado é recusado depois de resolvido o nome, na mesma resolução usada pela conexão, para um nome não poder "virar" interno no meio do caminho.
- * Numa instalação dentro da prefeitura, o servidor de mapas pode estar na rede interna: os endereços dele vão em SERVIDORES_INTERNOS
+ * Numa instalação dentro da prefeitura, o servidor pode estar na rede interna: os endereços dele vão em SERVIDORES_INTERNOS
  * (lista "servidor:porta" separada por vírgula), e só esses são aceitos sem https e em rede interna.
  */
 const http = require('http'), https = require('https'), dns = require('dns'), net = require('net');
@@ -62,28 +62,33 @@ function decodificar(corpo, tipo) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(corpo); } catch (_) { return new TextDecoder('windows-1252').decode(corpo); }
 }
 
-/** GET em um servidor externo. Devolve { texto, tipo }. */
+/**
+ * Pedido a um servidor externo. Devolve { texto, tipo, status }. Sem opções é um GET, que segue até três redirecionamentos e só aceita a resposta 200.
+ * op: metodo, corpo e cabecalhos do pedido; qualquerStatus devolve também as respostas de erro; quem é o servidor nas mensagens.
+ */
 function buscar(endereco, op = {}) {
-  const max = op.max || MAX, prazo = op.prazo || PRAZO, fim = Date.now() + prazo;
+  const quem = op.quem || 'servidor de mapas', get = !op.metodo || op.metodo === 'GET', max = op.max || MAX, prazo = op.prazo || PRAZO, fim = Date.now() + prazo;
   const ir = (u, saltos) => new Promise((ok, falha) => {
-    const livre = interno(u), opc = { headers: { 'User-Agent': 'SGA-Cidades-Acolhedoras', Accept: '*/*', 'Accept-Encoding': 'identity' }, agent: false };
+    const livre = interno(u), opc = { method: op.metodo || 'GET', headers: Object.assign({ 'User-Agent': 'SGA-Cidades-Acolhedoras', Accept: '*/*' }, op.cabecalhos, { 'Accept-Encoding': 'identity' }), agent: false };
     if (!livre) opc.lookup = resolver;
-    const req = (u.protocol === 'https:' ? https : http).get(u, opc, r => {
+    const req = (u.protocol === 'https:' ? https : http).request(u, opc, r => {
       if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location) {
         r.destroy();
-        if (saltos >= SALTOS) return falha(erro(502, 'o servidor de mapas redirecionou vezes demais'));
-        let p; try { p = conferir(new URL(r.headers.location, u).href); } catch (e) { return falha(erro(502, 'o servidor de mapas redirecionou para um endereço não aceito')); }
+        if (!get || op.cabecalhos) return falha(erro(502, 'o ' + quem + ' redirecionou o pedido: informe o endereço final'));          // a credencial não segue para outro endereço
+        if (saltos >= SALTOS) return falha(erro(502, 'o ' + quem + ' redirecionou vezes demais'));
+        let p; try { p = conferir(new URL(r.headers.location, u).href); } catch (e) { return falha(erro(502, 'o ' + quem + ' redirecionou para um endereço não aceito')); }
         return ok(ir(p, saltos + 1));
       }
-      if (r.statusCode !== 200) { r.destroy(); return falha(erro(502, 'o servidor de mapas respondeu com o erro ' + r.statusCode)); }
+      if (r.statusCode !== 200 && !op.qualquerStatus) { r.destroy(); return falha(erro(502, 'o ' + quem + ' respondeu com o erro ' + r.statusCode)); }
       const partes = []; let n = 0;
-      r.on('data', b => { n += b.length; if (n > max) { falha(erro(502, 'a resposta do servidor de mapas é grande demais (mais de ' + Math.round(max / 1048576) + ' MB): aproxime o mapa')); return r.destroy(); } partes.push(b); });
-      r.on('end', () => { if (n <= max) ok({ texto: decodificar(Buffer.concat(partes), r.headers['content-type']), tipo: String(r.headers['content-type'] || '').split(';')[0].trim().toLowerCase() }); });
-      r.on('error', () => falha(erro(502, 'a resposta do servidor de mapas foi interrompida')));
+      r.on('data', b => { n += b.length; if (n > max) { falha(erro(502, 'a resposta do ' + quem + ' é grande demais (mais de ' + Math.round(max / 1048576) + ' MB)' + (op.quem ? '' : ': aproxime o mapa'))); return r.destroy(); } partes.push(b); });
+      r.on('end', () => { if (n <= max) ok({ texto: decodificar(Buffer.concat(partes), r.headers['content-type']), tipo: String(r.headers['content-type'] || '').split(';')[0].trim().toLowerCase(), status: r.statusCode }); });
+      r.on('error', () => falha(erro(502, 'a resposta do ' + quem + ' foi interrompida')));
     });
-    const t = setTimeout(() => { falha(erro(504, 'o servidor de mapas demorou demais para responder')); req.destroy(); }, Math.max(1, fim - Date.now()));
+    req.end(op.corpo == null ? undefined : op.corpo);          // de uma vez, para ir com Content-Length: nem todo webservice aceita o corpo em pedaços
+    const t = setTimeout(() => { falha(erro(504, 'o ' + quem + ' demorou demais para responder')); req.destroy(); }, Math.max(1, fim - Date.now()));
     req.on('close', () => clearTimeout(t));
-    req.on('error', e => falha(e.status ? e : erro(502, 'não foi possível falar com o servidor de mapas' + (e.code ? ' (' + e.code + ')' : ''))));
+    req.on('error', e => falha(e.status ? e : erro(502, 'não foi possível falar com o ' + quem + (e.code ? ' (' + e.code + ')' : ''))));
   });
   return ir(conferir(endereco), 0);
 }
