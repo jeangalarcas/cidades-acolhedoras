@@ -30,6 +30,8 @@
     "copy-assets": "cp -r src/assets/data public/data 2>/dev/null || true",
     "deploy": "gh-pages -d public",
     "fetch-data": "node scripts/fetch-data.js",
+    "tiles-oficiais": "node scripts/gerar-tiles-oficiais.mjs",
+    "tiles-oficiais:conferir": "node scripts/gerar-tiles-oficiais.mjs --conferir",
     "export-report": "node scripts/export-report.js",
     "lint": "echo 'Linting...' && npx jshint src/**/*.js",
     "test": "echo 'Testes unitários — em implementação'",
@@ -44,7 +46,9 @@
     "pg": "^8.21.0"
   },
   "devDependencies": {
-    "serve": "^14.2.1"
+    "geojson-vt": "^4.0.3",
+    "serve": "^14.2.1",
+    "vt-pbf": "^3.1.3"
   },
   "engines": {
     "node": ">=18.0.0"

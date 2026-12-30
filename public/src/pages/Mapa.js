@@ -37,6 +37,8 @@ const MapaPage = {
         <button id="lg-bairros" class="layer-btn" onclick="GeoOficial.toggle('bairros')">🏘 Bairros</button>
         <button id="lg-rios"    class="layer-btn" onclick="GeoOficial.toggle('rios')">〰 Rios BC250</button>
         <button id="lg-massas"  class="layer-btn" onclick="GeoOficial.toggle('massas')">🔵 Lagos/Massas</button>
+        <button id="of-tiles"   class="layer-btn on-blue" onclick="GeoOficial.alternarTiles()" title="As camadas do IBGE e as Zonas de risco são desenhadas por blocos vetoriais (tiles MVT/PBF): só os blocos da área do mapa são baixados, em vez do arquivo inteiro. Desligado, voltam ao GeoJSON inteiro">🧩 Blocos vetoriais (MVT)</button>
+        <span id="of-status" style="font-size:11px;color:#b23b00"></span>
         <span style="font-size:11px;font-weight:700;color:var(--text-2);margin:0 4px 0 10px">GIS:</span>
         <button id="wg-dist" class="layer-btn" onclick="MedirMapa.distancia()" title="Cliques adicionam pontos; duplo clique encerra">📏 Medir distância</button>
         <button id="wg-area" class="layer-btn" onclick="MedirMapa.area()" title="Cliques desenham o polígono; duplo clique fecha">⬛ Medir área</button>

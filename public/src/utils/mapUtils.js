@@ -49,6 +49,7 @@ const MapUtils = {
 
       // Carregar TODOS os 497 municípios
       var todos = await MapUtils._carregarTodosMunicipios();
+      if (window.GeoOficial && GeoOficial.indiceTiles) { try { await GeoOficial.indiceTiles(); } catch (e) {} }   // blocos vetoriais (F005): as Zonas de risco saem deles
       MapUtils._buildAllLayers(m, todos);
 
       ['risco','pluvio','hidrov'].forEach(function(id) {
@@ -104,11 +105,9 @@ const MapUtils = {
     }
   },
 
-  _buildAllLayers(m, todos) {
-    var lg = SGA.maps.layerGroups;
-
-    // ZONAS DE RISCO — todos os 497 municípios
-    lg.risco = L.layerGroup();
+  /** as Zonas de risco desenhadas uma a uma (círculo e nome por município): o modo sem blocos vetoriais */
+  _riscoCirculos(todos) {
+    var lg = { risco: L.layerGroup() };
     todos.forEach(function(mu) {
       var cor = mu.risco ? mu.risco.cor : '#4BAF82';
       var nivel = mu.risco ? mu.risco.nivel : 1;
@@ -138,6 +137,26 @@ const MapUtils = {
         pane: 'tooltipPane',
       }).addTo(lg.risco);
     });
+    return lg.risco;
+  },
+
+  /** o modo de desenho mudou (blocos vetoriais ligados ou desligados): refaz as Zonas de risco no modo novo */
+  refazerRisco() {
+    var m = SGA.maps.main, lg = SGA.maps.layerGroups;
+    if (!m || !lg || !MapUtils._todosRisco) return;
+    var ligada = lg.risco && m.hasLayer(lg.risco);
+    if (ligada) m.removeLayer(lg.risco);
+    lg.risco = (window.GeoOficial && GeoOficial.camadaRisco && GeoOficial.camadaRisco(m)) || MapUtils._riscoCirculos(MapUtils._todosRisco);
+    if (ligada) lg.risco.addTo(m);
+  },
+
+  _buildAllLayers(m, todos) {
+    var lg = SGA.maps.layerGroups;
+
+    // ZONAS DE RISCO — todos os 497 municípios. Com os blocos vetoriais ligados (F005), os mesmos círculos e nomes saem dos
+    // blocos MVT/PBF (public/data/tiles/risco); sem eles, são desenhados um a um, como abaixo.
+    MapUtils._todosRisco = todos;
+    lg.risco = (window.GeoOficial && GeoOficial.camadaRisco && GeoOficial.camadaRisco(m)) || MapUtils._riscoCirculos(todos);
 
     // (Camada "Hidrografia" removida — hidrografia oficial disponível via
     //  IBGE: Rios BC250 e Lagos/Massas d'água, em GeoOficial)
