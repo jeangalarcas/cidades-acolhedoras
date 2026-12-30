@@ -15,9 +15,9 @@ const PREFIXO = 'sgaapi_', POR_MINUTO = 120, MAX_CHAVES = 20, MAX_PAGINA = 500;
 /* ── chave: só o resumo SHA-256 fica no banco ──────────────────────────── */
 const novaChave = () => PREFIXO + crypto.randomBytes(32).toString('base64url');
 const resumo = c => crypto.createHash('sha256').update(String(c)).digest('hex');
-/** a chave dos cabeçalhos X-SGA-Chave ou Authorization: Bearer; nunca do endereço, que fica em registros de acesso */
+/** a chave dos cabeçalhos X-SGA-Chave ou Authorization (Bearer, ou a senha do acesso básico, que é o que os programas de SIG sabem mandar); nunca do endereço, que fica em registros de acesso */
 function chaveDe(req) {
-  const h = req.headers || {}, x = h['x-sga-chave'], m = /^Bearer\s+(\S+)$/i.exec(h.authorization || ''), c = typeof x === 'string' && x.trim() ? x.trim() : m ? m[1] : '';
+  const h = req.headers || {}, x = h['x-sga-chave'], m = /^(Bearer|Basic)\s+(\S+)$/i.exec(h.authorization || ''), a = m ? (/^basic$/i.test(m[1]) ? Buffer.from(m[2], 'base64').toString().replace(/^[^:]*:/, '') : m[2]) : '', c = typeof x === 'string' && x.trim() ? x.trim() : a;
   return c.startsWith(PREFIXO) && /^[A-Za-z0-9_-]{43}$/.test(c.slice(PREFIXO.length)) ? c : null;
 }
 function conferirChave(b, hoje) {

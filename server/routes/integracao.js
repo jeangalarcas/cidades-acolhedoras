@@ -38,13 +38,13 @@ router.get('/openapi.json', (req, res) => {
 const porChave = N.limitador(N.POR_MINUTO, 60000), porErro = N.limitador(20, 3600000);
 const ipDe = req => String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
 const demais = (s, m) => { if (s) throw Object.assign(erroHttp(429, m), { espera: s }); };
-async function sistemaDe(req, ibge) {
+async function sistemaDe(req, ibge, limite) {          // limite: o dos geosserviços (routes/ows.js), que pedem uma imagem a cada movimento do mapa
   const c = N.chaveDe(req), r = c && (await q0(`SELECT id, sistema, atributos, to_char(valida_ate, 'YYYY-MM-DD') AS valida_ate FROM int_chaves WHERE chave_hash = $1 AND cod_ibge = $2 AND revogada_em IS NULL`, [N.resumo(c), ibge])).rows[0];
   if (!r || (r.valida_ate && r.valida_ate < hoje())) {
     demais(porErro(ipDe(req), Date.now()), 'muitas tentativas com chave inválida: aguarde');
     throw erroHttp(401, r ? 'a chave venceu em ' + r.valida_ate.split('-').reverse().join('/') : 'chave de integração inválida para este município: envie-a no cabeçalho X-SGA-Chave');
   }
-  demais(porChave(r.id, Date.now()), 'mais de ' + N.POR_MINUTO + ' pedidos por minuto com esta chave: aguarde');
+  demais((limite || porChave)(r.id, Date.now()), 'pedidos demais por minuto com esta chave: aguarde');
   const pj = await require('../projeto').estado(ibge); if (pj && pj.status === 'inativo') throw erroHttp(403, 'o projeto deste município está inativo');
   await q0(`UPDATE int_chaves SET usos = usos + 1, ultimo_uso_em = now() WHERE id = $1`, [r.id]);
   return r;
@@ -122,3 +122,4 @@ router.delete('/:ibge/chaves/:id', adm(async (req, res, ibge) => {
 }));
 
 module.exports = router;
+module.exports._h = { sistemaDe };
