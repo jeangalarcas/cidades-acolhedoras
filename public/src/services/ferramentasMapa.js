@@ -79,6 +79,7 @@ const FerramentasMapa = {
       .leaflet-container .fm-busca input{width:100%;box-sizing:border-box;border:0!important;padding:7px 9px;font-size:12px;border-radius:4px;outline:none;background:#fff!important;color:#222!important}
       .leaflet-container .fm-busca input::placeholder{color:#777}
       .fm-res{max-height:320px;overflow:auto;border-top:1px solid #eee}
+      .fm-res .fm-cat.fm-aviso{text-transform:none;font-weight:400;font-size:11.5px;color:#8a4b00}
       .fm-res .fm-cat{font-size:10px;font-weight:700;color:#777;padding:5px 9px 2px;text-transform:uppercase}
       .fm-res .fm-it{padding:5px 9px;cursor:pointer;color:#222}
       .fm-res .fm-it:hover{background:#eef5f0}
@@ -330,7 +331,7 @@ const FerramentasMapa = {
       options: { position: 'topright' },
       onAdd() {
         const d = L.DomUtil.create('div', 'fm-ctl fm-busca');
-        d.innerHTML = '<input id="fm-busca" type="search" placeholder="Buscar município, bairro ou abrigo…" autocomplete="off">' +
+        d.innerHTML = '<input id="fm-busca" type="search" placeholder="Buscar lote, rua, bairro, município…" autocomplete="off">' +
                       '<div class="fm-res" id="fm-res" style="display:none"></div>';
         L.DomEvent.disableClickPropagation(d);
         L.DomEvent.disableScrollPropagation(d);
@@ -366,24 +367,31 @@ const FerramentasMapa = {
     return idx;
   },
 
+  /** o cadastro e as camadas do município aberto (F070: Planalto nº 7 a 9), pela API; vazio sem login, sem município ou sem permissão de pesquisa */
+  async _noCadastro(q) {
+    const i = window.SGA && SGA.config && SGA.config.codIBGE, C = window.CadastroMapa; if (!C || !C._logado() || !/^\d{7}$/.test(String(i || ''))) return {};
+    try {
+      const r = await fetch(C._API + '/api/busca/' + i, { method: 'POST', headers: Auth.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ q }) }), j = await r.json();
+      return r.ok ? { grupos: j.grupos || [] } : { aviso: r.status === 403 || r.status === 400 ? j.erro : 'A busca no cadastro falhou agora.' };
+    } catch (e) { return { aviso: 'A busca no cadastro falhou agora.' }; }
+  },
   async buscar(q) {
     const box = document.getElementById('fm-res');
     if (!box) return;
-    const t = this._norm(q).trim();
+    const t = this._norm(q).trim(), vez = this._vezBusca = (this._vezBusca || 0) + 1;
     if (t.length < 2) { box.style.display = 'none'; box.innerHTML = ''; return; }
     box.style.display = 'block';
     box.innerHTML = '<div class="fm-cat">Buscando…</div>';
-    const idx = await this._indice();
-    const partes = t.split(/\s+/);
-    const achados = idx.filter(i => partes.every(p => i.k.includes(p)));
-    const porCat = {};
-    achados.forEach(i => { (porCat[i.cat] = porCat[i.cat] || []).length < 8 && porCat[i.cat].push(i); });
-    const cats = Object.keys(porCat);
-    if (!cats.length) { box.innerHTML = '<div class="fm-cat">Nada encontrado</div>'; return; }
+    const [idx, cad] = await Promise.all([this._indice(), this._noCadastro(q)]);
+    if (vez !== this._vezBusca) return;          // a pessoa continuou a digitar
+    const partes = t.split(/\s+/), porCat = {}, esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    (cad.grupos || []).forEach(g => { porCat[g.cat] = g.itens; });
+    idx.filter(i => partes.every(p => i.k.includes(p))).forEach(i => { (porCat[i.cat] = porCat[i.cat] || []).length < 8 && porCat[i.cat].push(i); });
+    const aviso = cad.aviso ? '<div class="fm-cat fm-aviso">' + esc(cad.aviso) + '</div>' : '', cats = Object.keys(porCat);
+    if (!cats.length) { box.innerHTML = aviso + '<div class="fm-cat">Nada encontrado</div>'; return; }
     this._ultResultados = [];
-    box.innerHTML = cats.map(c => '<div class="fm-cat">' + c + '</div>' + porCat[c].map(i => {
-      const n = this._ultResultados.push(i) - 1;
-      const esc = s => String(s || '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    box.innerHTML = aviso + cats.map(c => '<div class="fm-cat">' + esc(c) + ' (' + porCat[c].length + ')</div>' + porCat[c].map(i => {
+      const n = this._ultResultados.push(Object.assign({ cat: c }, i)) - 1;
       return '<div class="fm-it" data-i="' + n + '">' + esc(i.nome) + (i.sub ? ' <small>· ' + esc(i.sub) + '</small>' : '') + '</div>';
     }).join('')).join('');
     box.querySelectorAll('.fm-it').forEach(el => el.onclick = () => this._abrir(this._ultResultados[+el.dataset.i]));
@@ -394,17 +402,31 @@ const FerramentasMapa = {
     const box = document.getElementById('fm-res');
     if (box) box.style.display = 'none';
     if (this._destaque) { m.removeLayer(this._destaque); this._destaque = null; }
-    if (i.feicao) {
+    const esc = s => this._esc ? this._esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    if (i.geom) {          // do cadastro ou de uma camada do município: a geometria em destaque e a ficha, quando há
+      const E = { color: '#E8A23A', weight: 5, fillOpacity: 0.15, interactive: false };
+      this._destaque = L.geoJSON(i.geom, { style: E, pointToLayer: (f, ll) => L.circleMarker(ll, Object.assign({ radius: 12 }, E)) }).addTo(m);
+      m.fitBounds(this._destaque.getBounds(), { maxZoom: 19, padding: [60, 60], animate: false });
+      const a = i.abre, C = CadastroMapa;
+      if (a.t === 'lote') { C.toggle('lotes', true); C.abrirLote(a.id); }
+      else if (a.t === 'edificacao' && window.EdificacoesCadastro) EdificacoesCadastro.abrir(a.id);
+      else if (a.t === 'entidade' && window.TerritoriosCadastro && TerritoriosCadastro._def(a.k)) TerritoriosCadastro.abrirEntidade(a.k, a.id);
+      else {
+        if (a.t === 'quadra') C.toggle('quadras', true); else if (a.t === 'logradouro') C.toggle('logradouros', true);
+        L.popup().setLatLng(this._destaque.getBounds().getCenter()).setContent('<b>' + esc(i.nome) + '</b>' + (i.sub ? '<br>' + esc(i.sub) : '') + '<br><span style="opacity:.65">' + esc(i.cat) + '</span>').openOn(m);
+        if (a.t === 'camada' && window.CamadasMunicipio) CamadasMunicipio.mostrarFeicao(a.k, a.id);
+      }
+    } else if (i.feicao) {
       const p = i.feicao.properties;
       this._destaque = L.geoJSON(i.feicao, { style: { color: '#E8A23A', weight: 3, fillOpacity: 0.15 } }).addTo(m);
       m.fitBounds(this._destaque.getBounds(), { maxZoom: 15 });
-      this._destaque.bindPopup('<b>' + p.NM_BAIRRO + '</b> · ' + p.NM_MUN +
+      this._destaque.bindPopup('<b>' + esc(p.NM_BAIRRO) + '</b> · ' + esc(p.NM_MUN) +
         (typeof _fmtIBGE === 'function' ? '<br>População: ' + _fmtIBGE(p.pessoas, 'sem dado (IBGE)') : '') +
         '<br><span style="opacity:.65">IBGE · Censo 2022</span>').openPopup();
     } else {
       m.setView([i.lat, i.lng], i.z);
       this._destaque = L.circleMarker([i.lat, i.lng], { radius: 10, color: '#E8A23A', weight: 3, fillOpacity: 0.2 })
-        .bindPopup('<b>' + i.nome + '</b>' + (i.sub ? '<br>' + i.sub : '') + '<br><span style="opacity:.65">' + i.cat + '</span>')
+        .bindPopup('<b>' + esc(i.nome) + '</b>' + (i.sub ? '<br>' + esc(i.sub) : '') + '<br><span style="opacity:.65">' + esc(i.cat) + '</span>')
         .addTo(m).openPopup();
     }
   },
