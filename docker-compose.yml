@@ -9,7 +9,7 @@ services:
     build:
       context: .
       dockerfile: docker/banco/Dockerfile
-    image: sga-banco
+    image: ${SGA_IMAGEM:-sga}-banco
     restart: unless-stopped
     environment:
       POSTGRES_DB: sga
@@ -26,7 +26,7 @@ services:
   api:
     build:
       context: server
-    image: sga-api
+    image: ${SGA_IMAGEM:-sga}-api
     restart: unless-stopped
     depends_on:
       banco:
@@ -56,7 +56,7 @@ services:
     build:
       context: .
       dockerfile: docker/painel/Dockerfile
-    image: sga-painel
+    image: ${SGA_IMAGEM:-sga}-painel
     restart: unless-stopped
     depends_on:
       - api
@@ -67,6 +67,7 @@ services:
       SGA_API_URL: ${SGA_API_URL:-}
       SUPABASE_URL: ${SUPABASE_URL}
       SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_ANON_KEY}     # a mesma chave pública usada pela API
+      SGA_AMBIENTE: ${SGA_AMBIENTE:-}     # homologacao = faixa de aviso em todas as telas (docs/HOMOLOGACAO.md)
 
 volumes:
   sga_banco:

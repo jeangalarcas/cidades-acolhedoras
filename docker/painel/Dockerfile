@@ -5,5 +5,6 @@ FROM nginx:stable-alpine
 COPY public/ /sga/painel/
 COPY docker/painel/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --chmod=755 docker/painel/40-sga-enderecos.sh /docker-entrypoint.d/40-sga-enderecos.sh
-ENV SGA_API_INTERNA=http://api:4000
+# NGINX_ENTRYPOINT_LOCAL_RESOLVERS: a imagem oficial lê o servidor de nomes do contêiner e o entrega ao modelo de configuração
+ENV SGA_API_INTERNA=http://api:4000 NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 EXPOSE 80
