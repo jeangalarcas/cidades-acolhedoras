@@ -208,3 +208,18 @@ test('versão da camada: conjunto e nome conferidos; os dois vazios tiram a cama
   for (const [b, m] of [[{ versao: '1' }, 'conjunto'], [{ conjunto: 'C', versao: '1' }, 'conjunto'], [{ conjunto: 'C'.repeat(81), versao: '1' }, 'conjunto'], [{ conjunto: 'Centro' }, 'versão'], [{ conjunto: 'Centro', versao: 'v'.repeat(61) }, 'versão'], ...['2026-02-30', '26-01-01', 'x'].map(d => [{ conjunto: 'Centro', versao: '1', data_ref: d }, 'data'])])
     assert.throws(() => I.conferirVersao(b), e => e.status === 400 && e.message.includes(m), JSON.stringify(b));
 });
+
+test('configuração da camada (F082): nome da foto, orientação que vale, altura e recusas', () => {
+  const C = require('../imagens360');
+  for (const s of ['C:\\fotos\\Pano_01.JPG', 'fotos/pano_01', ' PANO_01.jpeg ', 'pano_01']) assert.strictEqual(C.chaveNome(s), 'pano_01', s);
+  assert.strictEqual(C.chaveNome('foto.2026 parte dois'), 'foto.2026 parte dois'); assert.strictEqual(C.chaveNome(null), '');
+  const o = (p, c, f) => { const r = C.orientacao(p, c && { correcao_graus: c }, f); return [r.direcao, r.inclinacao, r.rotacao, r.daFeicao]; };
+  assert.deepStrictEqual(o(90), [90, null, null, false]); assert.deepStrictEqual(o(null, 5), [null, null, null, false]); assert.deepStrictEqual(o(350, 15), [5, null, null, false]); assert.deepStrictEqual(o(5, -10), [355, null, null, false]);
+  assert.deepStrictEqual(o(90, 0, { direcao: '45,5', inclinacao: '-2.5', rotacao: ' 3 ' }), [45.5, -2.5, 3, true]); assert.deepStrictEqual(o(90, 1, { direcao: '1e3', inclinacao: 91, rotacao: 'x' }), [91, null, null, false]);
+  assert.strictEqual(o(359.999, 0)[0], 0);
+  const v = (de, d) => C.escolherVizinhas([{ dist: d, lon: 0, lat: 0.001 }], Object.assign({ lon: 0, lat: 0 }, de))[0].pitch;
+  assert.ok(Math.abs(v({}, 2.5) + 45) < 1e-9); assert.ok(Math.abs(v({ altura: 10 }, 10) + 45) < 1e-9); assert.strictEqual(v({ aerea: true }, 10), 0); assert.ok(Math.abs(v({ aerea: true, altura: 10 }, 10) + 45) < 1e-9);
+  assert.deepStrictEqual(C.conferirConfig({ correcao_graus: '1,5', altura_m: '' }), { vetorial_id: null, campo_imagem: null, campo_direcao: null, campo_inclinacao: null, campo_rotacao: null, correcao_graus: 1.5, altura_m: null });
+  for (const b of [{ correcao_graus: 180.5 }, { correcao_graus: 'x' }, { altura_m: 0 }, { altura_m: 1001 }]) assert.throws(() => C.conferirConfig(b), { status: 400 });
+  assert.throws(() => C.conferirConfig({ vetorial_id: 1 }, ['a']), /nome da foto/); assert.throws(() => C.conferirConfig({ vetorial_id: 1, campo_imagem: 'a', campo_rotacao: 'b' }, ['a']), /rotação/);
+});

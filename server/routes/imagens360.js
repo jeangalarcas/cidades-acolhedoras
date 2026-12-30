@@ -19,6 +19,9 @@
  *   GET    /:ibge/imagem/:id/vizinhas          as fotos próximas da mesma camada (ou da mesma versão do conjunto), com o ângulo do marcador, e a foto
  *                                              mais próxima em cada uma das outras versões do conjunto (F083 e F084)
  *   PUT    /:ibge/camada/:id/versao            imagens360_gravar · { conjunto, versao, data_ref } — vazios tiram a camada do conjunto
+ *   GET    /:ibge/camada/:id/config            imagens360_gravar · a configuração (F082) e as camadas vetoriais que podem ser ligadas, com os campos
+ *   PUT    /:ibge/camada/:id/config            imagens360_gravar · { vetorial_id, campo_imagem, campo_direcao, campo_inclinacao, campo_rotacao, correcao_graus, altura_m }
+ *   GET    /:ibge/da-feicao?camada=&feicao=    a foto ligada a uma feição de camada vetorial: { ligada, imagem }
  * Públicas (/api/publico, consulta pública aberta e aceite dos termos de uso — F009), só camadas de acesso "público":
  *   GET /:ibge/imagens360/camadas · GET /:ibge/imagens360/camada/:id/imagens · GET /:ibge/imagens360/melhor · GET /:ibge/imagens360/imagem/:id/link ·
  *   GET /:ibge/imagens360/imagem/:id/vizinhas
@@ -38,6 +41,8 @@ const PERM = require('../permissoes');
 const A = require('../armazenamento');
 const T = require('../termos');
 const I = require('../imagens360');
+const { camadasMun } = require('../camadasConsulta');
+const temConfig = () => require('./cadastro')._temTabela('i360_config');          // sem a migração 2026-12-30_imagens_360_config.sql, vale o que está na foto
 const temVersoes = () => require('./cadastro')._temTabela('i360_versoes');          // sem a migração 2026-12-28_imagens_360_versoes.sql, as camadas ficam sem versão
 
 const { erroHttp } = I;
@@ -92,11 +97,26 @@ const imagemSaida = (r, comEmail) => {
   const o = { id: Number(r.id), camada_id: Number(r.camada_id), nome: r.nome, descricao: r.descricao, tipo: r.tipo, tamanho: Number(r.tamanho), largura: r.largura, altura: r.altura,
     lon: Number(r.lon), lat: Number(r.lat), altitude_m: r.altitude_m == null ? null : Number(r.altitude_m), direcao_graus: r.direcao_graus == null ? null : Number(r.direcao_graus),
     direcao_origem: r.direcao_origem, posicao_origem: r.posicao_origem, capturada_em: r.capturada_em,
+    inclinacao_graus: r._o ? r._o.inclinacao : null, rotacao_graus: r._o ? r._o.rotacao : null, direcao_propria: r._o ? r._o.propria : r.direcao_graus == null ? null : Number(r.direcao_graus), direcao_da_feicao: !!(r._o && r._o.daFeicao),
     recorte: r.haov == null ? null : { haov: Number(r.haov), vaov: Number(r.vaov), voffset: Number(r.voffset) } };
   if (r.camada_nome !== undefined) Object.assign(o, { camada: { id: Number(r.camada_id), nome: r.camada_nome, tipo: r.camada_tipo, acesso: r.camada_acesso } });
   if (comEmail) Object.assign(o, { enviado_por_email: r.enviado_por_email, enviado_em: r.enviado_em, atualizado_por_email: r.atualizado_por_email, atualizado_em: r.atualizado_em });
   return o;
 };
+
+/** aplica a configuração das camadas às linhas de imagens: a direção passa a ser a que vale, e a inclinação e a rotação vêm da feição ligada (F082). Devolve as linhas */
+async function orientar(ibge, linhas) {
+  const ids = [...new Set(linhas.map(r => String(r.camada_id)))]; if (!ids.length || !(await temConfig())) return linhas;
+  const { rows } = await db.query(`SELECT g.* FROM i360_config g LEFT JOIN cam_camadas v ON v.id = g.vetorial_id AND v.excluido_em IS NULL WHERE g.cod_ibge = $1 AND g.camada_id = ANY($2::bigint[])`, [ibge, ids]);
+  for (const g of rows) {
+    const minhas = linhas.filter(r => String(r.camada_id) === String(g.camada_id)), f = new Map(), nomes = [...new Set(minhas.map(r => I.chaveNome(r.nome)))];
+    if (g.vetorial_id && (g.campo_direcao || g.campo_inclinacao || g.campo_rotacao))
+      (await db.query(`SELECT DISTINCT ON (k) k, direcao, inclinacao, rotacao FROM (SELECT ${I.NOME_SQL('propriedades ->> $2')} AS k, propriedades ->> $3 AS direcao, propriedades ->> $4 AS inclinacao, propriedades ->> $5 AS rotacao, id
+          FROM cam_feicoes WHERE camada_id = $1) x WHERE k = ANY($6::text[]) ORDER BY k, id`, [g.vetorial_id, g.campo_imagem, g.campo_direcao || '', g.campo_inclinacao || '', g.campo_rotacao || '', nomes])).rows.forEach(x => f.set(x.k, x));
+    minhas.forEach(r => { const propria = r.direcao_graus == null ? null : Number(r.direcao_graus), o = I.orientacao(propria, g, f.get(I.chaveNome(r.nome))); r._o = Object.assign(o, { propria }); r.direcao_graus = o.direcao; r._altura = g.altura_m == null ? null : Number(g.altura_m); });
+  }
+  return linhas;
+}
 
 /** camada visível (não excluída, do município, com acesso entre os permitidos) */
 async function camadaDe(ibge, id, acessos) {
@@ -136,7 +156,7 @@ async function listarImagens(ibge, camada, bbox, comEmail) {
   if (bbox) { p.push(...bbox); filtro = ` AND i.geom OPERATOR(extensions.&&) extensions.ST_MakeEnvelope($3, $4, $5, $6, 4326)`; }
   const { rows } = await db.query(`SELECT ${COLS_IMAGEM} FROM i360_imagens i WHERE i.cod_ibge = $1 AND i.camada_id = $2 AND i.excluido_em IS NULL${filtro}
                                     ORDER BY i.capturada_em DESC NULLS LAST, i.id DESC LIMIT ${I.MAX_POR_CAMADA + 1}`, p);
-  return { itens: rows.slice(0, I.MAX_POR_CAMADA).map(r => imagemSaida(r, comEmail)), excesso: rows.length > I.MAX_POR_CAMADA };
+  return { itens: (await orientar(ibge, rows.slice(0, I.MAX_POR_CAMADA))).map(r => imagemSaida(r, comEmail)), excesso: rows.length > I.MAX_POR_CAMADA };
 }
 /** melhor foto para o ponto: a mais próxima dentro do raio da própria camada; empate, a mais recente */
 async function melhor(ibge, q, acessos, comEmail) {
@@ -158,7 +178,7 @@ async function melhor(ibge, q, acessos, comEmail) {
         AND extensions.ST_DWithin(i.geom::extensions.geography, p.g::extensions.geography, c.raio_busca_m::float8)
       ORDER BY dist, i.capturada_em DESC NULLS LAST, i.id DESC LIMIT 1`, [ibge, pos.lon, pos.lat, acessos, camada, tipo, dLon, dLat]);
   if (!rows[0]) return { imagem: null };
-  const r = rows[0], dist = Number(r.dist), az = dist >= 1 ? I.azimute(Number(r.lon), Number(r.lat), pos.lon, pos.lat) : null;
+  const r = (await orientar(ibge, rows))[0], dist = Number(r.dist), az = dist >= 1 ? I.azimute(Number(r.lon), Number(r.lat), pos.lon, pos.lat) : null;
   return { imagem: imagemSaida(r, comEmail), distancia_m: Math.round(dist * 10) / 10, raio_m: Number(r.raio),
     azimute_graus: az == null ? null : (Math.round(az * 10) / 10) % 360, yaw: I.yawPara(az, r.direcao_graus == null ? null : Number(r.direcao_graus)) };
 }
@@ -177,8 +197,9 @@ async function vizinhas(ibge, id, acessos, comEmail) {
         AND i.geom OPERATOR(extensions.&&) extensions.ST_MakeEnvelope($3::float8 - $7::float8, $4::float8 - $8::float8, $3::float8 + $7::float8, $4::float8 + $8::float8, 4326)
         AND extensions.ST_DWithin(i.geom::extensions.geography, p.g, $9::float8)
       ORDER BY dist, i.capturada_em DESC NULLS LAST, i.id DESC LIMIT 500`, [ibge, id, lon, lat, acessos, r.camada_id, dLon, dLat, raio, minha ? minha.conjunto : null]);
+  await orientar(ibge, [r].concat(rows));
   const m1 = x => Math.round(x * 10) / 10, daqui = x => String(x.camada_id) === String(r.camada_id) || (minha && x.v_chave === minha.versao);
-  const viz = I.escolherVizinhas(rows.filter(daqui).map(x => ({ linha: x, dist: Number(x.dist), lon: Number(x.lon), lat: Number(x.lat) })), { lon, lat, direcao: r.direcao_graus == null ? null : Number(r.direcao_graus), aerea: r.camada_tipo === 'aerea' });
+  const viz = I.escolherVizinhas(rows.filter(daqui).map(x => ({ linha: x, dist: Number(x.dist), lon: Number(x.lon), lat: Number(x.lat) })), { lon, lat, direcao: r.direcao_graus == null ? null : Number(r.direcao_graus), aerea: r.camada_tipo === 'aerea', altura: r._altura });
   const out = { raio_m: raio, vizinhas: viz.map(x => ({ imagem: imagemSaida(x.linha, comEmail), distancia_m: m1(x.dist), azimute_graus: m1(x.azimute) % 360, yaw: x.yaw, pitch: m1(x.pitch) })), versoes: [] };
   if (!minha) return out;
   const vs = (await db.query(`SELECT DISTINCT ON (lower(v.versao)) v.versao, lower(v.versao) AS chave, to_char(v.data_ref, 'YYYY-MM-DD') AS data_ref FROM i360_versoes v JOIN i360_camadas c ON c.id = v.camada_id
@@ -300,7 +321,7 @@ router.post('/:ibge/camada/:id/imagens', PERM.exigirPermissao('imagens360_gravar
 
 router.get('/:ibge/imagem/:id', exigirLogin, rota(async (req, res, ibge, id) => {
   const n = await membro(req, ibge);
-  res.set('Cache-Control', 'no-store').json({ imagem: imagemSaida(await imagemDe(ibge, id, acessosDe(n)), n.gravar) });
+  res.set('Cache-Control', 'no-store').json({ imagem: imagemSaida((await orientar(ibge, [await imagemDe(ibge, id, acessosDe(n))]))[0], n.gravar) });
 }));
 
 router.put('/:ibge/imagem/:id', exigirLogin, rota(async (req, res, ibge, id) => {
@@ -346,6 +367,36 @@ router.get('/:ibge/imagem/:id/vizinhas', exigirLogin, rota(async (req, res, ibge
 router.get('/:ibge/melhor', exigirLogin, rota(async (req, res, ibge) => {
   const n = await membro(req, ibge);
   res.set('Cache-Control', 'no-store').json(await melhor(ibge, req.query, acessosDe(n), n.gravar));
+}));
+
+/* ── configuração da camada e a foto de uma feição (F082) ─────────────── */
+const semTabela = async () => { if (!(await temConfig())) throw erroHttp(503, 'a configuração das imagens 360° ainda não foi habilitada neste ambiente'); };
+const configDe = async (ibge, id) => (await db.query('SELECT vetorial_id, campo_imagem, campo_direcao, campo_inclinacao, campo_rotacao, correcao_graus::float8 AS correcao_graus, altura_m::float8 AS altura_m, atualizado_por_email, atualizado_em FROM i360_config WHERE cod_ibge = $1 AND camada_id = $2', [ibge, id])).rows[0] || null;
+router.get('/:ibge/camada/:id/config', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await exigirGravar(req, ibge); await camadaDe(ibge, id, acessosDe(n)); await semTabela();
+  const c = await configDe(ibge, id), mun = await camadasMun(req, ibge); if (c && c.vetorial_id) c.vetorial_id = Number(c.vetorial_id);
+  let ligadas = null; if (c && c.vetorial_id) ligadas = (await db.query(`SELECT count(DISTINCT i.id)::int AS n FROM i360_imagens i JOIN cam_feicoes f ON f.camada_id = $2 AND ${I.NOME_SQL('f.propriedades ->> $3')} = ${I.NOME_SQL('i.nome')} WHERE i.camada_id = $1 AND i.excluido_em IS NULL`, [id, c.vetorial_id, c.campo_imagem])).rows[0].n;
+  res.set('Cache-Control', 'no-store').json({ config: c, ligadas, camadas: [...mun.values()].map(x => ({ id: Number(x.id), nome: x.nome, campos: x.campos || [] })) });
+}));
+router.put('/:ibge/camada/:id/config', exigirLogin, rota(async (req, res, ibge, id) => {
+  const n = await exigirGravar(req, ibge), b = req.body || {}; await camadaDe(ibge, id, acessosDe(n)); await semTabela();
+  let campos = null; if (b.vetorial_id != null && b.vetorial_id !== '') { const v = (await camadasMun(req, ibge)).get('mun:' + b.vetorial_id); if (!v) throw erroHttp(400, 'a camada escolhida não existe neste município'); campos = v.campos || []; }
+  const c = I.conferirConfig(b, campos);
+  await db.query(`INSERT INTO i360_config (camada_id, cod_ibge, vetorial_id, campo_imagem, campo_direcao, campo_inclinacao, campo_rotacao, correcao_graus, altura_m, atualizado_por_email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    ON CONFLICT (camada_id) DO UPDATE SET vetorial_id = excluded.vetorial_id, campo_imagem = excluded.campo_imagem, campo_direcao = excluded.campo_direcao, campo_inclinacao = excluded.campo_inclinacao, campo_rotacao = excluded.campo_rotacao,
+      correcao_graus = excluded.correcao_graus, altura_m = excluded.altura_m, atualizado_por_email = excluded.atualizado_por_email, atualizado_em = now()`, [id, ibge, c.vetorial_id, c.campo_imagem, c.campo_direcao, c.campo_inclinacao, c.campo_rotacao, c.correcao_graus, c.altura_m, quem(req)]);
+  res.json({ ok: true, config: c });
+}));
+router.get('/:ibge/da-feicao', exigirLogin, rota(async (req, res, ibge) => {
+  const n = await membro(req, ibge), cam = idDe(req.query.camada), fe = idDe(req.query.feicao); if (cam == null || fe == null) throw erroHttp(400, 'informe a camada e a feição');
+  if (!(await temConfig()) || !(await camadasMun(req, ibge)).has('mun:' + cam)) return res.json({ ligada: false, imagem: null });
+  const g = (await db.query(`SELECT g.camada_id, g.campo_imagem FROM i360_config g JOIN i360_camadas c ON c.id = g.camada_id WHERE g.cod_ibge = $1 AND g.vetorial_id = $2 AND c.excluido_em IS NULL AND c.acesso = ANY($3::text[]) ORDER BY g.camada_id`, [ibge, cam, acessosDe(n)])).rows;
+  let imagem = null;
+  for (const x of g) {
+    const r = (await db.query(`SELECT i.id FROM cam_feicoes f JOIN i360_imagens i ON i.camada_id = $3 AND i.excluido_em IS NULL AND ${I.NOME_SQL('i.nome')} = ${I.NOME_SQL('f.propriedades ->> $4')} WHERE f.cod_ibge = $1 AND f.camada_id = $2 AND f.id = $5 ORDER BY i.capturada_em DESC NULLS LAST, i.id DESC LIMIT 1`, [ibge, cam, x.camada_id, x.campo_imagem, fe])).rows[0];
+    if (r) { imagem = imagemSaida((await orientar(ibge, [await imagemDe(ibge, r.id, acessosDe(n))]))[0], n.gravar); break; }
+  }
+  res.set('Cache-Control', 'no-store').json({ ligada: g.length > 0, imagem });
 }));
 
 /* ── rotas públicas: só as camadas de acesso "público", com a consulta pública aberta e o aceite dos termos ── */

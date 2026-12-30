@@ -273,7 +273,7 @@ window.TerritoriosCadastro = {
     const E = x => C.esc(x), N = (v, c) => C.num(v, c), ent = this.ENT[k]; if (!ent) return;
     let p = document.getElementById('cad-ficha');
     if (!p) { p = document.createElement('div'); p.id = 'cad-ficha'; p.className = 'cdt-painel'; (document.querySelector('#p-mapa .map-wrap') || document.body).appendChild(p); L.DomEvent.disableClickPropagation(p); L.DomEvent.disableScrollPropagation(p); }
-    p.innerHTML = '<div class="cdt-nota">Carregando…</div>';
+    p.innerHTML = '<div class="cdt-nota">Carregando…</div>'; if (window.Visualizador360) Visualizador360.fichaAberta();
     try {
       const o = this._ent = await C._get('/entidade/' + k + '/' + id);
       if (C._sel) m.removeLayer(C._sel); C._ficha = null;

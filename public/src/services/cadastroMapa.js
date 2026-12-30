@@ -263,6 +263,7 @@ const CadastroMapa = {
       L.DomEvent.disableClickPropagation(p); L.DomEvent.disableScrollPropagation(p);
     }
     p.innerHTML = '<div class="cdt-nota">Carregando a ficha do lote…</div>';
+    if (window.Visualizador360) Visualizador360.fichaAberta();
     try {
       const f = this._ficha = await this._get('/lote/' + id);
       if (this._sel) m.removeLayer(this._sel);

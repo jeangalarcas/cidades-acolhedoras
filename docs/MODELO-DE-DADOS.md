@@ -2509,6 +2509,28 @@ Imagens 360° — camadas do município: tipo, acesso e raio de busca da melhor 
 
 - Chave: `PRIMARY KEY (id)`
 
+### `i360_config`
+
+Imagens 360°: ligação com uma camada vetorial, campos de orientação, correção angular e altura da câmera (SGA, F082)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `camada_id` | bigint | sim |
+| `cod_ibge` | integer | sim |
+| `vetorial_id` | bigint |  |
+| `campo_imagem` | text |  |
+| `campo_direcao` | text |  |
+| `campo_inclinacao` | text |  |
+| `campo_rotacao` | text |  |
+| `correcao_graus` | numeric(6,2) | sim |
+| `altura_m` | numeric(6,2) |  |
+| `atualizado_por_email` | text |  |
+| `atualizado_em` | timestamp with time zone | sim |
+
+- Chave: `PRIMARY KEY (camada_id)`
+- Ligação: `FOREIGN KEY (camada_id) REFERENCES i360_camadas(id)`
+- Ligação: `FOREIGN KEY (vetorial_id) REFERENCES cam_camadas(id)`
+
 ### `i360_imagens`
 
 Imagens 360° — panoramas equiretangulares com posição, direção e data da foto (SGA, F079)

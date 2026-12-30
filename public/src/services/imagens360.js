@@ -9,6 +9,8 @@
  * • Camada no mapa com um ponto por foto (azul: terrestre; laranja: aérea); clicar no ponto abre o visualizador.
  * • Melhor foto para um ponto (botão 🌐 360° do mapa e da ficha do lote): a mais próxima dentro do raio da camada, aberta
  *   olhando para o ponto quando a direção da foto é conhecida.
+ * • Configuração da camada (F082): a camada vetorial cujas feições se ligam às fotos pelo nome do arquivo, os campos dela com a direção, a
+ *   inclinação e a rotação da câmera, a correção somada à direção e a altura da câmera. A feição ligada ganha "🌐 Ver 360°" no painel dela.
  */
 window.Imagens360 = {
   _cfg: null, _camadas: [], _grupos: {}, _legenda: null, _pane: null, _onClique: null, _ext: ['jpg', 'jpeg', 'png', 'webp'],
@@ -128,6 +130,7 @@ window.Imagens360 = {
       (g ? '<div class="i360-cx"><b>Versão</b> <span class="cdt-cinza">— para guardar mais de um levantamento do mesmo lugar: use o mesmo conjunto nas camadas e um nome de versão para cada levantamento. Camadas com o mesmo conjunto e a mesma versão valem juntas.</span>' +
         '<div class="i360-lin"><label>Conjunto <input type="text" id="i360-vconj" list="i360-vlista" maxlength="80" style="width:200px" value="' + E(c.versao ? c.versao.conjunto : '') + '" placeholder="ex.: Centro"></label><datalist id="i360-vlista">' + [...new Map(this._camadas.filter(x => x.versao).map(x => [x.versao.conjunto.toLowerCase(), x.versao.conjunto])).values()].map(x => '<option value="' + E(x) + '">').join('') + '</datalist>' +
         '<label>Versão <input type="text" id="i360-vnome" maxlength="60" style="width:130px" value="' + E(c.versao ? c.versao.versao : '') + '" placeholder="ex.: 2026"></label><label>Data <input type="date" id="i360-vdata" value="' + E((c.versao && c.versao.data_ref) || '') + '"></label><button class="cdt-b" id="i360-vgravar">Gravar a versão</button></div></div>' : '') +
+      (g ? '<details class="i360-cx" id="i360-conf"><summary><b>Ligação com uma camada e orientação da câmera</b></summary><div id="i360-conf-c"></div></details>' : '') +
       (g ? '<div class="i360-cx"><b>Enviar imagens 360°</b> <span class="cdt-cinza">— panoramas equiretangulares (largura = 2 × altura) em JPEG, PNG ou WebP, até ' + Math.round(this._cfg.tamanho_max / 1048576) + ' MB cada. ' +
         'A posição vem do GPS gravado na foto; sem GPS, o envio pede o local no mapa.</span>' +
         '<div class="i360-lin"><input type="file" id="i360-arq" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple>' +
@@ -153,6 +156,7 @@ window.Imagens360 = {
       try { const r = await this._req('PUT', '/camada/' + id + '/versao', dd); await this._camada(id, r.versao ? 'Versão gravada: ' + r.versao.conjunto + ', ' + this._versao(r.versao) + '.' : 'A camada ficou sem versão.'); this._legendaAtualizar(); }
       catch (e) { this._msg(e.message, true); }
     };
+    q('#i360-conf').ontoggle = () => { if (q('#i360-conf').open) this._configurar(id, q('#i360-conf-c')); };
     q('#i360-env').onclick = () => this._enviar(id, Array.from(q('#i360-arq').files || []), q('#i360-adir').value);
     q('#i360-cex').onclick = () => {
       const cx = q('#i360-cconf');
@@ -166,6 +170,33 @@ window.Imagens360 = {
     };
     el.querySelectorAll('[data-iex]').forEach(b => { b.onclick = () => this._excluirImagem(id, porId[+b.dataset.iex], el.querySelector('[data-ied-de="' + b.dataset.iex + '"]')); });
     el.querySelectorAll('[data-ied]').forEach(b => { b.onclick = () => this._corrigir(id, porId[+b.dataset.ied], el.querySelector('[data-ied-de="' + b.dataset.ied + '"]')); });
+  },
+
+  async _configurar(id, el, aviso) {
+    const E = x => this.esc(x); let r; try { r = await this._req('GET', '/camada/' + id + '/config'); } catch (e) { el.innerHTML = '<div class="cdt-aviso">' + E(e.message) + '</div>'; return; }
+    const c = r.config || {}, op = (v, t, a) => '<option value="' + E(v) + '"' + (String(v) === String(a == null ? '' : a) ? ' selected' : '') + '>' + E(t) + '</option>', n = v => (v == null ? '' : String(v).replace('.', ','));
+    el.innerHTML = '<div class="i360-lin"><label>Camada do município <select id="i360-kcam">' + op('', 'nenhuma', c.vetorial_id) + r.camadas.map(x => op(x.id, x.nome, c.vetorial_id)).join('') + '</select></label><span id="i360-kcampos" class="i360-lin"></span></div>' +
+      '<div class="i360-lin"><label>Correção da direção (°) <input type="text" inputmode="decimal" id="i360-kcor" style="width:70px" value="' + n(c.correcao_graus || 0) + '" title="Somada à direção de todas as fotos da camada, no sentido horário"></label>' +
+      '<label>Altura da câmera (m) <input type="text" inputmode="decimal" id="i360-kalt" style="width:70px" value="' + n(c.altura_m) + '" title="Posiciona no chão os marcadores das fotos vizinhas. Vazio: 2,5 m nas terrestres e o horizonte nas aéreas"></label>' +
+      '<button class="cdt-b cdt-pri" id="i360-kgravar">Gravar</button><span id="i360-kmsg" class="cdt-cinza">' + E(aviso || '') + (r.ligadas == null ? '' : (aviso ? ' ' : '') + r.ligadas + ' foto(s) ligada(s) a uma feição.') + '</span></div>' +
+      '<div class="cdt-nota">O campo do nome da foto guarda o nome do arquivo, com ou sem a pasta e a extensão. Direção: graus a partir do norte, no sentido horário; inclinação e rotação: graus, de -90 a 90. Onde o campo não tem número, vale o que está na foto.</div>';
+    const q = s => el.querySelector(s), campos = () => {
+      const x = r.camadas.find(k => String(k.id) === q('#i360-kcam').value), a = x && x.id === c.vetorial_id ? c : {}; if (!x) { q('#i360-kcampos').innerHTML = ''; return; }
+      q('#i360-kcampos').innerHTML = [['campo_imagem', 'Nome da foto', 'escolha'], ['campo_direcao', 'Direção (heading)', 'nenhum'], ['campo_inclinacao', 'Inclinação (pitch)', 'nenhum'], ['campo_rotacao', 'Rotação (roll)', 'nenhum']].map(([k, t, v]) => '<label>' + t + ' <select data-k="' + k + '">' + op('', v, a[k]) + x.campos.map(y => op(y, y, a[k])).join('') + '</select></label>').join('');
+    };
+    q('#i360-kcam').onchange = campos; campos();
+    q('#i360-kgravar').onclick = async () => {
+      const d = { vetorial_id: q('#i360-kcam').value, correcao_graus: q('#i360-kcor').value, altura_m: q('#i360-kalt').value }; el.querySelectorAll('[data-k]').forEach(s => { d[s.dataset.k] = s.value; });
+      try { await this._req('PUT', '/camada/' + id + '/config', d); this._semLigacao = new Set(); if (this._grupos[id]) this.mostrar(id, true); await this._configurar(id, el, 'Configuração gravada.'); } catch (e) { const m = q('#i360-kmsg'); m.textContent = e.message; m.style.color = '#b23b00'; }
+    };
+  },
+  _semLigacao: new Set(),          // camadas do município sem fotos ligadas: não se pergunta de novo a cada feição
+  /** o botão "Ver 360°" no painel de uma feição, quando há uma foto ligada a ela */
+  async naFeicao(el, camada, feicao) {
+    const C = this._C(), chave = C && C._ibge + ':' + camada; if (!el || !C || !C._logado() || this._semLigacao.has(chave)) return;
+    let r; try { r = await this._req('GET', '/da-feicao?camada=' + camada + '&feicao=' + feicao); } catch (_) { return; }
+    if (!r || !r.ligada) { if (r && r.ligada === false) this._semLigacao.add(chave); return; } if (!r.imagem || !el.isConnected) return;
+    el.innerHTML = '<div class="cdt-acoes"><button class="cdt-b" data-i360="1" title="' + this.esc(r.imagem.nome) + '">🌐 Ver 360°</button></div>'; el.querySelector('button').onclick = () => this.abrirImagem(r.imagem, { alvo: 'foto ligada à feição nº ' + feicao });
   },
 
   /** envia os arquivos um por um; os que não têm GPS ficam esperando o local no mapa */
@@ -211,7 +242,7 @@ window.Imagens360 = {
     if (linha.style.display === '') { linha.style.display = 'none'; td.innerHTML = ''; return this._camada(cam, this._ultimo || ''); }
     linha.style.display = '';
     td.innerHTML = '<div class="i360-lin" data-iform><label>Nome <input type="text" data-inome maxlength="120" style="width:220px" value="' + E(i.nome) + '"></label>' +
-      '<label>Direção do centro (°) <input type="number" data-idir min="0" max="360" step="0.1" style="width:80px" value="' + (i.direcao_graus == null ? '' : i.direcao_graus) + '"></label>' +
+      '<label>Direção do centro (°) <input type="number" data-idir min="0" max="360" step="0.1" style="width:80px" value="' + (p => (p == null ? '' : p))(i.direcao_propria !== undefined ? i.direcao_propria : i.direcao_graus) + '"></label>' +
       '<label>Descrição <input type="text" data-idesc maxlength="300" style="width:260px" value="' + E(i.descricao || '') + '"></label></div>' +
       '<div class="i360-lin"><button class="cdt-b" data-imover>Mudar a posição no mapa</button><span class="cdt-cinza" data-iest></span></div>';
     const f = td.querySelector('[data-iform]');

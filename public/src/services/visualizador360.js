@@ -8,7 +8,8 @@
  *   a inclinação e o campo de visão. "Vista inicial" volta ao ponto de partida; "Tela cheia" ocupa a tela inteira.
  * • Imagem mais larga do que a placa de vídeo do aparelho aceita (2 × MAX_TEXTURE_SIZE, limite do Pannellum) é reduzida no
  *   próprio navegador só para mostrar; "Baixar" entrega o arquivo original.
- * • Janela flutuante: arrastar pela barra do título, minimizar e maximizar; no celular ocupa a parte de baixo da tela.
+ * • Janela flutuante: arrastar pela barra do título, minimizar e maximizar; ou acoplada ao lado do mapa, que encolhe (F080: Luiziana nº 191).
+ * • No computador, a ficha da feição e a imagem ficam abertas juntas; no celular, a imagem ocupa a parte de baixo da tela e aparece uma de cada vez (nº 197).
  */
 window.Visualizador360 = {
   BASE: 'https://unpkg.com/pannellum@2.5.7/build/',
@@ -44,6 +45,8 @@ window.Visualizador360 = {
     s.textContent = [
       '#v360{position:fixed;right:16px;bottom:16px;width:min(720px,calc(100vw - 32px));height:min(520px,calc(100vh - 90px));z-index:6000;background:#14211b;color:#fff;border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.45);display:flex;flex-direction:column;overflow:hidden;font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}',
       '#v360.v360-max{left:8px!important;top:8px!important;right:8px;bottom:8px;width:auto;height:auto}',
+      '#v360.v360-lado{left:auto!important;top:var(--v360-topo,0)!important;right:0!important;bottom:0!important;width:44vw;height:auto;border-radius:0}', '#v360.v360-lado .v360-barra{cursor:default}', 'body.v360-acoplado #p-mapa .map-wrap{margin-right:44vw!important}',
+      '@media (max-width:720px){body.v360-aberto #cad-ficha,body.v360-aberto #cmu-painel{display:none!important}#v360-lado{display:none}}',
       '#v360.v360-min{height:auto}', '#v360.v360-min .v360-corpo,#v360.v360-min .v360-ctl,#v360.v360-min .v360-pe{display:none}',
       '#v360:fullscreen{width:100vw;height:100vh;border-radius:0}',
       '#v360 .v360-barra{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#1d3b2f;cursor:move;user-select:none;touch-action:none}',
@@ -67,7 +70,7 @@ window.Visualizador360 = {
     this._css();
     d = document.createElement('div'); d.id = 'v360'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Visualizador de imagens 360°');
     d.innerHTML = '<div class="v360-barra" id="v360-barra"><span aria-hidden="true">🌐</span><b id="v360-tit">Imagem 360°</b>' +
-      '<button id="v360-min" title="Minimizar">–</button><button id="v360-max" title="Maximizar">▢</button><button id="v360-x" title="Fechar">×</button></div>' +
+      '<button id="v360-lado" title="Acoplar ao lado do mapa" aria-pressed="false">◨</button><button id="v360-min" title="Minimizar">–</button><button id="v360-max" title="Maximizar">▢</button><button id="v360-x" title="Fechar">×</button></div>' +
       '<div class="v360-corpo"><div id="v360-pano"></div><div id="v360-msg"></div></div>' +
       '<div class="v360-ctl"><button id="v360-esq" title="Girar para a esquerda">◀</button><button id="v360-dir" title="Girar para a direita">▶</button>' +
       '<button id="v360-cima" title="Olhar para cima">▲</button><button id="v360-baixo" title="Olhar para baixo">▼</button>' +
@@ -78,8 +81,9 @@ window.Visualizador360 = {
     document.body.appendChild(d);
     const $ = id => d.querySelector('#' + id);
     $('v360-x').onclick = () => this.fechar();
-    $('v360-min').onclick = () => { d.classList.toggle('v360-min'); d.classList.remove('v360-max'); this._redimensionar(); };
-    $('v360-max').onclick = () => { d.classList.toggle('v360-max'); d.classList.remove('v360-min'); this._redimensionar(); };
+    $('v360-min').onclick = () => { if (this._acoplada()) this.acoplar(false); d.classList.toggle('v360-min'); d.classList.remove('v360-max'); this._redimensionar(); };
+    $('v360-max').onclick = () => { if (this._acoplada()) this.acoplar(false); d.classList.toggle('v360-max'); d.classList.remove('v360-min'); this._redimensionar(); };
+    $('v360-lado').hidden = !document.querySelector('#p-mapa .map-wrap'); $('v360-lado').onclick = () => { const v = !this._acoplada(); this.acoplar(v); try { localStorage.setItem('sga_v360_lado', v ? '1' : ''); } catch (_) {} };
     $('v360-esq').onclick = () => this.girar(-15, 0); $('v360-dir').onclick = () => this.girar(15, 0);
     $('v360-cima').onclick = () => this.girar(0, 10); $('v360-baixo').onclick = () => this.girar(0, -10);
     $('v360-mais').onclick = () => this.zoom(-10); $('v360-menos').onclick = () => this.zoom(10);
@@ -87,14 +91,30 @@ window.Visualizador360 = {
     $('v360-tela').onclick = () => this.telaCheia();
     $('v360-baixar').onclick = () => this.baixar();
     document.addEventListener('fullscreenchange', () => this._redimensionar());
-    this._arrastar(d, $('v360-barra'));
+    this._arrastar(d, $('v360-barra')); document.body.classList.add('v360-aberto');
+    let lado = ''; try { lado = localStorage.getItem('sga_v360_lado'); } catch (_) {} if (lado === '1') this.acoplar(true); else this._afastar();
     return d;
   },
+  _acoplada() { return document.body.classList.contains('v360-acoplado'); },
+  /** acopla a janela ao lado do mapa, que encolhe, ou a solta; só com o mapa do painel na tela e em tela larga */
+  acoplar(on) {
+    const d = document.getElementById('v360'), w = document.querySelector('#p-mapa .map-wrap'); if (!d || !w || (on && (window.innerWidth <= 720 || !w.offsetHeight))) return;
+    if (on) { d.classList.remove('v360-min', 'v360-max'); d.style.setProperty('--v360-topo', Math.max(0, w.getBoundingClientRect().top) + 'px'); }
+    d.classList.toggle('v360-lado', on); document.body.classList.toggle('v360-acoplado', on); const b = d.querySelector('#v360-lado'); b.setAttribute('aria-pressed', String(!!on)); b.title = on ? 'Soltar a janela' : 'Acoplar ao lado do mapa';
+    this._redimensionar(); if (!on) this._afastar();
+  },
+  /** a janela flutuante sai de cima da ficha aberta, se a pessoa ainda não a mudou de lugar */
+  _afastar() {
+    const d = document.getElementById('v360'), f = document.getElementById('cad-ficha') || document.getElementById('cmu-painel'); if (!d || this._acoplada() || d.style.left || window.innerWidth <= 720) return;
+    d.style.right = f ? Math.max(16, Math.min(window.innerWidth - f.getBoundingClientRect().left + 12, window.innerWidth - d.offsetWidth - 8)) + 'px' : '';
+  },
+  /** uma ficha acabou de abrir: no computador as duas ficam à vista; no celular, a imagem dá lugar a ela */
+  fichaAberta() { if (!this.aberto()) return; if (window.innerWidth <= 720) this.fechar(); else this._afastar(); },
   /** arrastar a janela pela barra do título, sem sair da tela */
   _arrastar(d, barra) {
     let ini = null;
     barra.addEventListener('pointerdown', e => {
-      if (e.target.closest('button') || d.classList.contains('v360-max') || window.innerWidth <= 720 || document.fullscreenElement) return;
+      if (e.target.closest('button') || d.classList.contains('v360-max') || this._acoplada() || window.innerWidth <= 720 || document.fullscreenElement) return;
       const r = d.getBoundingClientRect(); ini = { x: e.clientX, y: e.clientY, l: r.left, t: r.top };
       barra.setPointerCapture(e.pointerId);
     });
@@ -127,6 +147,7 @@ window.Visualizador360 = {
     if (img.capturada_em) dados.push('foto de ' + E(img.capturada_em.slice(0, 10).split('-').reverse().join('/')) + ' ' + E(img.capturada_em.slice(11, 16)));
     if (img.altitude_m != null) dados.push('altitude do GPS ' + this.num(img.altitude_m, 1) + ' m');
     dados.push(img.direcao_graus == null ? 'direção da foto não informada' : 'centro da imagem a ' + this.num(img.direcao_graus, 1) + '° do norte');
+    if (img.inclinacao_graus != null || img.rotacao_graus != null) dados.push('câmera com ' + this.num(img.inclinacao_graus || 0, 1) + '° de inclinação e ' + this.num(img.rotacao_graus || 0, 1) + '° de rotação');
     if (o.alvo) dados.push(E(o.alvo));
     d.querySelector('#v360-dados').innerHTML = dados.join(' · ');
     d.querySelector('#v360-info').textContent = '—'; d.querySelector('#v360-prox').innerHTML = '';
@@ -160,6 +181,7 @@ window.Visualizador360 = {
         textureSizeError: 'A imagem é grande demais para este aparelho (%s px; o máximo é %s px).', unknownError: 'Erro desconhecido ao mostrar a imagem.', iOS8WebGLError: 'Este aparelho não mostra a imagem.' },
     };
     if (img.direcao_graus != null) cfg.northOffset = img.direcao_graus;
+    if (img.inclinacao_graus != null) cfg.horizonPitch = img.inclinacao_graus; if (img.rotacao_graus != null) cfg.horizonRoll = img.rotacao_graus;
     if (img.recorte) Object.assign(cfg, { haov: img.recorte.haov, vaov: img.recorte.vaov, vOffset: img.recorte.voffset });
     this._inicial = { yaw: cfg.yaw, pitch: 0, hfov: this.HFOV };
     this._reduzida = reduzida;
@@ -234,7 +256,7 @@ window.Visualizador360 = {
     this._o = null;
   },
   fechar() {
-    this._destruir();
+    this.acoplar(false); document.body.classList.remove('v360-aberto'); this._destruir();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     const d = document.getElementById('v360'); if (d) d.remove();
   },

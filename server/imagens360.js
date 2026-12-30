@@ -295,17 +295,18 @@ function yawPara(az, direcao) {
 }
 
 /* ── vizinhas e versões (F083: Luiziana nº 196 e 200; F084: Luiziana nº 194, Treze de Maio nº 173) ── */
-const ALTURA_CAMERA = 2.5;           // m; só para o marcador da vizinha cair perto do chão, e não no horizonte
+const ALTURA_CAMERA = 2.5;           // m, quando a camada não informa a altura (F082); só para o marcador da vizinha cair perto do chão, e não no horizonte
 /**
  * as vizinhas que ganham marcador: a mais próxima em cada um dos oito rumos (45° cada), para uma foto não ficar atrás da outra.
  * lista: [{ dist, lon, lat, ... }] em ordem de distância; de: a imagem aberta. Fotos a menos de 0,5 m não têm rumo que valha e ficam de fora.
+ * de.altura: a da câmera, configurada na camada; sem ela, 2,5 m na terrestre, e o horizonte na aérea.
  */
 function escolherVizinhas(lista, de) {
   const rumos = new Set(), out = [];
   for (const v of lista) {
     if (!(v.dist >= 0.5)) continue;
     const az = azimute(de.lon, de.lat, v.lon, v.lat), k = Math.round(az / 45) % 8; if (rumos.has(k)) continue;
-    rumos.add(k); out.push(Object.assign({}, v, { azimute: az, yaw: yawPara(az, de.direcao), pitch: de.aerea ? 0 : -Math.atan2(ALTURA_CAMERA, v.dist) * 180 / Math.PI }));
+    rumos.add(k); out.push(Object.assign({}, v, { azimute: az, yaw: yawPara(az, de.direcao), pitch: de.aerea && !de.altura ? 0 : -Math.atan2(de.altura || ALTURA_CAMERA, v.dist) * 180 / Math.PI }));
   }
   return out;
 }
@@ -319,6 +320,29 @@ function conferirVersao(b) {
   return { conjunto, versao, data_ref: d || null };
 }
 
-module.exports = { escolherVizinhas, conferirVersao, ACESSOS, TIPOS_CAMADA, RAIO_PADRAO, RAIO_MAX, BUCKET, TAMANHO_MAX, LARGURA_MIN, LARGURA_MAX, EXT_DO_TIPO, MAX_POR_CAMADA,
+/* ── configuração da camada (F082: Luiziana nº 190, 198 e 199) ─────────── */
+/** o nome da foto para comparar com o campo da feição: sem a pasta, sem a extensão e sem diferença de maiúsculas ("fotos/PANO_01.JPG" = "pano_01"); em SQL, NOME_SQL */
+const chaveNome = s => String(s == null ? '' : s).trim().replace(/^.*[\\/]/, '').replace(/\.[A-Za-z0-9]{2,5}$/, '').toLowerCase();
+const NOME_SQL = e => `lower(regexp_replace(regexp_replace(btrim(${e}), '^.*[\\\\/]', ''), '\\.[A-Za-z0-9]{2,5}$', ''))`;
+/** número de um atributo: ponto ou vírgula decimal; o resto é nulo */
+const numAtributo = (v, min, max) => { const s = String(v == null ? '' : v).trim().replace(',', '.'); if (!/^[-+]?\d+(\.\d+)?$/.test(s)) return null; const n = Number(s); return n >= min && n <= max ? n : null; };
+/** b: { vetorial_id, campo_imagem, campo_direcao, campo_inclinacao, campo_rotacao, correcao_graus, altura_m }; campos: os da camada vetorial escolhida (ou nulo) */
+function conferirConfig(b, campos) {
+  b = b || {}; const o = { vetorial_id: null, campo_imagem: null, campo_direcao: null, campo_inclinacao: null, campo_rotacao: null, correcao_graus: numOuNulo(b.correcao_graus) ?? 0, altura_m: numOuNulo(b.altura_m) };
+  if (!Number.isFinite(o.correcao_graus) || Math.abs(o.correcao_graus) > 180) throw erroHttp(400, 'a correção da direção vai de -180 a 180 graus');
+  if (o.altura_m != null && !(o.altura_m >= 0.01 && o.altura_m <= 1000)) throw erroHttp(400, 'a altura da câmera vai de 0,01 a 1.000 m');
+  if (!campos) return o;
+  o.vetorial_id = Number(b.vetorial_id); const um = (k, oque) => { const v = b[k] == null || b[k] === '' ? null : String(b[k]); if (v != null && !campos.includes(v)) throw erroHttp(400, 'a camada não tem o campo escolhido para ' + oque); return v; };
+  o.campo_imagem = um('campo_imagem', 'o nome da foto'); if (!o.campo_imagem) throw erroHttp(400, 'escolha o campo da camada que guarda o nome da foto');
+  o.campo_direcao = um('campo_direcao', 'a direção'); o.campo_inclinacao = um('campo_inclinacao', 'a inclinação'); o.campo_rotacao = um('campo_rotacao', 'a rotação');
+  return o;
+}
+/** a orientação que vale para uma foto: a da feição ligada a ela, quando o campo tem número; senão a da própria foto; mais a correção da camada */
+function orientacao(propria, cfg, feicao) {
+  const f = feicao || {}, dir = numAtributo(f.direcao, -360, 360), base = dir != null ? dir : propria, c = cfg ? Number(cfg.correcao_graus) || 0 : 0;
+  return { direcao: base == null ? null : Math.round((((base + c) % 360) + 360) % 360 * 100) / 100 % 360, inclinacao: numAtributo(f.inclinacao, -90, 90), rotacao: numAtributo(f.rotacao, -90, 90), daFeicao: dir != null };
+}
+
+module.exports = { chaveNome, NOME_SQL, conferirConfig, orientacao, escolherVizinhas, conferirVersao, ACESSOS, TIPOS_CAMADA, RAIO_PADRAO, RAIO_MAX, BUCKET, TAMANHO_MAX, LARGURA_MIN, LARGURA_MAX, EXT_DO_TIPO, MAX_POR_CAMADA,
   erroHttp, txt, conferirCamada, conferirDirecao, conferirPosicao, tipoDoConteudo, metadados, conferirPanorama, posicaoEDirecao, azimute, yawPara,
   _t: { segmentosJpeg, blocosPng, blocosWebp, lerTiff, lerGpano } };
