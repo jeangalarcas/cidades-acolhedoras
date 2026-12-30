@@ -14,6 +14,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { exigirLogin, exigirAdmin } = require('../auth');
+const { conferirSimbolo } = require('../estiloMapa');
 
 const MODOS = new Set(['classes', 'calor', 'agrupamento', 'gradiente', 'superficie', 'cartograma']);
 const MAX_TEMAS = 100, MAX_BYTES = 30000;
@@ -32,6 +33,13 @@ function falha(res, e) {
   res.status(500).json({ erro: 'falha ao tratar o tema' });
 }
 
+const OPS = ['igual', 'diferente', 'maior', 'maiorigual', 'menor', 'menorigual', 'contem', 'vazio', 'preenchido'];
+const condicaoCerta = k => !!k && ['e', 'ou'].includes(k.liga) && OPS.includes(k.op) && [k.campo, k.valor].every(x => typeof x === 'string' && x.length <= 200) && !!k.campo;
+function conferirEstilo(e) {
+  const n = (v, a, b) => typeof v === 'number' && v >= a && v <= b, ok = e && typeof e === 'object' && (e.herdar === true || (/^#[0-9a-f]{6}$/i.test(e.borda || '') && n(e.espessura, 0, 12) && ['solida', 'tracejada', 'pontilhada'].includes(e.traco) && n(e.opacidade, 0, 1) && n(e.raio, 1, 30)));
+  if (!ok) throw Object.assign(new Error('estilo do tema inválido'), { status: 400 });
+  conferirSimbolo(e.simbolo);
+}
 /** Confere e limpa a definição do tema. Devolve { nome, camadaId, camadaNome, config } ou lança Error com status 400. */
 function conferir(corpo) {
   const erro = m => Object.assign(new Error(m), { status: 400 });
@@ -51,8 +59,12 @@ function conferir(corpo) {
   // F092 e F093: gradiente, superfície interpolada e cartograma
   if ((modo === 'gradiente' || modo === 'superficie') && (!String(t.campo || '').trim() || !Number.isFinite(t.min) || !Number.isFinite(t.max))) throw erro('o tema precisa do atributo e dos limites da escala');
   if (modo === 'cartograma' && (!Array.isArray(t.atributos) || !t.atributos.length || t.atributos.length > 6 || !t.atributos.every(a => a && String(a.campo || '').trim() && /^#[0-9a-fA-F]{6}$/.test(String(a.cor || ''))) || !(t.max > 0))) throw erro('o cartograma precisa de 1 a 6 atributos, com cor, e do maior valor');
+  // F090 e F095: estilo das classes, peso e condições do mapa de calor
+  if (t.estilo != null) conferirEstilo(t.estilo);
+  if (modo === 'classes') t.classes.forEach(k => conferirSimbolo(k.simbolo));
+  if (t.condicoes != null && (!Array.isArray(t.condicoes) || t.condicoes.length > 10 || !t.condicoes.every(condicaoCerta))) throw erro('condição inválida no mapa de calor');
   const config = JSON.parse(JSON.stringify(t));
-  ['nome', 'salvoEm', 'qtd', 'grupos', 'semClasse', 'servidorId'].forEach(k => { delete config[k]; });
+  ['nome', 'salvoEm', 'qtd', 'fora', 'grupos', 'semClasse', 'servidorId'].forEach(k => { delete config[k]; });
   (Array.isArray(config.classes) ? config.classes : []).forEach(k => { if (k && typeof k === 'object') delete k.qtd; });
   config.modo = modo;
   if (Buffer.byteLength(JSON.stringify(config), 'utf8') > MAX_BYTES) throw erro('tema grande demais');
