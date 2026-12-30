@@ -4,6 +4,7 @@ const cors    = require('cors');
 
 const app = express();
 app.disable('x-powered-by');
+app.use(require('./cabecalhos'));   // F020: HSTS e os demais cabeçalhos de segurança, em toda resposta
 app.use(cors());
 const auditoria = require('./auditoria');
 app.use(auditoria.middleware);   // F026: registro de cada requisição (data e hora, IP, método, recurso, duração, status, usuário); nunca o corpo
