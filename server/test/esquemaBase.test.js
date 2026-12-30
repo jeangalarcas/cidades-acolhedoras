@@ -51,3 +51,20 @@ test('esquema base: nenhuma migração cria as mesmas tabelas, e o modelo de dad
   for (const t of TABELAS) { assert.ok(agrupadas.includes(t) || /^cnefe_/.test(t), t + ' sem grupo no modelo de dados'); assert.ok(doc.includes('### `' + t + '`\n'), t + ' fora de docs/MODELO-DE-DADOS.md'); }
   for (const t of agrupadas) assert.ok(TABELAS.includes(t), t + ' não é do esquema base');
 });
+
+test('permissões da base: a migração tira só TRUNCATE, REFERENCES, TRIGGER e MAINTAIN, só das 35 tabelas e só da chave pública', () => {
+  const M = ler('docs/migracoes/2026-12-30_permissoes_base.sql'), codigo = M.replace(/^\s*--.*$/gm, '');
+  const lista = [...codigo.slice(codigo.indexOf('tabelas text[] := array['), codigo.indexOf('papeis text[]')).matchAll(/'(\w+)'/g)].map(m => m[1]).sort();
+  assert.deepStrictEqual(lista, TABELAS);
+  assert.match(codigo, /papeis text\[\] := array\['anon', 'authenticated'\];/);
+  assert.match(codigo, /tirar {2}text\[\] := array\['TRUNCATE', 'REFERENCES', 'TRIGGER'\];/);
+  assert.match(codigo, /server_version_num'\)::int >= 170000 then tirar := array_append\(tirar, 'MAINTAIN'\)/);
+  const instrucoes = [...codigo.matchAll(/execute format\('([^']+)'/g)].map(m => m[1]);
+  assert.deepStrictEqual(instrucoes, ['revoke %s on table public.%I from anon, authenticated'], 'uma única instrução montada, e é o revoke');
+  assert.doesNotMatch(codigo, /\b(grant|drop|delete|insert|update|alter|create|truncate table|service_role|all privileges)\b/i);
+  assert.match(codigo, /leitura_depois <> leitura_antes then\s+raise exception/, 'se a leitura mudar, desfaz');
+  assert.match(codigo, /sobrou is not null then\s+raise exception/, 'se a permissão continuar, desfaz');
+  assert.match(codigo, /^\s*begin;[\s\S]*commit;\s*$/);
+  const ordem = ler('docker/banco/ordem.txt').split('\n').map(l => l.replace(/#.*/, '').trim()).filter(Boolean);
+  assert.strictEqual(ordem.filter(f => f === '2026-12-30_permissoes_base.sql').length, 1);
+});

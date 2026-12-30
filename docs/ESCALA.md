@@ -37,7 +37,7 @@ O Nginx do painel consulta o nome da API a cada 10 segundos e divide os pedidos 
 
 - **Navegador**: não há o que instalar. O painel avisa quando há versão nova.
 - **API no Render**: a cópia nova só recebe pedidos depois de responder à conferência de saúde; se não responder, a anterior continua no ar ([fonte](https://render.com/docs/deploys)). Voltar à versão anterior é um botão.
-- **Banco**: as migrações só criam (tabelas, índices, visões), então a versão anterior do código segue funcionando durante a troca.
+- **Banco**: as migrações só criam (tabelas, índices, visões), então a versão anterior do código segue funcionando durante a troca. A exceção é `2026-12-30_permissoes_base.sql`, que tira da chave pública quatro permissões que nenhum código usa.
 - **Docker**: `git pull` e `docker compose up -d --build`. O banco fica no volume e não é apagado.
 - A atualização é validada antes em `docs/HOMOLOGACAO.md`.
 
