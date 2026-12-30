@@ -5,7 +5,7 @@ Gerado do banco por `scripts/modelo-de-dados.js`, com todas as migrações aplic
 - Banco: PostgreSQL com PostGIS. As geometrias usam o tipo `geometry` do padrão OGC Simple Features for SQL e estão registradas em `geometry_columns` e `spatial_ref_sys`.
 - Dados geográficos e tabulares ficam no mesmo banco, ligados por chave. `cod_ibge` separa os municípios.
 - Guarda: SIRGAS 2000 (EPSG:4674), o sistema oficial do Brasil. O esquema `sga_sfs` oferece as camadas em EPSG:3857, com índice próprio.
-- Todas as 33 colunas de geometria têm índice espacial (GiST).
+- Todas as 34 colunas de geometria têm índice espacial (GiST).
 - Atributos importados ficam em `atributos` ou `propriedades` (JSON), com a chave que tinham no arquivo.
 - As tabelas do monitoramento climático (estações, relatos, avisos), anteriores às migrações deste repositório, não estão aqui.
 
@@ -26,6 +26,7 @@ Gerado do banco por `scripts/modelo-de-dados.js`, com todas as migrações aplic
 | `cad_unidades` | `geom` | MULTIPOLYGON | 4674 |
 | `cad_zonas` | `geom` | MULTIPOLYGON | 4674 |
 | `cam_feicoes` | `geom` | GEOMETRY | 4674 |
+| `cam_versoes` | `geom` | GEOMETRY | 4674 |
 | `cem_cemiterios` | `geom` | POINT | 4674 |
 | `cem_jazigos` | `geom` | POINT | 4674 |
 | `cem_quadras` | `geom` | POLYGON | 4674 |
@@ -740,6 +741,28 @@ Registros de atributos vinculados às feições das camadas vetoriais do municí
 - Chave: `PRIMARY KEY (id)`
 - Ligação: `FOREIGN KEY (camada_id) REFERENCES cam_camadas(id)`
 - Ligação: `FOREIGN KEY (feicao_id) REFERENCES cam_feicoes(id) ON DELETE CASCADE`
+
+### `cam_versoes`
+
+Camadas do município: a feição antes de cada alteração da geometria ou exclusão pelo editor (SGA, F096)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `camada_id` | bigint | sim |
+| `feicao_id` | bigint | sim |
+| `cod_ibge` | integer | sim |
+| `operacao` | text | sim |
+| `geom` | geometry(Geometry,4674) | sim |
+| `propriedades` | jsonb | sim |
+| `registros` | jsonb | sim |
+| `estilo` | jsonb |  |
+| `motivo` | text |  |
+| `usuario_email` | text |  |
+| `feito_em` | timestamp with time zone | sim |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (camada_id) REFERENCES cam_camadas(id)`
 
 ## Mapa: imagens de fundo, serviços e temas
 

@@ -13,7 +13,7 @@ const jsonPadrao = express.json();
 app.use((req, res, next) =>
   ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer)|mesclagem\/(conferir|gravar|desfazer))\/?$/.test(req.path)) ||
    (req.method === 'POST' && /^\/api\/rural\/\d+\/imoveis\/importar\/?$/.test(req.path)) ||
-   (req.method === 'POST' && /^\/api\/camadas\/\d+\/camada\/\d+\/feicoes\/?$/.test(req.path)) ||
+   (req.method === 'POST' && /^\/api\/camadas\/\d+\/camada\/\d+\/(feicoes|edicao)\/?$/.test(req.path)) ||
    (/^(POST|PUT)$/.test(req.method) && /^\/api\/documentos\/\d+\/(modelos|modelo\/\d+|previa)\/?$/.test(req.path)) ||
    (/^(POST|PUT)$/.test(req.method) && /^\/api\/processo\/\d+\/(fluxos|fluxo\/\d+)\/?$/.test(req.path)) ||
    (req.method === 'PUT' && /^\/api\/cadastro\/\d+\/zoneamento\/atividades\/?$/.test(req.path))) ? next() : jsonPadrao(req, res, next));
@@ -66,6 +66,7 @@ app.use('/api/pesquisas', require('./routes/pesquisas'));         // pesquisa co
 app.use('/api/rasters', require('./routes/rasters'));             // imagens TIFF do município: envio em partes, com retomada (F066), e processamento (F067)
 app.use('/api/camadas', require('./routes/camadasPastas'));        // pastas e subpastas das camadas do município e o modo de apresentação (F039)
 app.use('/api/camadas', require('./routes/camadasVetoriais'));   // camadas vetoriais do município: importar, exportar, excluir e alterar propriedades (F035)
+app.use('/api/camadas', require('./routes/camadasEdicao'));        // edição da geometria dessas camadas pelo editor do mapa (F096)
 app.use('/api/camadas', require('./routes/camadasAnexos'));        // anexos das feições dessas camadas (F043)
 app.use('/api/pgv',          require('./routes/pgv'));         // planta genérica de valores: amostras, polos, cálculo e modelos salvos
 app.use('/api/pgv',          require('./routes/pgvParametros')); // etapa 2: CUB, depreciação, homogeneização, configuração e simulação de IPTU
