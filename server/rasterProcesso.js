@@ -46,10 +46,10 @@ async function limparProdutos(q, id) {
   await q('DELETE FROM ras_produtos WHERE raster_id = $1', [id]); await q('DELETE FROM ras_tiles WHERE raster_id = $1', [id]);
 }
 
-/** roda o GDAL e devolve o resumo. aviso(etapa, feito) a cada passo; quando ele devolve false, o trabalho já não é deste servidor e o processo é encerrado */
-function gdal(arquivo, pasta, aviso) {
+/** roda o GDAL e devolve o resumo; elevacao: o arquivo é um modelo de elevação (F068). aviso(etapa, feito) a cada passo; quando ele devolve false, o trabalho já não é deste servidor e o processo é encerrado */
+function gdal(arquivo, pasta, elevacao, aviso) {
   return new Promise((ok, erro) => {
-    const p = spawn(process.execPath, [path.join(__dirname, 'rasterGdal.js'), arquivo, pasta], { env: { PATH: process.env.PATH, TMPDIR: pasta }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn(process.execPath, [path.join(__dirname, 'rasterGdal.js'), arquivo, pasta, ...(elevacao ? ['elevacao'] : [])], { env: { PATH: process.env.PATH, TMPDIR: pasta }, stdio: ['ignore', 'pipe', 'ignore'] });
     try { os.setPriority(p.pid, 10); fs.writeFileSync('/proc/' + p.pid + '/oom_score_adj', '1000'); } catch (_) {}
     let fim = null, falha = null, relogio;
     const vigiar = () => { clearTimeout(relogio); relogio = setTimeout(() => { falha = 'o processamento parou de responder'; p.kill('SIGKILL'); }, PARADO_MS); }; vigiar();
@@ -74,10 +74,10 @@ async function fazer({ raster_id: id, tentativas }) {
   const pasta = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'sga-raster-'));
   try {
     await limparProdutos(q, id);
-    const { rows: [arq] } = await q('SELECT cod_ibge FROM ras_arquivos WHERE id = $1 AND excluido_em IS NULL', [id]); if (!arq) throw erroClaro('a imagem foi excluída');
+    const { rows: [arq] } = await q('SELECT cod_ibge, EXISTS (SELECT 1 FROM ras_elevacao WHERE raster_id = $1) AS elevacao FROM ras_arquivos WHERE id = $1 AND excluido_em IS NULL', [id]); if (!arq) throw erroClaro('a imagem foi excluída');
     const { rows: partes } = await q('SELECT caminho FROM ras_partes WHERE raster_id = $1 ORDER BY n', [id]), entrada = path.join(pasta, 'entrada.tif');
     for (const [i, p] of partes.entries()) { await fs.promises.appendFile(entrada, await A.baixar(p.caminho, ARM)); aviso('baixando', (i + 1) / partes.length); conferir(); }
-    const r = await gdal(entrada, pasta, aviso); conferir(); await fs.promises.rm(entrada);
+    const r = await gdal(entrada, pasta, arq.elevacao, aviso); conferir(); await fs.promises.rm(entrada);
 
     // guardar: o COG em partes de 8 MB, como o original, e os pacotes de tiles inteiros
     const cog = path.join(pasta, 'cog.tif'), cogBytes = fs.statSync(cog).size, pacotes = Array.from({ length: r.pacotes }, (_, i) => path.join(pasta, 'tiles-' + (i + 1) + '.bin')), tilesBytes = pacotes.reduce((s, f) => s + fs.statSync(f).size, 0);
@@ -97,6 +97,7 @@ async function fazer({ raster_id: id, tentativas }) {
       const col = k => indice.slice(i, i + 5000).map(t => t[k]);
       await q('INSERT INTO ras_tiles (raster_id, z, x, y, pacote, pos, tam) SELECT $1, * FROM unnest($2::int[], $3::int[], $4::int[], $5::int[], $6::int[], $7::int[])', [id, ...[0, 1, 2, 3, 4, 5].map(col)]);
     }
+    if (arq.elevacao) await q('UPDATE ras_elevacao SET minimo = $2, maximo = $3, epsg = $4 WHERE raster_id = $1', [id, r.minimo, r.maximo, r.epsg]);
     await gravar(", estado = 'concluido', etapa = NULL, percentual = 100, terminado_em = now(), oeste = $3, sul = $4, leste = $5, norte = $6, zoom_max = $7, tiles = $8, cog_bytes = $9, tiles_bytes = $10", ...r.limites, r.zoom_max, r.tiles, cogBytes, tilesBytes);
   } catch (e) {
     if (!e.claro) console.error('[rasters] processamento da imagem ' + id + ': ' + e.message);

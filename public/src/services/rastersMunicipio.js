@@ -7,12 +7,16 @@
  * parte é tentada de novo; se a página for fechada, basta escolher o mesmo arquivo para continuar. Servidor: /api/rasters (server/routes/rasters.js).
  * Depois do envio, a imagem espera aprovação; aprovada, o servidor a converte em COG, reprojeta e gera os tiles WebP, e a janela mostra situação, etapa e
  * percentual. Pronta, ela entra no mapa como camada base do município (camadasBase.js), com o endereço dos tiles.
+ * Modelo de elevação (F068: nº 153 e 154): na aprovação de um TIFF de uma banda, a pessoa diz se ele é imagem, MDT ou MDS. O modelo vira COG de altitudes
+ * e tiles PNG em Terrain-RGB; publicado, aparece nas ferramentas de cota e perfil (relevoMapa.js) e no relevo do mapa 3D (relevo3d.js).
  */
 const RastersMunicipio = {
   ESPERAS: [1000, 3000, 9000],          // ms antes de cada nova tentativa de uma parte
   ETAPAS: { baixando: 'Lendo a imagem enviada', convertendo: 'Convertendo para COG e reprojetando', tiles: 'Gerando os tiles WebP', guardando: 'Guardando o resultado' },
   INTERVALO: 2000,                      // ms entre as consultas do andamento, com a janela aberta
   _vez: 0,                              // só a consulta mais nova redesenha a janela: uma resposta atrasada não traz de volta dados antigos
+  TIPOS: { MDT: 'MDT — modelo digital de terreno', MDS: 'MDS — modelo digital de superfície' },
+  _esc: {},                             // por arquivo, o que a pessoa já escolheu na aprovação: a coluna é redesenhada a cada consulta
   _cfg: null, _env: null,               // _env: o envio em andamento { arquivo, nome, etapa, feito, total, parado, erro, segue, id, esperado }
 
   _C() { return window.CadastroMapa; },
@@ -96,16 +100,34 @@ const RastersMunicipio = {
   /** o endereço dos tiles, no padrão XYZ, no formato pedido */
   _endereco(p, formato) { return new URL(this._C()._API + '/api/rasters/tile/', location.href).href + p.chave + '/{z}/{x}/{y}.' + formato; },
   _noMapa(p) { return CamadasBase._lista.some(c => String(c.url).includes('/api/rasters/tile/' + p.chave + '/')); },
+  /** os campos do modelo de elevação; imagem: oferece também a opção de o arquivo ser uma imagem */
+  _campos(r, d, imagem) {
+    const E = x => this.esc(x), op = (v, t) => '<option value="' + v + '"' + ((d.tipo || '') === v ? ' selected' : '') + '>' + t + '</option>', el = d.tipo && d.tipo !== 'imagem';
+    return '<label>' + (imagem ? 'O arquivo é ' : 'Tipo ') + '<select data-campo="tipo" data-r="' + r.id + '">' + (imagem ? op('', 'escolha…') + op('imagem', 'uma imagem') : '') + Object.keys(this.TIPOS).map(t => op(t, this.TIPOS[t])).join('') + '</select></label>' +
+      '<div data-elev="' + r.id + '"' + (el ? '' : ' hidden') + '><label>Fonte <input data-campo="fonte" data-r="' + r.id + '" maxlength="200" placeholder="quem fez e quando" value="' + E(d.fonte || '') + '"></label><br><label>Datum vertical <input data-campo="datum_vertical" data-r="' + r.id + '" maxlength="80" value="' + E(d.datum_vertical || '') + '"></label></div>';
+  },
+  /** a escolha da aprovação; a de uma tentativa que falhou volta preenchida */
+  _escolha(r) { return this._esc[r.id] || (this._esc[r.id] = r.elevacao ? { tipo: r.elevacao.tipo, fonte: r.elevacao.fonte, datum_vertical: r.elevacao.datum_vertical } : { tipo: r.bandas === 1 && r.bits > 8 ? '' : 'imagem' }); },
   /** a situação do processamento de uma imagem, com o que dá para fazer nela */
   _processo(r) {
     const p = r.processo, b = (acao, t) => '<button class="cdt-b" data-acao="' + acao + '" data-r="' + r.id + '">' + t + '</button>';
     if (r.estado !== 'completo') return '—';
-    if (!p) return 'espera aprovação<br>' + (this._cfg.processa ? b('aprovar', 'Aprovar') : '<span class="cdt-cinza">o processamento não está instalado neste servidor</span>');
+    const campos = r.bandas === 1 && (!p || p.estado === 'falha') ? this._campos(r, this._escolha(r), true) : '';
+    if (!p) return 'espera aprovação<br>' + (this._cfg.processa ? campos + b('aprovar', 'Aprovar') : '<span class="cdt-cinza">o processamento não está instalado neste servidor</span>');
     if (p.estado === 'fila') return 'na fila';
     if (p.estado === 'processando') return this.esc(this.ETAPAS[p.etapa] || p.etapa) + ' · ' + p.percentual + '%<progress max="100" value="' + p.percentual + '"></progress>';
-    if (p.estado === 'falha') return '<span class="ras-erro">falhou: ' + this.esc(p.erro) + '</span><br>' + b('aprovar', 'Tentar de novo');
+    if (p.estado === 'falha') return '<span class="ras-erro">falhou: ' + this.esc(p.erro) + '</span><br>' + campos + b('aprovar', 'Tentar de novo');
+    if (r.elevacao) return this._modelo(r, p, b);
     return 'concluído em ' + this._data(p.terminado_em) + '<br><span class="cdt-cinza">' + p.tiles.toLocaleString('pt-BR') + ' tiles, até o zoom ' + p.zoom_max + '</span><br>' + (this._noMapa(p) ? '✓ nas camadas base' : b('mapa', 'Pôr no mapa')) + ' ' + b('cog', '⬇ COG (' + this.mb(p.cog_bytes) + ')') +
       '<details><summary>Endereço para outros programas</summary><span class="cdt-cinza">XYZ, blocos de 256 × 256, em PNG ou JPEG. Quem tem o endereço vê a imagem.</span>' + ['png', 'jpg'].map(f => '<input readonly aria-label="Endereço em ' + f.toUpperCase() + '" onfocus="this.select()" style="width:100%" value="' + this.esc(this._endereco(p, f)) + '">').join('') + '</details>';
+  },
+  /** a coluna de um modelo de elevação pronto */
+  _modelo(r, p, b) {
+    const e = r.elevacao, n = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }), E = x => this.esc(x);
+    return 'concluído em ' + this._data(p.terminado_em) + '<br>' + E(e.tipo) + ', altitudes de ' + n(e.minimo) + ' a ' + n(e.maximo) + ' m<br><span class="cdt-cinza">' + p.tiles.toLocaleString('pt-BR') + ' tiles Terrain-RGB, até o zoom ' + p.zoom_max + '</span><br>' +
+      (e.publicado ? '✓ publicado ' + b('recolher', 'Tirar do ar') : b('publicar', 'Publicar')) + ' ' + b('cog', '⬇ COG (' + this.mb(p.cog_bytes) + ')') +
+      '<details><summary>Dados do modelo</summary>' + this._campos(r, this._esc[r.id] || e, false) + b('dados', 'Gravar') + '</details>' +
+      '<details><summary>Endereço para outros programas</summary><span class="cdt-cinza">XYZ, blocos PNG de 256 × 256 em Terrain-RGB (codificação “mapbox”). Quem tem o endereço lê o modelo, enquanto ele estiver publicado.</span><input readonly aria-label="Endereço dos blocos de elevação" onfocus="this.select()" style="width:100%" value="' + E(this._endereco(p, 'png')) + '"></details>';
   },
   /** com a janela aberta e alguma imagem na fila ou em processamento, consulta o servidor e redesenha só a coluna do processamento */
   _vigiar() {
@@ -116,14 +138,22 @@ const RastersMunicipio = {
       const vez = this._vez; let c; try { c = await this._req('GET', ''); } catch (_) { return this._vigiar(); }          // sem resposta: tenta na próxima vez
       if (vez !== this._vez) return; this._cfg = c;
       if (!anda()) return this.atualizar();
-      this._cfg.itens.forEach(r => { const td = document.querySelector('#ras-lista [data-proc="' + r.id + '"]'); if (td) td.innerHTML = this._processo(r); });
+      this._cfg.itens.forEach(r => { const td = document.querySelector('#ras-lista [data-proc="' + r.id + '"]'); if (td && !td.contains(document.activeElement)) td.innerHTML = this._processo(r); });          // quem está digitando não perde o campo
       this._vigiar();
     }, this.INTERVALO);
   },
   async _acao(acao, r) {
     const nome = r.nome.replace(/\.tif$/, '');
     try {
-      if (acao === 'aprovar') { await this._req('POST', '/raster/' + r.id + '/processar'); return this.atualizar(); }
+      if (acao === 'aprovar') {
+        const d = r.bandas === 1 ? this._escolha(r) : { tipo: 'imagem' }; if (!d.tipo) return this._msg('Diga o que é “' + r.nome + '”: imagem, MDT ou MDS.', true);
+        await this._req('POST', '/raster/' + r.id + '/processar', d.tipo === 'imagem' ? null : { elevacao: d }); delete this._esc[r.id]; return this.atualizar();
+      }
+      if (acao === 'publicar' || acao === 'recolher' || acao === 'dados') {
+        await this._req('PUT', '/raster/' + r.id + '/elevacao', Object.assign({}, r.elevacao, acao === 'dados' ? this._esc[r.id] : null, acao === 'dados' ? null : { publicado: acao === 'publicar' }));
+        if (acao === 'dados') delete this._esc[r.id]; if (window.RelevoMapa) RelevoMapa._mods = null;          // as ferramentas de cota e o 3D leem a lista de novo
+        return this.atualizar({ publicar: '“' + nome + '” publicado: aparece em “Cota”, “Perfil” e no relevo do mapa 3D.', recolher: '“' + nome + '” saiu do ar.', dados: 'Dados de “' + nome + '” gravados.' }[acao]);
+      }
       if (acao === 'mapa') {
         const p = r.processo;
         const c = await CamadasBase._req('POST', '', { nome: nome.slice(0, 80), tipo: 'xyz', url: this._endereco(p, 'webp'), oeste: p.oeste, sul: p.sul, leste: p.leste, norte: p.norte, zoom_max: 24, zoom_nativo_max: p.zoom_max });
@@ -133,7 +163,7 @@ const RastersMunicipio = {
       const x = await fetch(this._C()._API + '/api/rasters/' + CamadasBase._ibge() + '/raster/' + r.id + '/cog', { headers: this._C()._cab() }); if (!x.ok) throw new Error((await x.json()).erro);
       const u = URL.createObjectURL(await x.blob()), a = document.createElement('a'); a.href = u; a.download = nome + ' COG.tif'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
       this._msg('COG de “' + r.nome + '” baixado.');
-    } catch (e) { this._msg('Não foi possível ' + { aprovar: 'aprovar', mapa: 'pôr no mapa', cog: 'baixar o COG' }[acao] + ': ' + e.message, true); }
+    } catch (e) { this._msg('Não foi possível ' + { aprovar: 'aprovar', mapa: 'pôr no mapa', cog: 'baixar o COG', publicar: 'publicar', recolher: 'tirar do ar', dados: 'gravar os dados' }[acao] + ': ' + e.message, true); }
   },
 
   /* ── janela ─────────────────────────────────────────────────────────── */
@@ -151,7 +181,7 @@ const RastersMunicipio = {
     const vez = ++this._vez; let c; try { c = await this._req('GET', ''); } catch (e) { if (vez !== this._vez) return; folha.innerHTML = '<div class="cdt-aviso">Não foi possível abrir: ' + E(e.message) + '.</div>'; return; }
     if (vez !== this._vez) return; this._cfg = c;
     const ativo = this._env && !this._env.parado && !this._env.fim, data = this._data;
-    folha.innerHTML = '<div class="cdt-nota">Envie a ortofoto ou outra imagem em TIFF georreferenciado (GeoTIFF). O arquivo vai em partes de ' + this.mb(c.parte_bytes) + ': se a conexão cair ou a página for fechada, escolha o mesmo arquivo e o envio continua de onde parou. Depois de aprovada, a imagem é convertida para o mapa no servidor, mesmo com esta janela fechada. ' +
+    folha.innerHTML = '<div class="cdt-nota">Envie a ortofoto, outra imagem ou um modelo de elevação (MDT ou MDS) em TIFF georreferenciado (GeoTIFF). O arquivo vai em partes de ' + this.mb(c.parte_bytes) + ': se a conexão cair ou a página for fechada, escolha o mesmo arquivo e o envio continua de onde parou. Depois de aprovada, a imagem é convertida para o mapa no servidor, mesmo com esta janela fechada. ' +
       'Espaço usado: ' + this.mb(c.usado_bytes) + ' de ' + this.mb(c.limite_bytes) + ', somando todos os municípios.</div>' +
       '<div class="cdt-acoes"><button class="cdt-b cdt-pri" id="ras-novo"' + (ativo ? ' disabled' : '') + '>⬆ Enviar TIFF</button></div><div id="ras-env" role="status"></div><div id="ras-msg"></div>' +
       (c.itens.length ? '<div style="overflow-x:auto"><table id="ras-lista"><thead><tr><th>Arquivo</th><th>Tamanho</th><th>Imagem</th><th>Referência</th><th>Envio</th><th>Processamento</th><th>Enviado por</th><th></th></tr></thead><tbody>' + c.itens.map(r => '<tr data-id="' + r.id + '"><td><b>' + E(r.nome) + '</b></td><td>' + this.mb(r.tamanho) + '</td><td>' +
@@ -160,6 +190,11 @@ const RastersMunicipio = {
         (ativo ? '' : (r.estado === 'completo' ? '' : '<button class="cdt-b" data-cont="' + r.id + '">Continuar</button> ') + '<button class="cdt-b" data-exc="' + r.id + '">Excluir</button>') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="cdt-nota" id="ras-vazio">Nenhuma imagem enviada.</div>');
     this._msg(aviso || ''); this._andar(); this._vigiar();
     const lista = folha.querySelector('#ras-lista'); if (lista) lista.onclick = e => { const b = e.target.closest('[data-acao]'); if (b) { b.disabled = true; this._acao(b.dataset.acao, this._cfg.itens.find(r => r.id === +b.dataset.r)).finally(() => { b.disabled = false; }); } };
+    if (lista) lista.oninput = e => {
+      const c = e.target, id = c.dataset.r; if (!c.dataset.campo) return;
+      const r = this._cfg.itens.find(x => x.id === +id), d = this._esc[id] || (this._esc[id] = Object.assign({}, r.elevacao)); d[c.dataset.campo] = c.value;
+      const el = lista.querySelector('[data-elev="' + id + '"]'); if (c.dataset.campo === 'tipo') el.hidden = !(c.value && c.value !== 'imagem');
+    };
     const escolher = id => { const i = document.createElement('input'); i.type = 'file'; i.id = 'ras-file'; i.accept = '.tif,.tiff,image/tiff'; i.hidden = true; folha.appendChild(i);
       i.onchange = () => { const f = i.files[0]; i.remove(); if (f) { this.enviar(f, id); this.atualizar(); } }; i.click(); };
     folha.querySelector('#ras-novo').onclick = () => escolher();
