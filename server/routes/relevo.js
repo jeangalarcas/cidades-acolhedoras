@@ -6,9 +6,12 @@
  *   PUT    /api/relevo/:ibge/modelo/:id    só admin · regrava o cadastro
  *   DELETE /api/relevo/:ibge/modelo/:id    só admin
  *
- * O servidor guarda só o endereço e os dados do modelo; as altitudes são lidas pelo navegador direto da origem
+ * Desses, o servidor guarda só o endereço e os dados do modelo; as altitudes são lidas pelo navegador direto da origem
  * (public/src/services/relevoMapa.js). Tabela: migração 2026-12-19_modelos_elevacao.sql — sem ela as rotas
  * respondem 503 e as ferramentas de cota e perfil seguem com o modelo global.
+ *
+ * A lista traz também os modelos guardados no SGA (F068): TIFF enviado em “Imagens TIFF do município” (routes/rasters.js), processado e publicado.
+ * Eles vêm com id "r<número>", interno: true e endereços relativos à API: url, o COG, e blocos, os tiles em Terrain-RGB.
  */
 const express = require('express');
 const router = express.Router();
@@ -31,6 +34,14 @@ function falha(res, e) {
   res.status(500).json({ erro: 'falha ao tratar o modelo de elevação' });
 }
 const COLS = 'id, nome, tipo, formato, url, codificacao, zoom, fonte, datum_vertical, observacao, ativo, ordem, atualizado_em';
+const internos = async ibge => {
+  try {
+    const { rows } = await db.query(`SELECT r.id, r.nome, e.tipo, e.fonte, e.datum_vertical, e.minimo, e.maximo, p.chave, p.zoom_max, p.oeste, p.sul, p.leste, p.norte
+        FROM ras_elevacao e JOIN ras_arquivos r ON r.id = e.raster_id JOIN ras_processos p ON p.raster_id = r.id WHERE r.cod_ibge = $1 AND r.excluido_em IS NULL AND p.estado = 'concluido' AND e.publicado ORDER BY r.id`, [ibge]);
+    return rows.map(r => ({ id: 'r' + r.id, interno: true, nome: r.nome.replace(/\.tif$/, ''), tipo: r.tipo, formato: 'geotiff', url: '/api/rasters/cog/' + r.chave + '.tif', blocos: '/api/rasters/tile/' + r.chave + '/{z}/{x}/{y}.png', zoom: r.zoom_max,
+      limites: [r.oeste, r.sul, r.leste, r.norte], minimo: r.minimo, maximo: r.maximo, fonte: r.fonte, datum_vertical: r.datum_vertical, ativo: true }));
+  } catch (e) { if (e.code === '42P01') return []; throw e; }          // sem a migração 2026-12-30_elevacao.sql
+};
 const saida = (r, admin) => Object.assign({}, r, { id: Number(r.id) }, admin ? {} : { ativo: undefined, ordem: undefined });
 
 router.get('/:ibge/modelos', exigirLogin, async (req, res) => {
@@ -38,7 +49,7 @@ router.get('/:ibge/modelos', exigirLogin, async (req, res) => {
   try {
     const adm = !!req.usuario.admin;
     const { rows } = await db.query(`SELECT ${COLS}${adm ? ', criado_por_email, atualizado_por_email' : ''} FROM mapa_modelos_elevacao WHERE cod_ibge = $1 ${adm ? '' : 'AND ativo'} ORDER BY ordem, id`, [ibge]);
-    res.set('Cache-Control', 'no-store').json({ habilitado: true, admin: adm, maximo: M.MAX_MODELOS, modelos: rows.map(r => saida(r, adm)) });
+    res.set('Cache-Control', 'no-store').json({ habilitado: true, admin: adm, maximo: M.MAX_MODELOS, modelos: rows.map(r => saida(r, adm)).concat(await internos(ibge)) });
   } catch (e) { falha(res, e); }
 });
 

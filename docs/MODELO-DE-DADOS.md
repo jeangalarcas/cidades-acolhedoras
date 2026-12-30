@@ -2790,6 +2790,26 @@ Imagens TIFF georreferenciadas enviadas pelo município (SGA, F066)
 
 - Chave: `PRIMARY KEY (id)`
 
+### `ras_elevacao`
+
+Modelos digitais de elevação (MDT/MDS) enviados pelo município e guardados no SGA (F068)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `raster_id` | bigint | sim |
+| `tipo` | text | sim |
+| `fonte` | text |  |
+| `datum_vertical` | text |  |
+| `minimo` | double precision |  |
+| `maximo` | double precision |  |
+| `epsg` | integer |  |
+| `publicado` | boolean | sim |
+| `atualizado_por_email` | text |  |
+| `atualizado_em` | timestamp with time zone | sim |
+
+- Chave: `PRIMARY KEY (raster_id)`
+- Ligação: `FOREIGN KEY (raster_id) REFERENCES ras_arquivos(id) ON DELETE CASCADE`
+
 ### `ras_partes`
 
 Partes das imagens TIFF enviadas (SGA, F066)

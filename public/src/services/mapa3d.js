@@ -112,6 +112,7 @@ window.Mapa3D = {
       this.carregar();
       ['m3d-globo', 'm3d-ceu'].forEach(i => { const e = document.getElementById(i); if (e) e.disabled = false; });
       if (this._ceuGuardado()) this._ceu(true);
+      if (window.Relevo3D) Relevo3D.ligar(mp, document.getElementById('m3d-rel'));
       if (window.Maquetes3D) Maquetes3D.ligar(mp, document.getElementById('m3d-maq'), this._opMaq);
       if (window.NuvemPontos) NuvemPontos.ligar(mp, document.getElementById('m3d-nuv'), this._opNuv);
     });
@@ -160,7 +161,7 @@ window.Mapa3D = {
       '<div class="lin" id="m3d-alt">Altura do pavimento: ' + (cfg.pode_configurar ? '<input type="number" id="m3d-h" min="' + cfg.altura_min + '" max="' + cfg.altura_max + '" step="0.05" value="' + cfg.altura_pavimento_m + '"> m <span id="m3d-hest" style="color:#556"></span>'
         : '<b>' + this.num(cfg.altura_pavimento_m) + ' m</b>') + '</div>' +
       (cfg.padrao ? '<div style="color:#556">Altura de partida, só para desenhar: o administrador escolhe a do município.</div>' : '') +
-      '<div id="m3d-maq"></div><div id="m3d-nuv"></div></div><div id="m3d-status">Carregando…</div>';
+      '<div id="m3d-rel"></div><div id="m3d-maq"></div><div id="m3d-nuv"></div></div><div id="m3d-status">Carregando…</div>';
     d.appendChild(p);
     const rec = p.querySelector('#m3d-rec');                   // recolher: fica o título e a linha de estado (útil no celular)
     rec.onclick = () => { const c = p.querySelector('#m3d-corpo'), ab = c.hidden; c.hidden = !ab; rec.textContent = ab ? '▴' : '▾'; rec.setAttribute('aria-expanded', String(ab)); rec.title = ab ? 'Recolher o painel e ver o mapa inteiro' : 'Abrir o painel'; };
@@ -239,6 +240,7 @@ window.Mapa3D = {
   _temPropria(u) { for (const [, v] of this._dados) if (v.propria && v.edificacao_id === u.edificacao_id && v.pavimento === u.pavimento) return true; return false; },
   _nomePav(p) { return p === 1 ? 'Térreo' : p < 0 ? (-p) + 'º subsolo' : p + 'º pavimento'; },
   _fecharMapa() {
+    if (window.Relevo3D) Relevo3D.desligar();
     if (window.Maquetes3D) Maquetes3D.desligar();
     if (window.NuvemPontos) NuvemPontos.desligar();
     clearTimeout(this._t);

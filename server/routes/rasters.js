@@ -11,8 +11,12 @@
  *   PUT    /:ibge/raster/:id/parte/:n      a parte, em application/octet-stream; repetir uma parte que já chegou não muda nada
  *   DELETE /:ibge/raster/:id               { motivo } — apaga as partes guardadas e o que foi gerado; o registro fica, como excluído
  *   POST   /:ibge/raster/:id/processar     aprova o processamento (ou pede de novo, depois de uma falha): a imagem entra na fila
+ *                                          com { elevacao: { tipo, fonte, datum_vertical } }, o arquivo é um modelo de elevação (F068: nº 153 e 154)
+ *   PUT    /:ibge/raster/:id/elevacao      { tipo, fonte, datum_vertical, publicado } — publicado: os usuários do município veem o modelo
  *   GET    /:ibge/raster/:id/cog           o COG gerado, inteiro
- *   GET    /tile/:chave/:z/:x/:y.webp      um tile (256 × 256, também em .png e .jpg, para outros programas), sem login: o mapa pede a imagem direto, e a chave do endereço só aparece para quem entra no município
+ *   GET    /tile/:chave/:z/:x/:y.webp      um tile (256 × 256, também em .png e .jpg, para outros programas), sem login: o mapa pede a imagem direto, e a chave do endereço só aparece para quem entra no município.
+ *                                          Dos modelos de elevação, só os publicados e só .png, em Terrain-RGB
+ *   GET    /cog/:chave.tif                 o COG de um modelo de elevação publicado, inteiro ou em faixas (Range), sem login, como nos tiles: a leitura das cotas
  */
 const express = require('express');
 const crypto = require('node:crypto');
@@ -48,7 +52,8 @@ async function transacao(fn) {
 }
 const LISTA = `SELECT r.id, r.nome, r.tamanho, r.estado, r.largura, r.altura, r.bandas, r.bits, r.epsg, r.criado_por_email, r.criado_em, r.concluido_em,
                       count(p.n)::int AS n_partes, count(p.enviada_em)::int AS enviadas,
-                      (SELECT to_jsonb(s) - 'raster_id' FROM ras_processos s WHERE s.raster_id = r.id) AS processo
+                      (SELECT to_jsonb(s) - 'raster_id' FROM ras_processos s WHERE s.raster_id = r.id) AS processo,
+                      (SELECT to_jsonb(e) - 'raster_id' FROM ras_elevacao e WHERE e.raster_id = r.id) AS elevacao
                  FROM ras_arquivos r JOIN ras_partes p ON p.raster_id = r.id WHERE r.cod_ibge = $1 AND r.excluido_em IS NULL`;
 const saida = r => Object.assign(r, { id: Number(r.id), tamanho: Number(r.tamanho) });
 const porImpressao = async (q, ibge, impressao) => { const r = (await q(LISTA + ' AND r.impressao = $2 GROUP BY r.id', [ibge, impressao])).rows[0]; return r ? saida(r) : null; };
@@ -128,6 +133,7 @@ router.delete('/:ibge/raster/:id', exigirAdmin, rota(async (req, res, ibge, id) 
     if (pr && pr.estado === 'processando') throw erroHttp(409, 'a imagem está em processamento; espere terminar para excluir');
     await q('UPDATE ras_arquivos SET excluido_em = now(), excluido_por_email = $2, motivo_exclusao = $3 WHERE id = $1', [id, quem(req), motivo]);
     const { rows: [t] } = await q('DELETE FROM ras_processos WHERE raster_id = $1 RETURNING chave', [id]);
+    await q('DELETE FROM ras_elevacao WHERE raster_id = $1', [id]);
     if (t) await q("DELETE FROM mapa_camadas_base WHERE cod_ibge = $1 AND position('/api/rasters/tile/' || $2 || '/' IN url) > 0", [ibge, t.chave]);          // a camada base que mostrava a imagem
     cs.push(...(await q('DELETE FROM ras_produtos WHERE raster_id = $1 RETURNING caminho', [id])).rows.map(d => d.caminho)); await q('DELETE FROM ras_tiles WHERE raster_id = $1', [id]);
     await q('DELETE FROM ras_partes WHERE raster_id = $1', [id]);
@@ -140,11 +146,25 @@ router.post('/:ibge/raster/:id/processar', exigirAdmin, rota(async (req, res, ib
   const ps = await partesDe(db.query.bind(db), ibge, id);
   if (ps.some(p => !p.enviada_em)) throw erroHttp(409, 'o envio da imagem ainda não terminou');
   if (!P.disponivel()) throw erroHttp(503, 'o processamento de imagens não está instalado neste servidor');
-  const { rowCount } = await db.query(`INSERT INTO ras_processos AS p (raster_id, aprovado_por_email) VALUES ($1, $2)
-      ON CONFLICT (raster_id) DO UPDATE SET estado = 'fila', etapa = NULL, percentual = 0, erro = NULL, tentativas = 0, aprovado_por_email = $2, aprovado_em = now(), terminado_em = NULL WHERE p.estado = 'falha'`, [id, quem(req)]);
-  if (!rowCount) throw erroHttp(409, 'esta imagem já foi aprovada');
+  const el = (req.body || {}).elevacao, d = el ? R.conferirElevacao(el) : null;
+  await transacao(async q => {
+    const { rowCount } = await q(`INSERT INTO ras_processos AS p (raster_id, aprovado_por_email) VALUES ($1, $2)
+        ON CONFLICT (raster_id) DO UPDATE SET estado = 'fila', etapa = NULL, percentual = 0, erro = NULL, tentativas = 0, aprovado_por_email = $2, aprovado_em = now(), terminado_em = NULL WHERE p.estado = 'falha'`, [id, quem(req)]);
+    if (!rowCount) throw erroHttp(409, 'esta imagem já foi aprovada');
+    await q('DELETE FROM ras_elevacao WHERE raster_id = $1', [id]);          // de uma tentativa que falhou
+    if (d) await q('INSERT INTO ras_elevacao (raster_id, tipo, fonte, datum_vertical, atualizado_por_email) VALUES ($1, $2, $3, $4, $5)', [id, d.tipo, d.fonte, d.datum_vertical, quem(req)]);
+  });
   P.seguir();          // segue depois da resposta; o andamento fica no banco
   res.status(202).json({ id, estado: 'fila' });
+}));
+
+router.put('/:ibge/raster/:id/elevacao', exigirAdmin, rota(async (req, res, ibge, id) => {
+  const d = R.conferirElevacao(req.body);
+  const { rows } = await db.query(`UPDATE ras_elevacao e SET tipo = $3, fonte = $4, datum_vertical = $5, publicado = $6, atualizado_por_email = $7, atualizado_em = now()
+                                     FROM ras_arquivos r JOIN ras_processos p ON p.raster_id = r.id WHERE e.raster_id = r.id AND r.id = $1 AND r.cod_ibge = $2 AND p.estado = 'concluido' RETURNING to_jsonb(e) - 'raster_id' AS e`,
+    [id, ibge, d.tipo, d.fonte, d.datum_vertical, d.publicado, quem(req)]);
+  if (!rows[0]) throw erroHttp(404, 'modelo de elevação não encontrado');
+  res.json(rows[0].e);
 }));
 
 router.get('/:ibge/raster/:id/cog', exigirAdmin, rota(async (req, res, ibge, id) => {
@@ -157,15 +177,34 @@ router.get('/:ibge/raster/:id/cog', exigirAdmin, rota(async (req, res, ibge, id)
   await pipeline(Readable.from((async function* () { yield primeira.value; yield* it; })()), res).catch(e => console.error('[rasters] envio do COG interrompido: ' + e.message));
 }));
 
+/** GET e HEAD: o Express responde o HEAD pela mesma rota, sem o corpo */
+router.get('/cog/:chave.tif', async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/.test(req.params.chave)) return res.status(404).end();
+  try {
+    const { rows } = await db.query(`SELECT d.caminho, d.bytes, p.cog_bytes FROM ras_processos p JOIN ras_elevacao e USING (raster_id) JOIN ras_produtos d ON d.raster_id = p.raster_id AND d.tipo = 'cog'
+                                      WHERE p.chave::text = $1 AND p.estado = 'concluido' AND e.publicado ORDER BY d.n`, [req.params.chave]);
+    if (!rows.length) return res.status(404).end();
+    const total = Number(rows[0].cog_bytes), f = R.faixaDe(req.headers.range, total);
+    res.set({ 'Content-Type': 'image/tiff', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges' });
+    if (f === false) return res.status(416).set('Content-Range', 'bytes */' + total).end();
+    const [a, b] = f || [0, total - 1]; res.status(f ? 206 : 200).set('Content-Length', b - a + 1); if (f) res.set('Content-Range', 'bytes ' + a + '-' + b + '/' + total);
+    if (req.method === 'HEAD') return res.end();
+    const pedacos = async function* () { let ini = 0; for (const p of rows) { const x = Math.max(a, ini), y = Math.min(b, ini + p.bytes - 1); if (x <= y) yield await A.baixar(p.caminho, { ...ARM, faixa: [x - ini, y - x + 1] }); ini += p.bytes; } };
+    const it = pedacos(), primeira = await it.next();
+    await pipeline(Readable.from((async function* () { yield primeira.value; yield* it; })()), res).catch(e => { if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[rasters] leitura do modelo interrompida: ' + e.message); });
+  } catch (e) { if (!res.headersSent) falha(res, e); else res.destroy(); }
+});
+
 const FORMATOS = { webp: ['image/webp', b => b], png: ['image/png', b => require('sharp')(b).png().toBuffer()], jpg: ['image/jpeg', b => require('sharp')(b).flatten({ background: '#ffffff' }).jpeg({ quality: 85 }).toBuffer()] };          // JPEG não tem transparência: fora da imagem fica branco
 router.get(Object.keys(FORMATOS).map(f => '/tile/:chave/:z/:x/:y.' + f), async (req, res) => {
-  const { chave, z, x, y } = req.params, [tipo, converte] = FORMATOS[req.path.slice(req.path.lastIndexOf('.') + 1)] || FORMATOS.webp;
+  const { chave, z, x, y } = req.params, ext = req.path.slice(req.path.lastIndexOf('.') + 1), [tipo, converte] = FORMATOS[ext] || FORMATOS.webp;
   if (!/^[0-9a-f-]{36}$/.test(chave) || ![z, x, y].every(v => /^\d{1,8}$/.test(v))) return res.status(404).end();
   try {
-    const { rows: [t] } = await db.query(`SELECT d.caminho, t.pos, t.tam FROM ras_processos p JOIN ras_tiles t USING (raster_id) JOIN ras_produtos d ON d.raster_id = t.raster_id AND d.tipo = 'tiles' AND d.n = t.pacote
+    const { rows: [t] } = await db.query(`SELECT d.caminho, t.pos, t.tam, e.publicado FROM ras_processos p JOIN ras_tiles t USING (raster_id) LEFT JOIN ras_elevacao e USING (raster_id) JOIN ras_produtos d ON d.raster_id = t.raster_id AND d.tipo = 'tiles' AND d.n = t.pacote
                                            WHERE p.chave::text = $1 AND p.estado = 'concluido' AND t.z = $2 AND t.x = $3 AND t.y = $4`, [chave, z, x, y]);
-    if (!t) return res.status(404).end();
-    const img = await converte(await A.baixar(t.caminho, { ...ARM, faixa: [t.pos, t.tam] })); res.set({ 'Content-Type': tipo, 'Cache-Control': 'private, max-age=86400' }).send(img);
+    const elevacao = t && t.publicado != null;
+    if (!t || (elevacao && (ext !== 'png' || !t.publicado))) return res.status(404).end();          // em WebP ou JPEG as altitudes mudariam
+    const b = await A.baixar(t.caminho, { ...ARM, faixa: [t.pos, t.tam] }), img = elevacao ? b : await converte(b); res.set({ 'Content-Type': tipo, 'Cache-Control': 'private, max-age=86400' }).send(img);
   } catch (e) { falha(res, e); }
 });
 

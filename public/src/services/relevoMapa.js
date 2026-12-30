@@ -8,6 +8,8 @@
  *   • Modelos do município (MDT e MDS), cadastrados pelo administrador em "Modelos de elevação" (rotas /api/relevo):
  *     arquivo GeoTIFF por endereço https, lido por partes com a biblioteca geotiff.js 2.1.3 (licença MIT, carregada
  *     do unpkg só quando um arquivo é usado), ou serviço de blocos PNG {z}/{x}/{y} (codificação terrarium ou mapbox).
+ *   • Modelos guardados no SGA (F068: Luiziana nº 153 e 154): TIFF enviado em “Imagens TIFF do município”, processado e publicado
+ *     (rastersMunicipio.js). Chegam na mesma lista, com interno: true; as cotas são lidas do COG guardado, por partes.
  *   • Arquivo GeoTIFF do computador do usuário: vale só na sessão, não é enviado a lugar nenhum.
  * GeoTIFF aceito: uma banda de altitudes em metros, sem rotação, em graus (EPSG:4674 ou 4326) ou em UTM sul
  * SIRGAS 2000 (EPSG:31978 a 31985) ou WGS 84 (EPSG:32718 a 32725). O usuário escolhe o modelo no painel.
@@ -46,7 +48,7 @@ const RelevoMapa = {
     m = m || this.modelo();
     if (m.global) return 'Altitudes de um modelo global do terreno (' + this.FONTE + '), com cerca de 30 m entre pontos. Não substituem levantamento topográfico.';
     const i = m._info, partes = ['Altitudes do modelo “' + m.nome + '”' + (m.tipo ? ' (' + (m.tipo === 'MDS' ? 'MDS, modelo digital de superfície' : 'MDT, modelo digital de terreno') + ')' : '') +
-      (m.local ? ', arquivo aberto do computador (vale só nesta sessão)' : ', cadastrado pelo administrador para o município')];
+      (m.local ? ', arquivo aberto do computador (vale só nesta sessão)' : m.interno ? ', guardado no sistema' : ', cadastrado pelo administrador para o município')];
     if (m.fonte) partes.push('fonte: ' + m.fonte);
     if (i && i.resM) partes.push('resolução de ' + this._num(i.resM, i.resM < 10 ? 2 : 0) + ' m');
     if (m.datum_vertical) partes.push('datum vertical: ' + m.datum_vertical);
@@ -59,6 +61,7 @@ const RelevoMapa = {
     if (C && ibge && C._logado && C._logado()) {
       try { const r = await fetch(C._API + '/api/relevo/' + ibge + '/modelos', { headers: C._cab() }); if (r.ok) { const j = await r.json(); lista = j.modelos || []; admin = !!j.admin; habilitado = true; } } catch (_) {}
     }
+    if (C) { const api = new URL(C._API + '/', location.href).href.slice(0, -1); lista.forEach(m => { if (m.interno) { m.url = api + m.url; m.blocos = api + m.blocos; } }); }          // o servidor manda o caminho; as chaves de {z} não passam por URL()
     const ant = this._mods ? this._mods.lista : [];
     lista.forEach(m => { const v = ant.find(x => x.id === m.id && x.url === m.url && x.formato === m.formato); if (v) { m._t = v._t; m._info = v._info; } });   // mantém o arquivo já aberto
     this._mods = { lista, admin, habilitado };
@@ -471,12 +474,12 @@ const RelevoMapa = {
     const ed = editar != null ? ms.lista.find(m => m.id === editar) : null, v = (k, pad) => E(ed && ed[k] != null ? ed[k] : (pad == null ? '' : pad));
     const sel = (k, ops) => ops.map(o => '<option value="' + o[0] + '"' + ((ed ? ed[k] : ops[0][0]) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('');
     folha.innerHTML = (aviso ? '<div class="cdt-ok">' + E(aviso) + '</div>' : '') +
-      '<div class="cdt-nota" style="margin-top:0">O sistema não guarda o arquivo: guarda o endereço e lê as altitudes direto da origem, pelo navegador de quem consulta. A origem precisa responder em https, permitir a leitura por outros sites (CORS) e, para arquivos grandes, aceitar leitura por partes (Range). ' +
+      '<div class="cdt-nota" style="margin-top:0">Para guardar o arquivo no sistema, envie o GeoTIFF em “Camadas e estilos” → “Imagens TIFF do município” e escolha MDT ou MDS na aprovação: depois de publicado, ele aparece aqui. Aqui se cadastra um modelo que fica em outro lugar: o sistema guarda o endereço e lê as altitudes direto da origem, pelo navegador de quem consulta. A origem precisa responder em https, permitir a leitura por outros sites (CORS) e, para arquivos grandes, aceitar leitura por partes (Range). ' +
         'GeoTIFF aceito: uma banda de altitudes em metros, sem rotação, em graus (EPSG:4674 ou 4326) ou UTM sul (EPSG:31978 a 31985 ou 32718 a 32725); o ideal é o arquivo organizado em blocos (COG).</div>' +
       (ms.lista.length ? '<table class="rl-lista"><thead><tr><th>Nome</th><th>Tipo</th><th>Formato</th><th>Endereço</th><th>Situação</th><th></th></tr></thead><tbody>' +
-          ms.lista.map(m => '<tr><td><b>' + E(m.nome) + '</b>' + (m.fonte ? '<br><span style="color:#666">' + E(m.fonte) + '</span>' : '') + '</td><td>' + E(m.tipo) + '</td><td>' + (m.formato === 'geotiff' ? 'Arquivo GeoTIFF' : 'Blocos ' + E(m.codificacao) + ', zoom ' + m.zoom) + '</td>' +
+          ms.lista.map(m => '<tr><td><b>' + E(m.nome) + '</b>' + (m.fonte ? '<br><span style="color:#666">' + E(m.fonte) + '</span>' : '') + '</td><td>' + E(m.tipo) + '</td><td>' + (m.interno ? 'Guardado no sistema' : m.formato === 'geotiff' ? 'Arquivo GeoTIFF' : 'Blocos ' + E(m.codificacao) + ', zoom ' + m.zoom) + '</td>' +
             '<td style="word-break:break-all;max-width:300px">' + E(m.url) + '</td><td>' + (m.ativo ? '✔ Ativo' : '○ Desativado') + '</td>' +
-            '<td style="white-space:nowrap"><button class="cdt-b" data-t="' + m.id + '">Testar leitura</button> <button class="cdt-b" data-e="' + m.id + '">Alterar</button> <button class="cdt-b" data-x="' + m.id + '">Excluir</button></td></tr>').join('') + '</tbody></table>'
+            '<td style="white-space:nowrap"><button class="cdt-b" data-t="' + m.id + '">Testar leitura</button>' + (m.interno ? '' : ' <button class="cdt-b" data-e="' + m.id + '">Alterar</button> <button class="cdt-b" data-x="' + m.id + '">Excluir</button>') + '</td></tr>').join('') + '</tbody></table>'
         : '<div class="cdt-aviso">Nenhum modelo cadastrado para este município. As ferramentas de cota e perfil usam o modelo global.</div>') +
       '<div class="rl-msg" id="rlm-msg" style="margin:6px 0"></div>' +
       '<h3 style="font-size:13px;margin:12px 0 4px">' + (ed ? 'Alterar o modelo “' + E(ed.nome) + '”' : 'Cadastrar modelo') + '</h3><div class="rl-form">' +
@@ -506,7 +509,7 @@ const RelevoMapa = {
       try { await this._reqMod('POST', '/modelos', ler()); await this.abrirModelos('Modelo cadastrado.'); }
       catch (e) { bt.disabled = false; msg(e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.', true); }
     };
-    folha.querySelectorAll('[data-t]').forEach(b => { b.onclick = () => testar(ms.lista.find(m => m.id === +b.dataset.t), b); });
+    folha.querySelectorAll('[data-t]').forEach(b => { b.onclick = () => testar(ms.lista.find(m => String(m.id) === b.dataset.t), b); });
     folha.querySelectorAll('[data-e]').forEach(b => { b.onclick = () => this.abrirModelos(null, +b.dataset.e); });
     folha.querySelectorAll('[data-x]').forEach(b => { b.onclick = async () => {
       const m = ms.lista.find(x => x.id === +b.dataset.x);

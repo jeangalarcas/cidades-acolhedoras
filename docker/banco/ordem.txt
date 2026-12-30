@@ -75,3 +75,4 @@
 2026-12-30_imagens_360_config.sql
 2026-12-30_camadas_edicao.sql
 2026-12-30_confrontantes.sql
+2026-12-30_elevacao.sql

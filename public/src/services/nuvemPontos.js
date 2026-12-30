@@ -18,7 +18,7 @@
  * • Desenho: three.js 0.188.0 (MIT) numa camada personalizada do MapLibre; descompressão dos blocos: laz-perf 0.0.7 (Hobu, Inc.,
  *   Apache-2.0; WebAssembly); coordenadas UTM → mapa pelo proj4 2.15.0 (malha por bloco, interpolada). Nomes das classes: tabela
  *   "ASPRS Standard Point Classes (Point Data Record Formats 6-10)" da especificação LAS 1.4 R15, traduzidos.
- * • O mapa 3D não tem relevo: a nuvem é desenhada com a altitude de base no plano do mapa (padrão: a menor altitude do arquivo).
+ * • A nuvem não acompanha o relevo do mapa 3D (relevo3d.js): ela é desenhada com a altitude de base no plano do mapa (padrão: a menor altitude do arquivo).
  */
 window.NuvemPontos = {
   LAZ: 'https://unpkg.com/laz-perf@0.0.7/lib/web/', PROJ4_JS: 'https://unpkg.com/proj4@2.15.0/dist/proj4.js',

@@ -33,7 +33,20 @@ function conferirDescricao(b) {
   if (i.epsg !== null && !(inteiro(i.epsg, 1024) && i.epsg <= 32766)) throw erroHttp(400, 'código EPSG inválido');          // 1024 a 32766: a faixa dos códigos EPSG no GeoTIFF
   return { nome: nome + '.tif', largura: i.largura, altura: i.altura, bandas: i.bandas, bits: i.bits, epsg: i.epsg };
 }
+/** { tipo, fonte, datum_vertical, publicado } de um modelo de elevação (F068) */
+function conferirElevacao(b) {
+  const txt = (v, max) => { const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); if (s.length > max) throw erroHttp(400, 'texto muito longo: até ' + max + ' caracteres'); return s || null; };
+  if (!b || !['MDT', 'MDS'].includes(b.tipo)) throw erroHttp(400, 'diga se o modelo é MDT (terreno) ou MDS (superfície)');
+  return { tipo: b.tipo, fonte: txt(b.fonte, 200), datum_vertical: txt(b.datum_vertical, 80), publicado: b.publicado === true };
+}
+/** "bytes=a-b", "bytes=a-" ou "bytes=-n" → [começo, fim], no máximo de um arquivo com total bytes; null: sem faixa; false: a faixa não existe */
+function faixaDe(cabecalho, total) {
+  if (!cabecalho) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(cabecalho); if (!m || (!m[1] && !m[2])) return false;
+  const a = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2])), b = m[1] && m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+  return a <= b ? [a, b] : false;
+}
 /** os quatro primeiros bytes de um TIFF (42) ou BigTIFF (43), nas duas ordens de bytes */
 const ehTiff = b => /^(II[*+]\0|MM\0[*+])$/.test(b.subarray(0, 4).toString('latin1'));
 
-module.exports = { BUCKET, MB, PARTE, limite, erroHttp, sha256, conferirConteudo, conferirDescricao, ehTiff };
+module.exports = { BUCKET, MB, PARTE, limite, erroHttp, sha256, conferirConteudo, conferirDescricao, conferirElevacao, faixaDe, ehTiff };
