@@ -69,3 +69,4 @@
 2026-12-29_habitacao.sql
 2026-12-30_camadas_externas.sql
 2026-12-30_tributario.sql
+2026-12-30_geosservicos.sql

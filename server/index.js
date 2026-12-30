@@ -83,6 +83,7 @@ app.use('/api/publico', require('./routes/documentos').publico);     // os model
 app.use('/api/manutencao', require('./routes/manutencao'));          // arborização e iluminação pública: itens, chamados, ordens de serviço, estoque e fotos (F182, F183)
 app.use('/api/cemiterios', require('./routes/cemiterios'));          // cemitérios: quadras, jazigos, sepultamentos e titulares, com o lugar no mapa (F185)
 app.use('/api/habitacao', require('./routes/habitacao'));            // social e habitacional: famílias, índice do município, candidatos e mutuários, ocorrências e gráficos (F184)
+app.use('/api/ows', require('./routes/ows'));                       // geosserviços WMS e WFS do município, com a chave da API de integração ou só o aberto pelo administrador (F031)
 app.use('/api/integracao', require('./routes/integracao'));         // API de leitura do cadastro para outros sistemas da prefeitura, por chave, com o documento OpenAPI (F138)
 app.use('/api/redesim', require('./routes/locacional'));            // consultas locacionais da REDESIM: recebimento por chave, resposta pelo zoneamento, lista e mapa (F139)
 app.use('/api/app', require('./routes/appCidadao'));               // aplicativo do cidadão: conta, perfil e camadas (F147)
