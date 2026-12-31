@@ -33,7 +33,7 @@ test('campos do BIC: definição conferida; modelo sugerido é válido', () => {
   assert.strictEqual(P.conferirCampos([{ rotulo: 'Opções', tipo: 'lista', opcoes: 'A; B ;A;\nC' }])[0].opcoes.join('|'), 'A|B|C');
   assert.strictEqual(P.conferirCampos([{ rotulo: '2ª testada', tipo: 'numero' }])[0].chave, 'c_2_testada');
   for (const ruim of [null, [{ rotulo: '', tipo: 'texto' }], [{ rotulo: 'Abc', tipo: 'html' }], [{ rotulo: 'Abc', tipo: 'lista', opcoes: ['um'] }], [{ rotulo: 'Uso', tipo: 'texto' }, { rotulo: 'USO', tipo: 'texto' }],
-    [{ rotulo: 'Abc', chave: 'Robert\'); DROP', tipo: 'texto' }], Array.from({ length: 61 }, (_, i) => ({ rotulo: 'Campo ' + i, tipo: 'texto' }))])
+    [{ rotulo: 'Abc', chave: 'Robert\'); DROP', tipo: 'texto' }], Array.from({ length: P.MAX_CAMPOS + 1 }, (_, i) => ({ rotulo: 'Campo ' + i, tipo: 'texto' }))])
     assert.throws(() => P.conferirCampos(ruim), e => e.status === 400, JSON.stringify(ruim).slice(0, 60));
 });
 

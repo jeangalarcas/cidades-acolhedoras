@@ -11,7 +11,7 @@ app.use(auditoria.middleware);   // F026: registro de cada requisição (data e 
 // A importação do cadastro e a numeração predial recebem corpo grande: lá o corpo só é lido depois de conferir o login ou o perfil
 const jsonPadrao = express.json();
 app.use((req, res, next) =>
-  ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer)|mesclagem\/(conferir|gravar|desfazer))\/?$/.test(req.path)) ||
+  ((req.method === 'POST' && /^\/api\/cadastro\/\d+\/(importar|numeracoes|numeracao\/medir|importacao\/(conferir|gravar|desfazer)|mesclagem\/(conferir|gravar|desfazer)|carga-boletim\/(campos|conferir|gravar|desfazer))\/?$/.test(req.path)) ||
    (req.method === 'POST' && /^\/api\/rural\/\d+\/imoveis\/importar\/?$/.test(req.path)) ||
    (req.method === 'POST' && /^\/api\/camadas\/\d+\/camada\/\d+\/(feicoes|edicao)\/?$/.test(req.path)) ||
    (/^(POST|PUT)$/.test(req.method) && /^\/api\/documentos\/\d+\/(modelos|modelo\/\d+|previa)\/?$/.test(req.path)) ||
@@ -53,6 +53,7 @@ app.use('/api/cadastro', require('./routes/viabilidade')); // zoneamento e consu
 app.use('/api/cadastro', require('./routes/territorios')); // área de gestão das entidades e divisões territoriais (bairros, distritos, setores, loteamentos)
 app.use('/api/cadastro', require('./routes/importacao'));  // importar arquivo para o cadastro, com conferência prévia, histórico e desfazer
 app.use('/api/cadastro', require('./routes/mesclagem'));   // mesclar atributos de planilha (CSV/XLSX) por chave, com conferência, histórico e desfazer
+app.use('/api/cadastro', require('./routes/cargaBoletim'));   // carga em massa do boletim (BIC) e das pessoas por planilha: só administrador e técnico responsável
 app.use('/api/cadastro', require('./routes/secoes'));      // propor seções (faces de quadra) a partir das quadras e dos eixos de logradouro
 app.use('/api/cadastro', require('./routes/tiles'));      // blocos vetoriais (MVT/PBF) das camadas do cadastro (F005)
 app.use('/api/cadastro', require('./routes/unidades3d')); // unidades por pavimento e cena 3D das edificações (F058)

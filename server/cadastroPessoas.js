@@ -43,7 +43,7 @@ function conferirPessoa(c) {
 /* ── BIC: definição dos campos ──────────────────────────────────────────── */
 const ENTIDADES = ['lote', 'edificacao', 'secao'];
 const TIPOS = ['texto', 'numero', 'data', 'lista', 'simnao'];
-const MAX_CAMPOS = 60;
+const MAX_CAMPOS = 300;          // o boletim de um município real passa de 200 campos (60 até 31/12/2026)
 function chaveDe(rotulo) {
   const k = String(rotulo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^([0-9])/, 'c_$1').slice(0, 40);
   return /^[a-z][a-z0-9_]{1,39}$/.test(k) ? k : null;
