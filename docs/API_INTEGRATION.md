@@ -13,6 +13,7 @@ Este guia descreve como o código da versão 3.0.0 se conecta a cada fonte exter
 | niveldorio.com — câmeras | Nenhuma | `server/routes/cameras.js` |
 | OpenStreetMap | Nenhuma | `public/src/utils/mapUtils.js`, `public/data/geo/abrigos_rs.geojson` |
 | IBGE — camadas oficiais | Arquivos estáticos | `public/data/geo/`, `public/data/tiles/` (blocos MVT/PBF gerados deles), `public/src/services/geoOficial.js` |
+| Monitoramento — escoamento, bacias e manchas por blocos | Nenhuma (dados públicos) | `server/routes/monitoramentoTiles.js`, `server/tilesMonitoramento.js` (`/api/monitoramento/tiles/...`, ver `docs/TILES-VETORIAIS.md`) |
 | Supabase | Chaves do projeto | `server/auth.js`, `server/routes/cidadao.js` |
 
 ---

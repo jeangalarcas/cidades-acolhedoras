@@ -35,6 +35,49 @@ const CamadasCheia = {
 
   _map() { return SGA.maps && SGA.maps.main; },
 
+  /* ====== blocos vetoriais (MVT/PBF) das camadas que vêm do banco (F005) ======
+     Com "Blocos vetoriais (MVT)" ligado na barra IBGE (o padrão), o escoamento, a mancha oficial e a simulação são
+     desenhados pelos blocos de /api/monitoramento/tiles. Se os blocos falharem, a camada volta na hora ao GeoJSON do
+     banco e os blocos só são tentados de novo depois de um minuto. */
+
+  _api() { return (window.MunicipioInit && MunicipioInit.API_BASE) || 'https://sga-api-1705.onrender.com'; },
+
+  _emBlocos() {
+    return Date.now() > (this._blocosPausa || 0) && typeof TilesVetoriais !== 'undefined' && typeof GeoOficial !== 'undefined' &&
+      !!GeoOficial.modoTiles && GeoOficial.modoTiles();
+  },
+
+  _blocosFalharam(onde, e) { console.warn('CamadasCheia: blocos de ' + onde + ' falharam, segue em GeoJSON:', e); this._blocosPausa = Date.now() + 60000; },
+
+  /** camada de blocos de uma rota de /api/monitoramento/tiles; na primeira falha de um bloco, chama aoFalhar */
+  _camadaBlocos(map, nome, caminho, estilo, aoFalhar, cache) {
+    if (!map.getPane('ccBlocos')) { const p = map.createPane('ccBlocos'); p.style.zIndex = 390; p.style.pointerEvents = 'none'; }
+    const api = this._api(); let falhou = false;
+    const o = {
+      pane: 'ccBlocos', camadas: () => [nome], zmin: { [nome]: 0 }, zNativo: 14, cache: cache || new Map(), estilo,
+      url: c => api + '/api/monitoramento/tiles/' + caminho + c.z + '/' + c.x + '/' + c.y + '.pbf',
+      aoErro: (st, msg) => { if (falhou) return; falhou = true; this._blocosFalharam(nome, st + ' ' + msg); aoFalhar(); },
+    };
+    const g = TilesVetoriais.camada(o); g._opc = o; g._emBlocos = true;
+    return g;
+  },
+
+  /** dados da API sem a geometria; espera no máximo 8 s */
+  async _apiJson(caminho) {
+    const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 8000);
+    try { const r = await fetch(this._api() + caminho, { signal: ctrl.signal }); if (!r.ok) throw new Error(caminho + ' HTTP ' + r.status); return await r.json(); }
+    finally { clearTimeout(t); }
+  },
+
+  /** a escolha "Blocos vetoriais (MVT)" mudou: redesenha o que está ligado no outro modo */
+  aoTrocarModo() {
+    this._blocosPausa = 0;
+    if (!this._map()) return;
+    if (this._fluxoLayers) { this.toggleFluxo(); this.toggleFluxo(); }
+    if (this._manchaPainel) this._desenhaMancha();
+    if (this._handPainel && document.getElementById('cc-dh')) this._desenhaHand(+document.getElementById('cc-dh').value);
+  },
+
   _css() {
     if (this._cssOk) return;
     const st = document.createElement('style');
@@ -91,12 +134,14 @@ const CamadasCheia = {
     const map = this._map(); if (!map) return;
     this._css();
     if (this._fluxoLayers) {
+      this._fluxoParar();
       this._fluxoLayers.forEach(l => map.removeLayer(l));
       this._fluxoLayers = null; this._fluxoNivel2 = false;
       this._btn('lc-fluxo', '');
       return;
     }
     this._btn('lc-fluxo', 'on-blue');
+    if (this._emBlocos()) { this._fluxoLayers = this._fluxoBlocos(); return; }
     try {
       const gj = await this._rpc('hidrografia_geojson', { strahler_min: 3, strahler_max: 99 });
       this._fluxoLayers = this._renderFluxo(gj);
@@ -109,16 +154,54 @@ const CamadasCheia = {
     }
   },
 
+  _fluxoPopup(p) {
+    return '<b>' + (p.norio || 'Curso d’água sem nome') + '</b><br>' +
+      'Strahler: ' + p.strahler + ' · Trecho: ' + (p.comp_km ?? '-') + ' km<br>' +
+      '<small>BHO 2017 (ANA) · trecho ' + p.cotrecho + '</small>';
+  },
+
+  _fluxoParar() {
+    if (this._fluxoQuadro) { cancelAnimationFrame(this._fluxoQuadro); this._fluxoQuadro = null; }
+    const map = this._map();
+    if (this._fluxoClique && map) { map.off('click', this._fluxoClique); this._fluxoClique = null; }
+  },
+
+  /** o escoamento pelos blocos: a linha clara por baixo e, por cima, o traço que anda no sentido do rio */
+  _fluxoBlocos() {
+    const map = this._map(), cache = new Map(), w = p => Math.max(1.2, ((+p.strahler || 1) - 1) * 1.1);
+    const voltar = () => {                                             // os blocos falharam: a mesma camada, em GeoJSON
+      if (!this._fluxoLayers) return;
+      this._fluxoParar(); this._fluxoLayers.forEach(l => map.removeLayer(l)); this._fluxoLayers = null;
+      this.toggleFluxo();
+    };
+    // o mesmo desenho da animação em CSS: traço 7, vão 11, uma volta de 18 px no tempo da classe de Strahler
+    const DUR = [2.6, 2.6, 2.1, 1.6, 1.2, .9, .7, .55];
+    this._fluxoRelogio = 0;
+    const base = this._camadaBlocos(map, 'escoamento', 'escoamento/', (n, p) => ({ cor: '#90caf9', larg: w(p) + 2, opacLinha: .8, ponta: 'round' }), voltar, cache).addTo(map);
+    const anim = this._camadaBlocos(map, 'escoamento', 'escoamento/', (n, p) => ({ cor: '#1565c0', larg: w(p), opacLinha: .95, traco: [7, 11], ponta: 'round',
+      desloc: -((this._fluxoRelogio / DUR[Math.min(7, Math.max(1, +p.strahler || 1))]) * 18 % 18) }), voltar, cache).addTo(map);
+    const t0 = performance.now(); let ultimo = 0;
+    const passo = agora => {
+      if (!this._fluxoLayers) return;
+      this._fluxoQuadro = requestAnimationFrame(passo);
+      if (agora - ultimo < 70 || document.hidden) return;
+      ultimo = agora; this._fluxoRelogio = (agora - t0) / 1000;
+      const r = window.devicePixelRatio || 1;
+      Object.values(anim._tiles || {}).forEach(b => { if (b.el && b.el._mvt && b.el._nomes) TilesVetoriais._desenhar(b.el, b.el._nomes, anim._opc, r); });
+    };
+    this._fluxoQuadro = requestAnimationFrame(passo);
+    this._fluxoClique = e => { const f = base.feicaoEm(e.latlng); if (f) L.popup().setLatLng(e.latlng).setContent(this._fluxoPopup(f.props)).openOn(map); };
+    map.on('click', this._fluxoClique);
+    return [base, anim];
+  },
+
   _renderFluxo(gj) {
     const map = this._map();
     const w = f => Math.max(1.2, (f.properties.strahler - 1) * 1.1);
     const base = L.geoJSON(gj, {
       style: f => ({ color:'#90caf9', weight:w(f) + 2, opacity:.8 }),
       onEachFeature: (f, ly) => {
-        const p = f.properties;
-        ly.bindPopup('<b>' + (p.norio || 'Curso d’água sem nome') + '</b><br>' +
-          'Strahler: ' + p.strahler + ' · Trecho: ' + (p.comp_km ?? '-') + ' km<br>' +
-          '<small>BHO 2017 (ANA) · trecho ' + p.cotrecho + '</small>');
+        ly.bindPopup(this._fluxoPopup(f.properties));
       },
     }).addTo(map);
     const anim = L.geoJSON(gj, {
@@ -216,7 +299,12 @@ const CamadasCheia = {
     const cod = document.getElementById('cc-est').value;
     const cota = +document.getElementById('cc-cota').value;
     try {
-      const d = await this._rpc('mancha_para_cota', { estacao: cod, cota_cm: cota });
+      let d = null, blocos = false;
+      if (this._emBlocos()) {
+        try { d = await this._apiJson('/api/monitoramento/mancha?estacao=' + encodeURIComponent(cod) + '&cota=' + cota); blocos = true; }
+        catch (e) { d = null; this._blocosFalharam('mancha', e.message); }
+      }
+      if (!d) d = await this._rpc('mancha_para_cota', { estacao: cod, cota_cm: cota });
       if (this._manchaLayer) { map.removeLayer(this._manchaLayer); this._manchaLayer = null; }
       const avi = document.getElementById('cc-avi'); avi.style.display = 'none';
       if (!d.disponivel) {
@@ -225,9 +313,12 @@ const CamadasCheia = {
         return;
       }
       const [cor] = this._corSituacao(cota);
-      this._manchaLayer = L.geoJSON(d.geometry, {
-        style: { color: cor, weight: 1.5, fillColor: cor, fillOpacity: .35 }, interactive: false,
-      }).addTo(map);
+      this._manchaLayer = blocos
+        ? this._camadaBlocos(map, 'mancha', 'mancha/' + encodeURIComponent(d.cod_estacao) + '/' + d.cota_mancha_cm + '/',
+            () => ({ cor, larg: 1.5, preench: cor, opac: .35 }), () => this._desenhaMancha()).addTo(map)
+        : L.geoJSON(d.geometry, {
+            style: { color: cor, weight: 1.5, fillColor: cor, fillOpacity: .35 }, interactive: false,
+          }).addTo(map);
       document.getElementById('cc-info').innerHTML =
         'Mancha da cota <b>' + d.cota_mancha_cm + ' cm</b> · <b>' + d.area_km2 + ' km²</b>';
       if (d.acima_da_faixa_mapeada) {
@@ -294,7 +385,12 @@ const CamadasCheia = {
   async _desenhaHand(dh) {
     const map = this._map();
     try {
-      const d = await this._rpc('mancha_simulada', { p_regiao: 'CANOAS_REGIAO', p_dh_m: dh });
+      let d = null, blocos = false;
+      if (this._emBlocos()) {
+        try { d = await this._apiJson('/api/monitoramento/simulada?regiao=CANOAS_REGIAO&dh=' + dh); blocos = true; }
+        catch (e) { d = null; this._blocosFalharam('simulação', e.message); }
+      }
+      if (!d) d = await this._rpc('mancha_simulada', { p_regiao: 'CANOAS_REGIAO', p_dh_m: dh });
       if (this._handLayer) { map.removeLayer(this._handLayer); this._handLayer = null; }
       const info = document.getElementById('cc-hand-info');
       if (!d.disponivel) {
@@ -302,9 +398,12 @@ const CamadasCheia = {
         document.getElementById('cc-hand-imp').textContent = '';
         return;
       }
-      this._handLayer = L.geoJSON(d.geometry, {
-        style: { color:'#6a1b9a', weight:1, fillColor:'#8e24aa', fillOpacity:.3 }, interactive:false,
-      }).addTo(map);
+      this._handLayer = blocos
+        ? this._camadaBlocos(map, 'simulada', 'simulada/CANOAS_REGIAO/' + dh + '/',
+            () => ({ cor: '#6a1b9a', larg: 1, preench: '#8e24aa', opac: .3 }), () => this._desenhaHand(dh)).addTo(map)
+        : L.geoJSON(d.geometry, {
+            style: { color:'#6a1b9a', weight:1, fillColor:'#8e24aa', fillOpacity:.3 }, interactive:false,
+          }).addTo(map);
       info.innerHTML = 'Área simulada: <b>' + d.area_km2 + ' km²</b>';
       this._impacto('simulada', 'CANOAS_REGIAO', dh, 'cc-hand-imp');
     } catch (e) { console.error('CamadasCheia HAND:', e); }

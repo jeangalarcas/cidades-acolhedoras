@@ -186,6 +186,9 @@ const GeoOficial = {
     this._tiles = {}; this._esconderDica();
     await this.indiceTiles(); this._botaoTiles();
     for (const k of ligadas) await this.toggle(k);                       // volta a ligar, agora no outro modo
+    // as camadas que vêm do banco (escoamento, manchas, simulação e bacias) seguem a mesma escolha
+    try { if (typeof CamadasCheia !== 'undefined' && CamadasCheia.aoTrocarModo) CamadasCheia.aoTrocarModo(); } catch (e) { console.warn('GeoOficial: camadas de cheia', e); }
+    try { if (typeof BaciasCamada !== 'undefined' && BaciasCamada.aoTrocarModo) BaciasCamada.aoTrocarModo(); } catch (e) { console.warn('GeoOficial: bacias', e); }
     if (window.MapUtils && MapUtils.refazerRisco) MapUtils.refazerRisco();
   },
 

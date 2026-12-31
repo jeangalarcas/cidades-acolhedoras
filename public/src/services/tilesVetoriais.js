@@ -164,7 +164,8 @@ const TilesVetoriais = {
   /**
    * opções: url(coords, camadas) → endereço do bloco; cabecalhos() → cabeçalhos do fetch (login);
    *         camadas() → nomes ligados, na ordem de desenho; zmin {camada: zoom};
-   *         estilo(camada, props) → {cor, larg, preench, opac, traco, opacLinha}; aoErro(status, mensagem);
+   *         estilo(camada, props) → {cor, larg, preench, opac, traco, opacLinha, desloc, ponta}; aoErro(status, mensagem);
+   *           (desloc → deslocamento do tracejado, para o traço que anda; ponta → 'round' arredonda as pontas da linha)
    *         clicaveis [camadas] → só elas respondem a feicaoEm (sem a opção, todas);
    *         rotulos(camada) → {texto(props), classe, fonte, folga} ou null; aoClicarRotulo(camada, id, props, evento);
    *         paneRotulos → painel do Leaflet dos rótulos
@@ -329,10 +330,10 @@ const TilesVetoriais = {
         ctx.beginPath();
         f.geom.forEach(a => a.forEach((p, i) => { if (i) ctx.lineTo(p[0] * k - ox, p[1] * k - oy); else ctx.moveTo(p[0] * k - ox, p[1] * k - oy); }));
         if (f.tipo === 3 && e.preench) { ctx.globalAlpha = e.opac == null ? 0.15 : e.opac; ctx.fillStyle = e.preench; ctx.fill('evenodd'); ctx.globalAlpha = 1; }
-        if (f.tipo === 2 || f.tipo === 3) { ctx.setLineDash(e.traco || []); ctx.lineWidth = e.larg || 1; ctx.strokeStyle = e.cor || '#333'; ctx.globalAlpha = e.opacLinha == null ? 1 : e.opacLinha; ctx.stroke(); ctx.globalAlpha = 1; }
+        if (f.tipo === 2 || f.tipo === 3) { ctx.setLineDash(e.traco || []); ctx.lineDashOffset = e.desloc || 0; ctx.lineCap = e.ponta || 'butt'; ctx.lineWidth = e.larg || 1; ctx.strokeStyle = e.cor || '#333'; ctx.globalAlpha = e.opacLinha == null ? 1 : e.opacLinha; ctx.stroke(); ctx.globalAlpha = 1; }
       });
     });
-    ctx.setLineDash([]);
+    ctx.setLineDash([]); ctx.lineDashOffset = 0; ctx.lineCap = 'butt';
   },
 
   /** feição sob o ponto: { camada, id, props } — de cima para baixo na ordem de desenho; polígonos pelo interior, linhas a até 6 px */

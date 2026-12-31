@@ -27,6 +27,7 @@ app.use('/api/registro',   require('./routes/registro'));
 app.use('/api/inmet',      require('./routes/inmet'));
 app.use('/api/sace', require('./routes/sace'));
 app.use('/api/bacias', require('./routes/bacias'));
+app.use('/api/monitoramento', require('./routes/monitoramentoTiles'));   // blocos vetoriais (MVT/PBF) do escoamento, das bacias e das manchas (F005)
 app.use('/api/cidadao', require('./routes/cidadao'));
 app.use('/api/cameras', require('./routes/cameras'));
 app.use('/api/acessos', require('./routes/acessos'));
