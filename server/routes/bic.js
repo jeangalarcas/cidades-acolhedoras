@@ -361,3 +361,6 @@ module.exports.anotar = anotar;
 module.exports.PAPEIS = PAPEIS;
 module.exports.COLS_PESSOA = COLS_PESSOA;
 module.exports.comDoc = comDoc;
+module.exports.falha = falha;             // usados pela carga em massa (server/routes/cargaBoletim.js)
+module.exports.transacao = transacao;
+module.exports.camposDe = camposDe;

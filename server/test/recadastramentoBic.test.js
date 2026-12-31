@@ -25,7 +25,7 @@ test('conferirEscolha: listas por entidade, só chaves de campos ativos, sem rep
   assert.throws(() => B.conferirEscolha({ lote: 'uso', edificacao: [] }, ativos), /lista de campos de “lote”/);
   assert.throws(() => B.conferirEscolha(null, ativos), /envie os campos/);
   assert.throws(() => B.conferirEscolha([], ativos), /envie os campos/);
-  assert.throws(() => B.conferirEscolha({ lote: Array(61).fill('uso'), edificacao: [] }, ativos), /no máximo 60/);
+  assert.throws(() => B.conferirEscolha({ lote: Array(301).fill('uso'), edificacao: [] }, ativos), /no máximo 300/);   // o limite acompanha o do boletim (60 até 31/12/2026)
   assert.throws(() => B.conferirEscolha({ lote: ['uso'], edificacao: [] }, {}), /desconhecido/);
   assert.strictEqual(B.conferirEscolha({ lote: [], edificacao: [] }, null).lote.length, 0);
 });

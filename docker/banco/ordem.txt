@@ -79,3 +79,4 @@
 2026-12-30_edificacao_pessoas_consultas.sql
 2026-12-30_viabilidade_vias.sql
 2026-12-30_permissoes_base.sql
+2026-12-31_carga_boletim.sql

@@ -214,6 +214,46 @@ Cadastro imobiliário — histórico das alterações do BIC (SGA)
 
 - Chave: `PRIMARY KEY (id)`
 
+### `cad_cargas_boletim`
+
+Cadastro imobiliário — cargas em massa do boletim (BIC) e das pessoas por planilha (SGA, C16)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | uuid | sim |
+| `cod_ibge` | integer | sim |
+| `motivo` | text | sim |
+| `usuario_id` | text |  |
+| `usuario_email` | text |  |
+| `criado_em` | timestamp with time zone | sim |
+| `atualizado_em` | timestamp with time zone | sim |
+| `linhas` | integer | sim |
+| `boletins` | integer | sim |
+| `pessoas` | integer | sim |
+| `vinculos` | integer | sim |
+| `desfeita_em` | timestamp with time zone |  |
+| `desfeita_por_email` | text |  |
+| `desfeita_motivo` | text |  |
+
+- Chave: `PRIMARY KEY (id)`
+
+### `cad_cargas_boletim_itens`
+
+Cadastro imobiliário — o que cada carga em massa fez em cada lote, para poder desfazer (SGA, C16)
+
+| Coluna | Tipo | Obrigatória |
+|---|---|---|
+| `id` | bigint | sim |
+| `carga_id` | uuid | sim |
+| `cod_ibge` | integer | sim |
+| `lote_id` | bigint | sim |
+| `historico_id` | bigint |  |
+| `pessoas_criadas` | bigint[] | sim |
+| `vinculos_criados` | bigint[] | sim |
+
+- Chave: `PRIMARY KEY (id)`
+- Ligação: `FOREIGN KEY (carga_id) REFERENCES cad_cargas_boletim(id)`
+
 ### `cad_consultas_previas`
 
 Consultas prévias de viabilidade emitidas, numeradas por ano (SGA, F164)
