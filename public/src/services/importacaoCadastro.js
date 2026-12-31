@@ -154,6 +154,7 @@ window.ImportacaoCadastro = {
     resto.querySelector('#imc-conf').onclick = () => this.conferir();
     resto.querySelector('#imc-gravar').onclick = () => this.gravar();
     resto.querySelector('#imc-parar').onclick = () => { s.parar = true; };
+    resto.querySelector('#imc-pular').onchange = () => this._avisoRepetidas();
     if (s.conferido) this._mostrarConferencia();
   },
   _qtd() { return this._s.gj.features.length; },
@@ -214,6 +215,29 @@ window.ImportacaoCadastro = {
     const motivos = {}; rec.forEach(x => { motivos[x.erro] = (motivos[x.erro] || 0) + 1; });
     return { ok: ok.length, dup: dup.length, rec, motivos };
   },
+  /** feições aceitas na conferência (e ainda fora do cadastro) cuja geometria é idêntica à de uma feição anterior do mesmo arquivo: a conferência não grava nada,
+   *  por isso o servidor não as vê como "já existentes"; ao gravar com "Pular" marcado, só a primeira de cada entra */
+  _repetidas() {
+    const s = this._s; if (!s || !s.conferido) return 0;
+    if (s.conferido.rep == null) {
+      const vistas = new Set(); let n = 0;
+      s.conferido.itens.forEach((x, i) => {
+        if (!x || !x.ok || x.duplicada_de != null) return;
+        const g = (s.gj.features[i] || {}).geometry; if (!g) return;
+        const k = g.type + JSON.stringify(g.coordinates);
+        if (vistas.has(k)) n++; else vistas.add(k);
+      });
+      s.conferido.rep = n;
+    }
+    return s.conferido.rep;
+  },
+  _avisoRepetidas() {
+    const el = document.getElementById('imc-rep-c'); if (!el) return;
+    const n = this._repetidas(), C = this._C(), pb = document.getElementById('imc-pular'), pular = !pb || pb.checked;
+    el.innerHTML = !n ? '' : '<div class="cdt-aviso" id="imc-rep" style="margin-top:6px">' + C.num(n, 0) + (n === 1 ? ' feição repete' : ' feições repetem') + ' a geometria de outra feição deste arquivo. ' +
+      (pular ? 'Com “Pular as feições que já existem” marcado, só a primeira de cada entra no cadastro; as outras saem no relatório como já existentes. Contornos quase iguais (até 5 cm) também são pulados e não entram nesta conta.'
+             : 'Com “Pular as feições que já existem” desmarcado, entram todas, repetidas inclusive.') + '</div>';
+  },
   _mostrarConferencia() {
     const s = this._s, C = this._C(), E = x => this.esc(x), el = document.getElementById('imc-conf-res'); if (!el || !s.conferido) return;
     const r = this._resumo(s.conferido.itens), N = v => C.num(v, 0);
@@ -221,8 +245,10 @@ window.ImportacaoCadastro = {
       '<tr><th>Recusadas</th><td class="imc-n">' + N(r.rec.length) + '</td></tr></table>' +
       (r.rec.length ? '<table style="margin-top:6px"><thead><tr><th>Motivo da recusa</th><th>Feições</th></tr></thead><tbody>' + Object.keys(r.motivos).sort((a, b) => r.motivos[b] - r.motivos[a]).map(m => '<tr><td>' + E(m) + '</td><td class="imc-n">' + N(r.motivos[m]) + '</td></tr>').join('') + '</tbody></table>' +
         '<div class="imc-cinza" style="margin-top:4px">Primeiras recusadas (nº da feição no arquivo): ' + r.rec.slice(0, 15).map(x => x.n).join(', ') + (r.rec.length > 15 ? '…' : '') + '</div>' : '') +
+      '<div id="imc-rep-c"></div>' +
       '<button class="cdt-b" id="imc-ver" style="margin-top:6px">Ver no mapa</button> <span class="imc-cinza">verde: aceita · laranja: já existe · vermelho: recusada</span>';
     el.querySelector('#imc-ver').onclick = () => this.previaNoMapa();
+    this._avisoRepetidas();
     const g = document.getElementById('imc-gravar'); if (g) g.disabled = !(r.ok > 0);
   },
   previaNoMapa() {
@@ -245,7 +271,7 @@ window.ImportacaoCadastro = {
     const s = this._s, C = this._C(); if (!s || !s.conferido) return this._msg('Confira o arquivo antes de gravar.', true);
     const motivo = (document.getElementById('imc-mot').value || '').trim(); if (motivo.length < 5) return this._msg('Informe o motivo (pelo menos 5 caracteres).', true);
     const pular = document.getElementById('imc-pular').checked, r = this._resumo(s.conferido.itens);
-    const n = r.ok - (pular ? r.dup : 0);
+    const n = r.ok - (pular ? r.dup + this._repetidas() : 0);
     if (!window.confirm('Incluir até ' + C.num(n, 0) + ' feições na camada ' + this._ent()[s.camada].rotulo + '? Fica no histórico e pode ser desfeito por aqui.')) return;
     const gb = document.getElementById('imc-gravar'), pb = document.getElementById('imc-parar'); gb.disabled = true; pb.style.display = ''; s.parar = false;
     const partes = this._partes(), res = { grupo: null, gravadas: [], recusadas: [], enviadas: 0, total: this._qtd() };
@@ -281,7 +307,7 @@ window.ImportacaoCadastro = {
   },
   _relatorio() {
     const s = this._s, C = this._C(), E = x => this.esc(x), f = s.feito, el = document.getElementById('imc-fim'); if (!el) return;
-    const motivos = {}; f.recusadas.forEach(x => { motivos[x.erro] = (motivos[x.erro] || 0) + 1; });
+    const motivos = {}; f.recusadas.forEach(x => { const m = String(x.erro).replace(/ \(nº \d+, mesma geometria\)$/, ' (mesma geometria)'); motivos[m] = (motivos[m] || 0) + 1; });
     const naoEnviadas = f.total - f.enviadas;
     el.innerHTML = '<div class="cdt-ok" style="margin-top:6px" id="imc-feito">' + C.num(f.gravadas.length, 0) + (f.gravadas.length === 1 ? ' feição incluída' : ' feições incluídas') + ' em ' + E(this._ent()[f.camada].rotulo) +
       '; ' + C.num(f.recusadas.length, 0) + ' recusada(s)' + (naoEnviadas ? '; ' + C.num(naoEnviadas, 0) + ' não enviada(s)' : '') + '.</div>' +
