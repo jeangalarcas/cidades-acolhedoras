@@ -116,6 +116,45 @@ const BaciasCamada = {
     return (window.SGA_MAPAS || []).find(m => m._container && m._container.id === 'leaflet-map')
         || (window.SGA_MAPAS || [])[0] || null;
   },
+  _cor(i) { return 'hsl(' + Math.round((i * 137.508) % 360) + ',60%,52%)'; },
+  _curto(nome) { return String(nome || '').replace(/^Bacia Hidrográfica (do |dos |da |de )?/, ''); },
+
+  /* Blocos vetoriais (MVT/PBF, F005): com "Blocos vetoriais (MVT)" ligado na barra IBGE (o padrão), as bacias são
+     desenhadas pelos blocos de /api/monitoramento/tiles/bacias, com a mesma cor (pela posição na lista) e o mesmo nome.
+     Se um bloco falhar, a camada volta ao GeoJSON. */
+  _emBlocos() {
+    return !this._blocosFalha && typeof TilesVetoriais !== 'undefined' && typeof GeoOficial !== 'undefined' &&
+      !!GeoOficial.modoTiles && GeoOficial.modoTiles();
+  },
+  _camadaBlocos(mapa) {
+    if (!mapa.getPane('ccBlocos')) { const p = mapa.createPane('ccBlocos'); p.style.zIndex = 390; p.style.pointerEvents = 'none'; }
+    const g = TilesVetoriais.camada({
+      pane: 'ccBlocos', camadas: () => ['bacias'], zmin: { bacias: 0 }, zNativo: 12, cache: new Map(),
+      url: c => BaciaMode._API + '/api/monitoramento/tiles/bacias/' + c.z + '/' + c.x + '/' + c.y + '.pbf',
+      estilo: (n, p) => ({ cor: this._cor(+p.ordem), larg: 2, preench: this._cor(+p.ordem), opac: 0.07 }),
+      rotulos: () => ({ texto: p => this._curto(p.nome), classe: 'bacia-label-dark', fonte: '800 11px sans-serif', folga: 6 }),
+      paneRotulos: 'tooltipPane',                                        // o mesmo painel dos nomes em GeoJSON
+      aoErro: (st, msg) => {
+        if (this._blocosFalha) return;
+        console.warn('[BaciasCamada] blocos falharam, segue em GeoJSON:', st, msg);
+        this._blocosFalha = true;
+        const visivel = mapa.hasLayer(g);
+        if (visivel) mapa.removeLayer(g);
+        if (this._layer === g) this._layer = null;
+        if (visivel) this.toggle();
+      },
+    });
+    g._emBlocos = true;
+    return g;
+  },
+  /** a escolha "Blocos vetoriais (MVT)" mudou: refaz a camada no outro modo */
+  aoTrocarModo() {
+    const mapa = this._mapa(), visivel = !!(this._layer && mapa && mapa.hasLayer(this._layer));
+    if (visivel) mapa.removeLayer(this._layer);
+    this._layer = null; this._blocosFalha = false;
+    if (visivel) this.toggle();
+  },
+
   async toggle() {
     const mapa = this._mapa(); const btn = document.getElementById('lb-bacias');
     if (!mapa) return;
@@ -124,18 +163,17 @@ const BaciasCamada = {
       if (btn) btn.className = 'layer-btn';
       return;
     }
+    if (!this._layer && !this._carregando && this._emBlocos()) this._layer = this._camadaBlocos(mapa);
     if (!this._layer && !this._carregando) {
       this._carregando = true;
       try {
         const g = await (await fetch(BaciaMode._API + '/api/bacias/geojson')).json();
-        const cor = {}; g.features.forEach((f, i) => {
-          cor[f.properties.codigo] = 'hsl(' + Math.round((i * 137.508) % 360) + ',60%,52%)';
-        });
+        const cor = {}; g.features.forEach((f, i) => { cor[f.properties.codigo] = this._cor(i); });
         this._layer = L.geoJSON(g, {
           style: f => ({ color: cor[f.properties.codigo], weight: 2,
                          fillColor: cor[f.properties.codigo], fillOpacity: 0.07 }),
           onEachFeature: (f, ly) => {
-            const curto = f.properties.nome.replace(/^Bacia Hidrográfica (do |dos |da |de )?/, '');
+            const curto = this._curto(f.properties.nome);
             ly.bindTooltip(curto, { permanent: true, direction: 'center', className: 'bacia-label-dark' });
           },
         });
