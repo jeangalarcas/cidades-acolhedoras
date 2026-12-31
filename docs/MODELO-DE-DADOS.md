@@ -28,9 +28,9 @@ Gerado do banco por `scripts/modelo-de-dados.js`, com o esquema base do monitora
 | `cad_zonas` | `geom` | MULTIPOLYGON | 4674 |
 | `cam_feicoes` | `geom` | GEOMETRY | 4674 |
 | `cam_versoes` | `geom` | GEOMETRY | 4674 |
-| `cem_cemiterios` | `geom` | POINT | 4674 |
-| `cem_jazigos` | `geom` | POINT | 4674 |
-| `cem_quadras` | `geom` | POLYGON | 4674 |
+| `cem_cemiterios` | `geom` | POINT, POLYGON, MULTIPOLYGON | 4674 |
+| `cem_jazigos` | `geom` | POINT, POLYGON, MULTIPOLYGON | 4674 |
+| `cem_quadras` | `geom` | POLYGON, MULTIPOLYGON | 4674 |
 | `cnefe_enderecos` | `geom` | POINT | 4326 |
 | `cnefe_enderecos_4300406` | `geom` | POINT | 4326 |
 | `cnefe_enderecos_4304606` | `geom` | POINT | 4326 |
@@ -48,7 +48,7 @@ Gerado do banco por `scripts/modelo-de-dados.js`, com o esquema base do monitora
 | `manchas_simuladas` | `geom` | MULTIPOLYGON | 4326 |
 | `mnt_chamados` | `geom` | POINT | 4674 |
 | `mnt_itens` | `geom` | POINT | 4674 |
-| `pat_bens` | `geom` | POINT | 4674 |
+| `pat_bens` | `geom` | POINT, POLYGON, MULTIPOLYGON | 4674 |
 | `pgv_amostras` | `geom` | POINT | 4674 |
 | `pgv_avaliacao_versoes` | `perimetro` | MULTIPOLYGON | 4674 |
 | `pgv_avaliacao_versoes` | `ponto` | POINT | 4674 |
