@@ -14,24 +14,27 @@ const MapUtils = {
       var m = L.map('leaflet-map', { zoomControl:true }).setView(center, zoom);
 
       // ── BASE MAPS — seletor no canto superior direito ──────────────────
+      // As camadas em blocos vetoriais levam o mapa até o zoom 22. O serviço de cada fundo só tem imagens até o zoom nativo dele
+      // (maxNativeZoom); daí em diante as imagens desse zoom são ampliadas, em vez de o fundo sumir.
+      var ZOOM_MAPA = 22;
       var baseOSM = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© OpenStreetMap | CPRM · ANA HidroWeb · Cidades Acolhedoras / JM Engenharia e Consultoria Ambiental',
-        maxZoom: 18,
+        maxNativeZoom: 18, maxZoom: ZOOM_MAPA,
       }).addTo(m);
       var baseMaps = {
         '🗺 Padrão (OSM)': baseOSM,
         '🛰 Satélite (Esri World Imagery)': L.tileLayer(
           'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-          { attribution: 'Esri · Maxar · Earthstar Geographics', maxZoom: 19 }),
+          { attribution: 'Esri · Maxar · Earthstar Geographics', maxNativeZoom: 19, maxZoom: ZOOM_MAPA }),
         '⛰ Topográfico (OpenTopoMap)': L.tileLayer(
           'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
-          { attribution: '© OpenStreetMap · SRTM | © OpenTopoMap (CC-BY-SA)', maxZoom: 17 }),
+          { attribution: '© OpenStreetMap · SRTM | © OpenTopoMap (CC-BY-SA)', maxNativeZoom: 17, maxZoom: ZOOM_MAPA }),
         '🏔 Terreno/Relevo (Esri World Topo)': L.tileLayer(
           'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-          { attribution: 'Esri · USGS · NOAA', maxZoom: 19 }),
+          { attribution: 'Esri · USGS · NOAA', maxNativeZoom: 19, maxZoom: ZOOM_MAPA }),
         '💧 Claro/hídrico (CARTO Voyager)': L.tileLayer(
           'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-          { attribution: '© OpenStreetMap © CARTO', maxZoom: 19 }),
+          { attribution: '© OpenStreetMap © CARTO', maxNativeZoom: 19, maxZoom: ZOOM_MAPA }),
       };
       L.control.layers(baseMaps, null, { position: 'topright', collapsed: true }).addTo(m);
 
